@@ -72,3 +72,23 @@ class StoppedIdentifyTests(unittest.TestCase):
             j.cancel()
         j._pump(j.proc, "identify")
         self.assertIn("stopped", j.info["identify"]["error"])
+
+
+class FinishNowTests(unittest.TestCase):
+    def test_finish_now_asks_the_read_to_wrap_up(self):
+        import tempfile, os
+        d = tempfile.mkdtemp()
+        j = station_ui.Job()
+        j.proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(lambda: j.proc.poll() is None and j.proc.kill())
+        j.info = {"action": "image", "running": True, "meta": {}}
+        with patch.object(station_ui, "library_root", lambda: d):
+            self.assertTrue(j.finish_now())
+        self.assertTrue(os.path.exists(os.path.join(d, ".finish_now")))
+        self.assertTrue(j.info["finishing"])
+        self.assertTrue(j.running())                 # the read keeps going and saves
+
+    def test_finish_now_only_for_a_read(self):
+        j = station_ui.Job()
+        self.assertFalse(j.finish_now())

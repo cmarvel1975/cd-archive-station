@@ -5,6 +5,15 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.15] - 2026-12-14
+
+### Added
+- **Finish now and save** (Station, during a deep read): ends the retries early and saves the image with everything proven so far. Damaged spots are still read up to the first failure from each side (cheap), but not scraped or retried; the damaged sectors stay marked so Repair can fill them later. Stop, by contrast, throws the read away.
+
+### Fixed
+- A weak band (readable and unreadable sectors mixed, like the start of Games Disc 2) kept the "read up to the scratch" step busy for its whole time limit, sector by sector. It now stops scraping a stretch when half of the recent sectors fail, and leaves the rest to the time-limited repair rounds.
+- That step now shows progress ("Damaged spots: 1 of 41, at sector …") instead of the last first-pass line.
+
 ## [0.7.14] - 2026-12-14
 
 ### Added

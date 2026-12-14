@@ -23,7 +23,7 @@ _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) e
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.7.14"
+APP_VERSION = "0.7.15"
 
 
 def library_root(c):
@@ -885,6 +885,11 @@ def cmd_deep(a):
         g = redump.load()[0]
         return [(c, g[c]) for c in redump.candidates(sizes)]
     deepread.MAP_FILE = os.path.join(LIB, ".readmap.json")
+    deepread.FINISH_FILE = os.path.join(LIB, ".finish_now")     # "Finish now" in the app creates it
+    try:
+        os.remove(deepread.FINISH_FILE)
+    except OSError:
+        pass
     deepread.LOG = os.path.join(ddir, "read_log.jsonl")
     try:
         r = deepread.image(DRIVE, ddir, base, progress=lambda m: stage(base, m), find_games=find_games,
