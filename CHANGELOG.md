@@ -5,6 +5,11 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.10] - 2026-12-14
+
+### Fixed
+- Old app windows piled up: each update or restart opened a new window and left the earlier ones open, showing "Lost contact with the app" (only one copy of the app ever ran; the one-copy check looked at the app, not its windows). Now the app closes every leftover window of its own on start, and an update from inside the app closes the window together with the old version. Other Edge windows are never touched.
+
 ## [0.7.9] - 2026-12-14
 
 ### Added
