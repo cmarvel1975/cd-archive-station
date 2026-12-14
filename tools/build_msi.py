@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NS = uuid.UUID("6f1c2d0e-3b7a-4c55-9a51-cd0a2c5e7a01")
 UPGRADE_CODE = "{8E3B5B7C-2F7D-4C1E-9C3A-5D1A0B6E4C21}"   # never change: lets new versions replace old ones
 APP_FILES = ["cdarchive.py", "salvage.py", "redump.py", "cooked.py", "rawgen.py", "station_ui.py", "ui_call.py",
-             "cdsector.py", "scsi.py", "deepread.py", "iso9660.py", "isowrite.py", "repair.py", "tools.py", "mountplay.py", "share.py", "importer.py",
+             "cdsector.py", "scsi.py", "deepread.py", "iso9660.py", "isowrite.py", "repair.py", "tools.py", "mountplay.py", "share.py", "importer.py", "movies.py",
              "CDArchiveStation.ps1"]
 REDUMPER_TAG = "b779"
 

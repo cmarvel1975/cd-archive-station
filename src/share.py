@@ -34,7 +34,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"        # no 0/O, 1/I/L
-COPIES = ("original", "fixed", "patched", "files")
+COPIES = ("original", "fixed", "patched", "files", "movie")   # "movie" = the MP4s of a movie disc
 NO_WINDOW = 0x08000000
 URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 SESSION_HOURS = 12
@@ -418,7 +418,7 @@ class GuestHandler(BaseHTTPRequestHandler):
         if path == "/api/library":
             out = []
             for p in S.visible(inv):
-                out.append({"package": p["package"], "title": p["title"],
+                out.append({"package": p["package"], "title": p["title"], "kind": p.get("kind", "game"),
                             "discs": [{"disc": d["disc"], "status": d.get("status"), "verdict": d.get("verdict"),
                                        "redump": d.get("redump"), "copies": sorted(d["copies"]),
                                        "sizes": d.get("sizes", {})} for d in p["discs"]]})
@@ -544,7 +544,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtB=n=>{n=+n||0;const u=['B','KB','MB','GB'];let i=0;while(n>=1024&&i<3){n/=1024;i++}return(i?n.toFixed(1):n)+' '+u[i]};
 async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b),credentials:'same-origin'}:{credentials:'same-origin'});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j}
-const BADGE={VERIFIED:['ok','Verified'],COMPLETED_WITH_ERRORS:['warn','Saved with errors'],FAILED:['bad','Failed'],FILES_ONLY:['info','Files only']};
+const BADGE={MOVIE:['info','Movie'],VERIFIED:['ok','Verified'],COMPLETED_WITH_ERRORS:['warn','Saved with errors'],FAILED:['bad','Failed'],FILES_ONLY:['info','Files only']};
 let LIB=[];
 async function start(){const me=await api('/api/me');if(!me.signed_in){$('#login').style.display='';$('#main').style.display='none';$('#code').focus();return}
  $('#login').style.display='none';$('#main').style.display='';$('#sub').textContent='Signed in as '+me.name+'.';LIB=await api('/api/library');draw();reqs();}
@@ -552,7 +552,7 @@ function draw(){const q=$('#q').value.toLowerCase();const items=LIB.filter(p=>!q
  $('#lib').innerHTML=items.length?items.map(p=>`<div class="game"><div class="disc"></div><div style="flex:1;min-width:0"><b style="font-size:16px">${esc(p.title)}</b>${p.discs.map(d=>{const b=BADGE[d.status]||['info',d.status||'In library'];
  return `<div class="row"><span class="muted">Disc ${esc(d.disc)}</span><span class="b ${b[0]}">${esc(b[1])}</span>${d.redump?`<span class="muted" style="font-size:13px">${esc(d.redump)}</span>`:''}</div>
  ${d.verdict?`<div class="muted" style="font-size:13px">${esc(d.verdict)}</div>`:''}
- <div class="row"><select data-p="${esc(p.package)}" data-d="${esc(d.disc)}">${d.copies.map(c=>`<option value="${esc(c)}">${esc(c)}${d.sizes&&d.sizes[c]?' · '+fmtB(d.sizes[c]):''}</option>`).join('')}</select><button class="btn" data-req>Request download</button></div>`}).join('')}</div></div>`).join(''):'<p class="muted">Nothing shared yet.</p>';
+ <div class="row"><select data-p="${esc(p.package)}" data-d="${esc(d.disc)}">${d.copies.map(c=>`<option value="${esc(c)}">${esc(c==='movie'?'movie (MP4, plays anywhere)':c==='original'&&p.kind==='movie'?'original disc files':c)}${d.sizes&&d.sizes[c]?' · '+fmtB(d.sizes[c]):''}</option>`).join('')}</select><button class="btn" data-req>Request download</button></div>`}).join('')}</div></div>`).join(''):'<p class="muted">Nothing shared yet.</p>';
  document.querySelectorAll('[data-req]').forEach(b=>b.onclick=async()=>{const s=b.previousElementSibling;b.disabled=true;try{await api('/api/request',{package:s.dataset.p,disc:s.dataset.d,copy:s.value});b.textContent='Requested';reqs()}catch(e){b.textContent=e.message}});}
 async function reqs(){let r=[];try{r=await api('/api/requests')}catch(e){return}
  $('#reqs').innerHTML=r.length?'<table>'+r.map(x=>`<tr><td><b>${esc(x.title)}</b> disc ${esc(x.disc)} <span class="muted">(${esc(x.copy)})</span></td><td>${{pending:'<span class="b info">Waiting for approval</span>',approved:'<span class="b ok">Approved</span>',denied:'<span class="b bad">Declined</span>',expired:'<span class="b warn">Expired</span>',revoked:'<span class="b bad">Withdrawn</span>'}[x.status]||esc(x.status)}</td></tr>`+(x.files?`<tr><td colspan="2">${x.files.map(f=>`<div><a href="/dl/${esc(x.id)}/${f.i}" download>${esc(f.name)}</a> <span class="muted">${fmtB(f.size)}</span></div>`).join('')}</td></tr>`:'')).join('')+'</table>':'None yet.';}

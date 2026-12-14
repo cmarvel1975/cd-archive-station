@@ -5,6 +5,17 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.0] - 2026-12-14
+
+### Added
+- 🎬 **Movies** page: back up home videos from CD or DVD (DVD-Video, Video CD, Super Video CD, or plain video files on a disc) into the library's new `movies` folder, or add a video file or folder from the PC.
+  - Same library rules as games: `movies\<Title>\Disc_NN\` holds `original\` (the disc's files exactly as read), `movie\<Title>_Disc_NN.mp4` (one per video), a SHA-256 hash list and a log.
+  - Scratched spots are read again sector by sector; spots that still fail are left blank and counted in the log.
+  - Video CD `.DAT` files (raw CD-XA sectors) are unwrapped before encoding; DVD title sets are joined in order; interlaced camcorder video is deinterlaced. MP4 = H.264 + AAC, three quality levels.
+  - FFmpeg is downloaded once on first use (the official Windows builds ffmpeg.org links to, checked against GitHub's SHA-256).
+  - Encrypted commercial DVDs (CSS) are detected and not copied.
+- 🔗 **Sharing** includes movies: family can ask for the MP4 (plays anywhere) or the original disc files, with the same approval as games. "Only titles I pick" lists movies too.
+
 ## [0.6.9] - 2026-12-14
 
 ### Changed
