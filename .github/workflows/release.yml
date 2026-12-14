@@ -1,4 +1,6 @@
 # Publishes a GitHub Release whenever VERSION on main names a version that has no release yet.
+# Runs only on a self-hosted Linux runner (owner rule: local runners only, no GitHub-hosted jobs).
+# The runner needs python3, gh and wixl (msitools) installed once: sudo apt-get install -y wixl gh
 # The release carries the MSI (tools/build_msi.py) and the one-file PowerShell installer; the in-app updater reads it.
 name: Release
 
@@ -17,7 +19,7 @@ concurrency:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v4
 
@@ -39,7 +41,9 @@ jobs:
       - name: Build MSI and fallback installer
         if: steps.exists.outputs.found == 'false'
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q wixl
+          for t in python3 gh wixl; do
+            command -v "$t" >/dev/null || { echo "::error::$t is missing on this runner (install once: sudo apt-get install -y wixl gh)"; exit 1; }
+          done
           python3 -m py_compile src/*.py
           python3 tools/build_msi.py
           python3 tools/build_installer.py
