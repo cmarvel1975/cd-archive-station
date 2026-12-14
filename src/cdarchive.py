@@ -23,7 +23,7 @@ _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) e
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.7.8"
+APP_VERSION = "0.7.9"
 
 
 def library_root(c):
@@ -1367,6 +1367,31 @@ def update_pkg_md(pkg, title, complete=None, expected=None):
     open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 
 
+def close_if_complete(pkg, expected):
+    """After a read of a game told "N discs": close it once discs 1..N are all read, else remember N."""
+    rs = [r for r in rows() if r["software_package"].lower() == pkg.lower()]
+    pkg = rs[0]["software_package"] if rs else pkg
+    title = rs[0]["title"] if rs else pkg
+    done = {int(r["disc_number"]) for r in rs if r["verification_status"] != "FAILED" and str(r["disc_number"]).isdigit()}
+    if all(i in done for i in range(1, expected + 1)):
+        update_pkg_md(pkg, title, complete=True, expected=expected)
+        log_session(f"CLOSE package {pkg}: all {expected} discs read")
+        try:
+            cmd_report(None)
+        except Exception as e:
+            applog(f"library report not rebuilt: {e!r}", "WARN")
+        return True
+    sf = os.path.join(ROOT, pkg, ".package_state.json")
+    if os.path.isdir(os.path.dirname(sf)):
+        try:
+            st = json.load(open(sf, encoding="utf-8"))
+        except (OSError, ValueError):
+            st = {"title": title, "status": "IN_PROGRESS"}
+        st["expected"] = expected
+        json.dump(st, open(sf, "w", encoding="utf-8"))
+    return False
+
+
 def cmd_finish(a):
     pkg = norm(a.package)
     rs = [r for r in rows() if r["software_package"] == pkg]
@@ -1522,12 +1547,28 @@ def main():
     mv = sp.add_parser("move", help="rename a game (no --disc) or move a disc into another game")
     mv.add_argument("--package", required=True); mv.add_argument("--to", required=True)
     mv.add_argument("--disc", type=int); mv.add_argument("--to-disc", type=int); mv.add_argument("--title", default="")
+    for p_ in (i, sv, st, dp):
+        p_.add_argument("--discs", type=int, default=0, help="how many discs the game has (closes it after the last)")
     sp.add_parser("report"); sp.add_parser("eject"); sp.add_parser("redump-update")
     a = ap.parse_args()
-    {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
+    fn = {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
      "finish": cmd_finish, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill,
      "deep": cmd_deep, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
-     "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c](a)
+     "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
+    code = 0
+    try:
+        fn(a)
+    except SystemExit as e:
+        code = e.code
+        if code not in (0, None):
+            raise
+    if getattr(a, "discs", 0) and a.discs > 1:
+        try:
+            close_if_complete(norm(a.package), a.discs)
+        except Exception as e:                  # never let the bookkeeping spoil a finished read
+            applog(f"could not update the game's disc count: {e!r}", "WARN")
+    if code:
+        sys.exit(code)
 
 
 if __name__ == "__main__":

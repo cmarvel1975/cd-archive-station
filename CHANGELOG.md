@@ -5,6 +5,11 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.9] - 2026-12-14
+
+### Added
+- **"Disc 1 of N"** on the Station page: say how many discs the game has when you read disc 1. Every next disc is filled in as the same game with the next disc number (whatever its label or program says), a line shows "Mafia: disc 2 of 3 goes next", and the game closes by itself after the last disc. "Not part of it" ends the set when a different game goes in.
+
 ## [0.7.8] - 2026-12-14
 
 ### Added

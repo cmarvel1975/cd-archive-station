@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.7.8"
+APP_VERSION = "0.7.9"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -240,6 +240,27 @@ DRIVE = DriveWatch()
 LAST_PING = [time.time()]
 
 
+def norm_name(s):
+    """Same folder name rule as cdarchive.norm."""
+    return re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9]+", "_", s or "")).strip("_")
+
+
+def game_set_status(gs, rs):
+    """Where a multi-disc game stands: which discs are read, which one comes next, whether it's complete."""
+    try:
+        n = int((gs or {}).get("expected") or 0)
+    except (TypeError, ValueError):
+        return None
+    if n < 2 or not gs.get("package"):
+        return None
+    pkg = gs["package"]
+    done = sorted({int(r["disc_number"]) for r in rs if (r.get("software_package") or "").lower() == pkg.lower()
+                   and r.get("verification_status") != "FAILED" and str(r.get("disc_number", "")).isdigit()})
+    missing = [i for i in range(1, n + 1) if i not in done]
+    return {"package": pkg, "title": gs.get("title") or pkg, "expected": n, "done": done,
+            "next": missing[0] if missing else None, "complete": not missing}
+
+
 def run_action(d):
     """Translate an interface action into a cdarchive.py command line."""
     a = d.get("action")
@@ -249,6 +270,11 @@ def run_action(d):
     meta = {"package": pkg, "disc": disc, "title": title}
     if a == "identify":
         return JOB.start("identify", ["inspect"])
+    if a == "set_clear":
+        c = cfg()
+        c["game_set"] = None
+        save_cfg(c)
+        return True, "The next disc is a new game."
     if a in ("image", "salvage"):
         if not need():
             return False, "Title, folder name and disc number are required."
@@ -266,6 +292,16 @@ def run_action(d):
             args += ["--plan", d.get("plan") or c.get("read_plan", "deep"), "--budget", str(int(c.get("reread_minutes", 90)))]
             if d.get("eject", c.get("eject_after", True)):
                 args.append("--eject")
+        # "Disc 1 of 3": remember the game, so discs 2 and 3 go into it and it closes after the last one
+        count = str(d.get("discs", "")).strip()
+        count = int(count) if count.isdigit() else 0
+        if count > 1:
+            c["game_set"] = {"package": norm_name(pkg), "title": title, "expected": min(count, 99)}
+            save_cfg(c)
+            args += ["--discs", str(min(count, 99))]
+        elif c.get("game_set") and c["game_set"].get("package", "").lower() != norm_name(pkg).lower():
+            c["game_set"] = None                 # a different game: the old set is over
+            save_cfg(c)
         return JOB.start(a, args, meta)
     if a == "repair":
         if not (pkg and disc.isdigit()):
@@ -457,12 +493,20 @@ def state():
                                                "github_token_set": bool(c.get("github_token_dpapi") or c.get("github_token")),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
             "update": dict(UPDATE), "tools": dict(TOOLS_STATE), "import": dict(IMPORT_STATE), "movie": dict(MOVIE_STATE),
-            "helpers": helpers_banner(c),
+            "helpers": helpers_banner(c), "game_set": current_set(c),
             "drive": DRIVE.state, "job": {**JOB.info, "running": JOB.running(), "log": list(JOB.log)[-150:]},
             "progress": read_progress(), "map": read_map() if JOB.running() else None, "disk": disk,
             "computer": os.environ.get("COMPUTERNAME", ""),
             "share": ({"status": SHARE.status, "pending": sum(1 for r in SHARE.state["requests"] if r["status"] == "pending")}
                       if SHARE else {"status": "off", "pending": 0})}
+
+
+def current_set(c):
+    gs = game_set_status(c.get("game_set"), inventory())
+    if gs and gs["complete"] and not JOB.running():
+        c["game_set"] = None                     # every disc is read: the game closed itself
+        save_cfg(c)
+    return gs
 
 
 # ---------------------------------------------------------------- Mount & Play, helper programs, logs
