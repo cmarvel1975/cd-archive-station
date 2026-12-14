@@ -136,13 +136,14 @@ def _wiki_file_ok(url):
     return u.scheme == "https" and u.hostname == "upload.wikimedia.org"
 
 
-def suggest_game(title, limit=6):
-    """Wikipedia articles matching the title, with their lead image (box art for most games)."""
+def suggest_online(title, kind="games", limit=6):
+    """Wikipedia articles matching the title, with their lead image (box art for most games, the
+    poster or DVD cover for most films)."""
     title = re.sub(r"[_\s]+", " ", str(title or "")).strip()[:100]
     if not title:
         return []
     out, seen = [], set()
-    for query in (f"{title} video game", title):
+    for query in (f"{title} {'video game' if kind == 'games' else 'film'}", title):
         q = urllib.parse.urlencode({"action": "query", "format": "json", "generator": "search", "gsrsearch": query,
                                     "gsrlimit": limit, "gsrnamespace": 0, "prop": "pageimages",
                                     "piprop": "thumbnail|original|name", "pithumbsize": 320, "pilicense": "any"})
@@ -172,11 +173,19 @@ def suggest_game(title, limit=6):
     return out[:limit]
 
 
-def choose_game(library, pkg, url, page=""):
+def suggest_game(title, limit=6):
+    return suggest_online(title, "games", limit)
+
+
+def choose_online(library, kind, pkg, url, page=""):
     """Save the owner's pick. Only Wikimedia's file server is accepted, whatever the page sends."""
     if not _wiki_file_ok(url):
         raise RuntimeError("Only Wikipedia suggestions can be picked here.")
-    return save(library, "games", pkg, _get(url), {"source": "wikipedia", "url": url, "page": page})
+    return save(library, kind, pkg, _get(url), {"source": "wikipedia", "url": url.split("?")[0], "page": page})
+
+
+def choose_game(library, pkg, url, page=""):
+    return choose_online(library, "games", pkg, url, page)
 
 
 def _frame(ff, video, seconds, width=None):

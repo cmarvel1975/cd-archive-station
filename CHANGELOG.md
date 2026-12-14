@@ -5,6 +5,11 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.4] - 2026-12-14
+
+### Added
+- 🎬 Movies: **Find the cover online** looks up the film's poster or DVD cover on Wikipedia (click one to keep it), next to **Pick a frame** for home videos.
+
 ## [0.7.3] - 2026-12-14
 
 ### Added

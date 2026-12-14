@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.7.3"
+APP_VERSION = "0.7.4"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -718,14 +718,14 @@ def art_op(d):
     if op == "remove":
         return True, {"removed": artwork.remove(lib, kind, pkg)}
     if op == "suggest":
-        if kind == "games":
+        if kind == "games" or d.get("source") == "online":
             title = str(d.get("title") or pkg.replace("_", " "))
-            return True, {"items": artwork.suggest_game(title)}
+            return True, {"items": artwork.suggest_online(title, kind)}
         video, secs = _movie_video(pkg)
         return True, {"items": artwork.suggest_movie(tools.ffmpeg(), video, secs)}
     if op == "choose":
-        if kind == "games":
-            return True, {"art": artwork.choose_game(lib, pkg, str(d.get("id", "")), str(d.get("page", ""))[:300])}
+        if kind == "games" or str(d.get("id", "")).startswith("https://"):
+            return True, {"art": artwork.choose_online(lib, kind, pkg, str(d.get("id", "")), str(d.get("page", ""))[:300])}
         video, _ = _movie_video(pkg)
         return True, {"art": artwork.choose_movie(lib, pkg, tools.ffmpeg(), video, float(d.get("id") or 0))}
     return False, "unknown operation"
@@ -1328,7 +1328,7 @@ def first_copy():
     """Only one copy runs per PC. Named mutexes close the gap where two quick double-clicks both find no
     ui.port yet; Windows frees them when the process ends, even after a crash. Global\\ covers every
     Windows session and both the new and the classic window (CDArchiveStation.ps1 takes the same one);
-    Local\\CDArchiveStation.UI is what 0.6.8 to 0.7.3 took, so an older copy still counts."""
+    Local\\CDArchiveStation.UI is what 0.6.8 to 0.7.4 took, so an older copy still counts."""
     global _MUTEX
     if os.name != "nt":
         return True
