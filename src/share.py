@@ -552,7 +552,8 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtB=n=>{n=+n||0;const u=['B','KB','MB','GB'];let i=0;while(n>=1024&&i<3){n/=1024;i++}return(i?n.toFixed(1):n)+' '+u[i]};
 async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b),credentials:'same-origin'}:{credentials:'same-origin'});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j}
-const BADGE={MOVIE:['info','Movie'],VERIFIED:['ok','Verified'],COMPLETED_WITH_ERRORS:['warn','Saved with errors'],FAILED:['bad','Failed'],FILES_ONLY:['info','Files only']};
+const BADGE={MOVIE:['info','Movie'],COMPLETED:['ok','Ready'],VERIFIED:['ok','Verified'],REPAIRED:['warn','Repaired and verified'],COMPLETED_WITH_ERRORS:['warn','Saved with errors'],FAILED:['bad','Failed'],FILES_ONLY:['info','Files only']};
+const COPY_LABEL={original:'Original disc archive',fixed:'Repaired verified archive',patched:'Updated archive',files:'Game files',movie:'Movie MP4'};
 let LIB=[];
 async function start(){const me=await api('/api/me');if(!me.signed_in){$('#login').style.display='';$('#main').style.display='none';$('#code').focus();return}
  $('#login').style.display='none';$('#main').style.display='';$('#sub').textContent='Signed in as '+me.name+'.';LIB=await api('/api/library');draw();reqs();}
@@ -560,7 +561,7 @@ function draw(){const q=$('#q').value.toLowerCase();const items=LIB.filter(p=>!q
  $('#lib').innerHTML=items.length?items.map(p=>`<div class="game"><div class="disc"></div><div style="flex:1;min-width:0"><b style="font-size:16px">${esc(p.title)}</b>${p.discs.map(d=>{const b=BADGE[d.status]||['info',d.status||'In library'];
  return `<div class="row"><span class="muted">Disc ${esc(d.disc)}</span><span class="b ${b[0]}">${esc(b[1])}</span>${d.redump?`<span class="muted" style="font-size:13px">${esc(d.redump)}</span>`:''}</div>
  ${d.verdict?`<div class="muted" style="font-size:13px">${esc(d.verdict)}</div>`:''}
- <div class="row"><select data-p="${esc(p.package)}" data-d="${esc(d.disc)}">${d.copies.map(c=>`<option value="${esc(c)}">${esc(c==='movie'?'movie (MP4, plays anywhere)':c==='original'&&p.kind==='movie'?'original disc files':c)}${d.sizes&&d.sizes[c]?' · '+fmtB(d.sizes[c]):''}</option>`).join('')}</select><button class="btn" data-req>Request download</button></div>`}).join('')}</div></div>`).join(''):'<p class="muted">Nothing shared yet.</p>';
+ <div class="row"><select data-p="${esc(p.package)}" data-d="${esc(d.disc)}">${d.copies.map(c=>`<option value="${esc(c)}">${esc(COPY_LABEL[c]||'Completed archive')}${d.sizes&&d.sizes[c]?' · '+fmtB(d.sizes[c]):''}</option>`).join('')}</select><button class="btn" data-req>Request download</button></div>`}).join('')}</div></div>`).join(''):'<p class="muted">Nothing shared yet.</p>';
  document.querySelectorAll('[data-req]').forEach(b=>b.onclick=async()=>{const s=b.previousElementSibling;b.disabled=true;try{await api('/api/request',{package:s.dataset.p,disc:s.dataset.d,copy:s.value});b.textContent='Requested';reqs()}catch(e){b.textContent=e.message}});}
 const transfers=new Map();
 async function reqs(){let r=[];try{r=await api('/api/requests')}catch(e){return}
