@@ -279,7 +279,13 @@ def _split_mp4(ff, out, target_mb, log=print):
     prefix = os.path.basename(stem) + "_Part_"
     segment_time = max(10.0, duration * target / _size(out) * 0.82)
     parts = []
-    for attempt in range(4):
+    for stale in os.listdir(os.path.dirname(out)):
+        if stale.startswith(prefix) and stale.lower().endswith('.mp4'):
+            try:
+                os.remove(os.path.join(os.path.dirname(out), stale))
+            except OSError:
+                pass
+    for attempt in range(8):
         for part in parts:
             try:
                 os.remove(part)
@@ -305,7 +311,12 @@ def _split_mp4(ff, out, target_mb, log=print):
             break
         segment_time *= 0.72
     if max(_size(part) for part in parts) > target:
-        log("Some split parts are slightly over target because cuts align to keyframes.")
+        for part in parts:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+        raise RuntimeError("Could not split the movie below the requested size. The complete MP4 is retained for retry.")
     os.remove(out)
     return parts
 
