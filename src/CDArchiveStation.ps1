@@ -83,7 +83,7 @@ function New-Btn($parent, $text, $x, $y, $w, $h, $color, $primary = $false) {
 
 # --- form -----------------------------------------------------------------------
 $form = New-Object Windows.Forms.Form
-$AppVersion = '0.3.1'
+$AppVersion = '0.3.2'
 $form.Text = "CD Archive Station  v$AppVersion"; $form.Size = New-Object Drawing.Size(1400, 900); $form.MinimumSize = New-Object Drawing.Size(1400, 900)
 $form.StartPosition = 'CenterScreen'; $form.BackColor = $T.Bg; $form.ForeColor = $T.Text; $form.Font = $F.Base
 $icoPath = Join-Path $AppDir 'cdarchive.ico'; if (Test-Path $icoPath) { $form.Icon = New-Object Drawing.Icon $icoPath }
@@ -119,7 +119,7 @@ New-Label $cardDisc 'Output format' 280 150 200 20 $F.Small $T.Dim | Out-Null
 $cbFmt = New-Object Windows.Forms.ComboBox; $cbFmt.Location = '280,170'; $cbFmt.Width = 264; $cbFmt.DropDownStyle = 'DropDownList'; $cbFmt.FlatStyle = 'Flat'; $cbFmt.BackColor = $T.Input; $cbFmt.ForeColor = $T.Text
 $cbFmt.Items.AddRange(@('Auto (best for the disc)', 'ISO (+ WAV for music tracks)', 'BIN/CUE (exact raw copy)', 'ZIP (BIN/CUE inside)')); $cbFmt.SelectedIndex = 0; $cardDisc.Controls.Add($cbFmt)
 $FmtArg = @('auto', 'iso', 'bincue', 'zip')
-$chkDeep = New-Object Windows.Forms.CheckBox; $chkDeep.Text = 'Deep recovery (3 slow re-read passes)'; $chkDeep.Location = '220,258'; $chkDeep.Size = '300,24'; $chkDeep.Checked = $true; $chkDeep.ForeColor = $T.Dim; $cardDisc.Controls.Add($chkDeep)
+$chkDeep = New-Object Windows.Forms.CheckBox; $chkDeep.Text = 'Deep recovery for scratched discs (4 passes)'; $chkDeep.Location = '220,258'; $chkDeep.Size = '300,24'; $chkDeep.Checked = $true; $chkDeep.ForeColor = $T.Dim; $cardDisc.Controls.Add($chkDeep)
 $chkAuto = New-Object Windows.Forms.CheckBox; $chkAuto.Text = 'Auto-identify on insert'; $chkAuto.Location = '16,258'; $chkAuto.Size = '190,24'; $chkAuto.Checked = $true; $chkAuto.ForeColor = $T.Dim; $cardDisc.Controls.Add($chkAuto)
 New-Label $cardDisc 'Notes' 16 204 200 20 $F.Small $T.Dim | Out-Null;        $tbNotes = New-Input $cardDisc 16 224 528
 $lblIdent = New-Label $cardDisc '' 16 286 528 46 $F.Small $T.Cyan

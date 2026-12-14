@@ -20,7 +20,7 @@ ROOT = _cfg.get("archive_root", r"C:\Users\chris\Desktop\game_iso_old")
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe"
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.3.1"
+APP_VERSION = "0.3.2"
 RETRIES = 20
 INV = os.path.join(ROOT, "INVENTORY.csv")
 SESSION = os.path.join(ROOT, "SESSION_LOG.md")
@@ -353,7 +353,7 @@ def cmd_image(a):
     os.makedirs(work)
     log_session(f"START imaging {pkg} disc {nn} (label {vi['label']}, serial {vi['serial']})")
     cmd = [REDUMPER, "disc", f"--drive={DRIVE}", f"--image-path={work}",
-           f"--image-name={base}", f"--retries={RETRIES}"]
+           f"--image-name={base}", f"--retries={RETRIES}", "--overread-leadout"]
     t0 = time.time()
     with open(os.path.join(ddir, "imaging.log"), "a", encoding="utf-8") as lf:
         lf.write(f"=== {now()} {' '.join(cmd)}\n")
@@ -520,10 +520,15 @@ def finalize(a, pkg, base, ddir, work, stamp, vi, rc, text, t0):
     scram = os.path.join(work, base + ".scram")
     if rc != 0 and os.path.exists(scram) and "data errors detected" in text and media_present():
         # recovery pass: re-read only the bad sectors slowly (slower spin often reads marginal areas)
-        speeds = [8, 4, 1] if getattr(a, "deep", False) else [4]
+        # scratched discs: several speeds (a scratch that fails at one spin speed often reads at another),
+        # more retries on the slowest pass, subchannel refined too, and a sector is only replaced
+        # when the new read is completely C2-error free (never swap good data for a worse read)
+        speeds = [8, 4, 2, 1] if getattr(a, "deep", False) else [4]
         for i, sp in enumerate(speeds, 1):
-            stage(base, f"Recovery pass {i}/{len(speeds)}: re-reading weak sectors at {sp}x")
-            run([REDUMPER, "refine", f"--drive={DRIVE}", f"--speed={sp}", f"--retries={RETRIES if sp == 1 else RETRIES // 2}",
+            stage(base, f"Recovery pass {i}/{len(speeds)}: re-reading damaged sectors at {sp}x")
+            tries = RETRIES * 3 if sp == 1 else RETRIES
+            run([REDUMPER, "refine", f"--drive={DRIVE}", f"--speed={sp}", f"--retries={tries}",
+                 "--refine-subchannel", "--refine-sector-mode", "--overread-leadout",
                  f"--image-path={work}", f"--image-name={base}"])
             rc, o = run([REDUMPER, "split", "--overwrite", f"--image-path={work}", f"--image-name={base}"])
             text += o

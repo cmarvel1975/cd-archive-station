@@ -5,6 +5,13 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.3.2] - 2026-12-13
+
+### Improved
+- 💿 **Scratched-disc recovery:** deep mode now runs 4 refine passes (8x → 4x → 2x → 1x), 3× retries on the 1x pass.
+- 🛡️ `--refine-sector-mode`: a sector is only replaced when the new read is fully C2-clean.
+- 📡 `--refine-subchannel` and `--overread-leadout` (last audio track may now match redump.org).
+
 ## [0.3.1] - 2026-12-13
 
 ### Fixed
