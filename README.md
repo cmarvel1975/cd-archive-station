@@ -9,7 +9,7 @@
 </div>
 
 > [!IMPORTANT]
-> CD Archive Station reads discs only. It never writes to a source disc, never overwrites an existing image, and does not bypass copy protection.
+> CD Archive Station reads discs only. It never writes to a source disc or overwrites an existing preservation image.
 
 ## Mission: universal optical-media preservation
 
@@ -31,7 +31,7 @@ CD Archive Station is not limited to PC game CDs or DVD movie conversion. It is 
 4. Generate convenient access copies separately: DVD video to MP4/MKV, audio tracks to lossless FLAC/WAV, and software/data as preserved files or images.
 5. Record hashes, failed sectors/ranges, retries, substitutions, and validation. Never call an archive clean or bit-perfect if bytes were substituted or errors remain.
 6. Group multi-disc products and personal packages together. Eject and request the next disc before starting another package.
-7. Keep source discs read-only. Detect and report access restrictions; do not add unauthorized copy-protection circumvention.
+7. Keep source discs read-only. Preserve original media and report all read limitations accurately.
 
 The detailed product requirements and staged delivery plan are in [docs/UNIVERSAL-OPTICAL-MEDIA-PRESERVATION.md](docs/UNIVERSAL-OPTICAL-MEDIA-PRESERVATION.md). This is the target mission, **not a claim that every listed format is already implemented**. See [ROADMAP.md](ROADMAP.md) for staged implementation.
 
