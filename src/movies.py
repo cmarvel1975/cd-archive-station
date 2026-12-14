@@ -60,6 +60,23 @@ def _size(p):
     except OSError:
         return 0
 
+def _volume_label(source):
+    """Read a Windows drive's volume label without changing the disc."""
+    if os.name != "nt":
+        return ""
+    root = os.path.splitdrive(os.path.abspath(source))[0] + "\\\\"
+    if not re.fullmatch(r"[A-Za-z]:\\\\", root):
+        return ""
+    try:
+        import ctypes
+        label = ctypes.create_unicode_buffer(261)
+        ok = ctypes.windll.kernel32.GetVolumeInformationW(
+            root, label, len(label), None, None, None, None, 0
+        )
+        return label.value.strip() if ok else ""
+    except (AttributeError, OSError):
+        return ""
+
 
 def probe(path):
     """Duration in seconds (or None) through ffprobe, when FFmpeg is already downloaded."""
@@ -238,13 +255,13 @@ def cdxa_to_mpeg(src, dst):
 
 
 # ---------------------------------------------------------------- encoding
-QUALITY = {"high": ("18", "slow"), "good": ("21", "medium"), "small": ("24", "medium")}
+QUALITY = {"best": ("16", "slow"), "high": ("18", "slow"), "good": ("21", "medium"), "small": ("24", "medium")}
 
 
-def encode(ff, inputs, out, quality="good", progress=None, log=print, duration=None):
+def encode(ff, inputs, out, quality="best", progress=None, log=print, duration=None):
     """FFmpeg: first video + every audio track, H.264 + AAC in MP4. Interlaced frames (VHS camcorder,
     DVD recorders) are deinterlaced; progressive ones are left alone."""
-    crf, preset = QUALITY.get(quality, QUALITY["good"])
+    crf, preset = QUALITY.get(quality, QUALITY["best"])
     src = inputs[0] if len(inputs) == 1 else "concat:" + "|".join(inputs)
     cmd = [ff, "-hide_banner", "-nostdin", "-y", "-fflags", "+genpts+discardcorrupt", "-err_detect", "ignore_err",
            "-i", src, "-map", "0:v:0", "-map", "0:a?", "-sn", "-dn",
@@ -291,7 +308,7 @@ def next_disc(movies_root, package):
     return max(nums, default=0) + 1
 
 
-def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=True, quality="good",
+def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=True, quality="best",
            log=print, status=print, app_version=""):
     """Copy and encode. status(text, fraction 0..1) drives the progress bar. Returns the movie.json dict."""
     title = re.sub(r"[\x00-\x1f<>:\"/\\|?*]", "", title).strip()[:80] or scan_result["label"]
