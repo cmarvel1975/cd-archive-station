@@ -3,7 +3,6 @@
 
 $ErrorActionPreference = 'Continue'
 $AppDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$Py = 'C:\Python315\python.exe'
 $Script = Join-Path $AppDir 'cdarchive.py'
 $ConfigPath = Join-Path $AppDir 'config.json'
 
@@ -19,11 +18,10 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 try { Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public static class DpiAware{[DllImport("user32.dll")]public static extern bool SetProcessDPIAware();[DllImport("dwmapi.dll")]public static extern int DwmSetWindowAttribute(IntPtr h,int a,ref int v,int s);}' -EA 0; [void][DpiAware]::SetProcessDPIAware() } catch {}
 
 function Load-Config {
-    $c = @{ archive_root = 'C:\Users\chris\Desktop\game_iso_old'; drive = 'D:' }
+    $c = [ordered]@{ archive_root = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'iso_and_files\iso'); drive = 'D:' }
     if (Test-Path $ConfigPath) {
         $j = Get-Content $ConfigPath -Raw | ConvertFrom-Json
-        if ($j.archive_root) { $c.archive_root = $j.archive_root }
-        if ($j.drive) { $c.drive = $j.drive }
+        foreach ($p in $j.PSObject.Properties) { if ($p.Value) { $c[$p.Name] = $p.Value } }   # keep every key (python, redumper, files_root...)
     }
     $c
 }
@@ -31,6 +29,12 @@ function Save-Config($c) { [IO.File]::WriteAllText($ConfigPath, ($c | ConvertTo-
 $Cfg = Load-Config
 if (-not (Test-Path $Cfg.archive_root)) { New-Item -ItemType Directory -Force $Cfg.archive_root | Out-Null }
 Save-Config $Cfg
+$Py = if ($Cfg.python -and (Test-Path $Cfg.python)) { $Cfg.python } else { (Get-Command python.exe -EA 0 | Where-Object { $_.Source -notmatch 'WindowsApps' } | Select-Object -First 1).Source }
+function Files-Root {
+    if ($Cfg.files_root) { return $Cfg.files_root }
+    $leaf = Split-Path $Cfg.archive_root -Leaf
+    if ($leaf -in @('iso', 'images')) { Join-Path (Split-Path $Cfg.archive_root -Parent) 'files' } else { Join-Path $Cfg.archive_root '_files' }
+}
 
 function Run-Py([string[]]$argv) {
     $script:inPy = $true
@@ -114,7 +118,7 @@ function New-Btn($parent, $text, $x, $y, $w, $h, $color, $primary = $false) {
 
 # --- form -----------------------------------------------------------------------
 $form = New-Object Windows.Forms.Form
-$AppVersion = '0.3.3'
+$AppVersion = '0.4.1'
 $form.Text = "CD Archive Station  v$AppVersion"; $form.Size = New-Object Drawing.Size(1400, 900); $form.MinimumSize = New-Object Drawing.Size(1400, 900)
 $form.StartPosition = 'CenterScreen'; $form.BackColor = $T.Bg; $form.ForeColor = $T.Text; $form.Font = $F.Base
 $icoPath = Join-Path $AppDir 'cdarchive.ico'; if (Test-Path $icoPath) { $form.Icon = New-Object Drawing.Icon $icoPath }
@@ -161,9 +165,10 @@ $tbPkg.Add_KeyDown({ $script:pkgEdited = $true })
 
 # actions
 $y = $top + 352
-$btnIdentify = New-Btn $form 'IDENTIFY' $L $y 120 44 $T.Cyan
-$btnImage = New-Btn $form 'IMAGE  +  VERIFY  +  EJECT' ($L + 130) $y 250 44 $T.Accent $true
-$btnFinish = New-Btn $form 'FINISH PACKAGE' ($L + 390) $y 170 44 $T.Good
+$btnIdentify = New-Btn $form 'IDENTIFY' $L $y 100 44 $T.Cyan
+$btnImage = New-Btn $form 'IMAGE + VERIFY + EJECT' ($L + 108) $y 222 44 $T.Accent $true
+$btnSalvage = New-Btn $form 'COPY FILES' ($L + 338) $y 110 44 $T.Warn
+$btnFinish = New-Btn $form 'FINISH PKG' ($L + 456) $y 104 44 $T.Good
 
 # live progress card
 $y += 58
@@ -253,8 +258,10 @@ function Refresh-Inventory {
 }
 function Refresh-Tree {
     $tree.BeginUpdate(); $tree.Nodes.Clear()
-    $r = $tree.Nodes.Add($Cfg.archive_root); $r.Tag = $Cfg.archive_root
+    $r = $tree.Nodes.Add("Images   $($Cfg.archive_root)"); $r.Tag = $Cfg.archive_root
     Fill $r $Cfg.archive_root 0; $r.Expand(); foreach ($n in $r.Nodes) { $n.Expand() }
+    $fr = Files-Root
+    if (Test-Path $fr) { $r2 = $tree.Nodes.Add("Files   $fr"); $r2.Tag = $fr; Fill $r2 $fr 0; $r2.Expand() }
     $tree.EndUpdate()
     $sum = (Get-ChildItem $Cfg.archive_root -Recurse -File -Include *.iso, *.bin -EA 0 | Measure-Object Length -Sum).Sum
     $free = (Get-PSDrive ($Cfg.archive_root.Substring(0, 1))).Free
@@ -313,7 +320,7 @@ function Set-Badge($state, $text, $sub) {
     $c = switch ($state) { 'MATCH' { $T.Good } 'PARTIAL' { $T.Warn } 'NONE' { $T.Bad } default { $T.Edge } }
     $lblBadge.Text = $text; $lblBadge.ForeColor = $(if ($state -eq 'IDLE') { $T.Dim } else { $c }); $lblBadgeSub.Text = $sub; $badgeDot.Tag = $c; $badgeDot.Invalidate()
 }
-function Set-Busy($busy) { foreach ($b in @($btnImage, $btnEject, $btnFinish, $btnIdentify)) { $b.Enabled = -not $busy; if ($busy) { $b.ForeColor = $T.Dim } } }
+function Set-Busy($busy) { foreach ($b in @($btnImage, $btnEject, $btnFinish, $btnIdentify, $btnSalvage)) { $b.Enabled = -not $busy; if ($busy) { $b.ForeColor = $T.Dim } } }
 function Reset-Live { $script:lba = 0; $script:samples.Clear(); $script:prog_val = 0; $lblPct.Text = '0%'; foreach ($k in $tiles.Keys) { $tiles[$k].Text = '-'; $tiles[$k].ForeColor = $T.Text } }
 
 function Identify {
@@ -340,7 +347,8 @@ function Start-Image {
     $script:jobPkg = $tbPkg.Text; $script:jobDisc = [int]$numDisc.Value; $script:currentPkg = $tbPkg.Text
     $out = Join-Path $AppDir 'last_run.txt'
     Remove-Item (Join-Path $Cfg.archive_root '.progress') -EA 0
-    $a = @('-u', "`"$Script`"", 'image', '--package', "`"$($tbPkg.Text)`"", '--disc', $numDisc.Value, '--title', "`"$($tbTitle.Text -replace '"', "'")`"", '--kind', "`"$($cbKind.Text)`"", '--notes', "`"$($tbNotes.Text -replace '"', "'")`"", '--format', $FmtArg[$cbFmt.SelectedIndex]) + $(if ($chkDeep.Checked) { @('--deep') } else { @() }) + $(if ($script:forceNext) { @('--force') } else { @() })
+    $sub = $(if ($Cfg.read_mode -eq 'standard') { 'standard' } else { 'image' })
+    $a = @('-u', "`"$Script`"", $sub, '--package', "`"$($tbPkg.Text)`"", '--disc', $numDisc.Value, '--title', "`"$($tbTitle.Text -replace '"', "'")`"", '--kind', "`"$($cbKind.Text)`"", '--notes', "`"$($tbNotes.Text -replace '"', "'")`"", '--format', $FmtArg[$cbFmt.SelectedIndex]) + $(if ($chkDeep.Checked) { @('--deep') } else { @() }) + $(if ($script:forceNext) { @('--force') } else { @() })
     if ($script:forceNext) { Log 'Drive health check overridden for this disc (you pressed IMAGE again).' }
     $script:forceNext = $false
     $script:job = Start-Process $Py -ArgumentList $a -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError (Join-Path $AppDir 'last_run_err.txt')
@@ -349,6 +357,21 @@ function Start-Image {
     Set-Banner "Imaging $($tbPkg.Text) Disc $($numDisc.Value).  Do not eject." $T.Accent
     $lblStage.Text = 'Drive health check'; $lblSub.Text = "Output: $($cbFmt.Text)$(if ($chkDeep.Checked) { '  |  deep recovery on' })"
     Set-Badge 'IDLE' 'Waiting for image...' 'Every track will be compared with redump.org after the read.'
+    Set-Busy $true
+}
+
+function Start-Salvage {
+    if ($script:job -and -not $script:job.HasExited) { return }
+    if (-not $tbTitle.Text -or -not $tbPkg.Text) { [Windows.Forms.MessageBox]::Show('Enter a title and package folder first.') | Out-Null; return }
+    $script:jobPkg = $tbPkg.Text; $script:jobDisc = [int]$numDisc.Value; $script:currentPkg = $tbPkg.Text
+    $out = Join-Path $AppDir 'last_run.txt'
+    Remove-Item (Join-Path $Cfg.archive_root '.progress') -EA 0
+    $a = @('-u', "`"$Script`"", 'salvage', '--package', "`"$($tbPkg.Text)`"", '--disc', $numDisc.Value, '--title', "`"$($tbTitle.Text -replace '"', "'")`"", '--kind', "`"$($cbKind.Text)`"", '--notes', "`"$($tbNotes.Text -replace '"', "'")`"")
+    $script:job = Start-Process $Py -ArgumentList $a -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError (Join-Path $AppDir 'last_run_err.txt')
+    $script:attached = $false; Reset-Live; $script:tracks = @(); $script:total = 0
+    Log "Copying files from $($tbPkg.Text) disc $($numDisc.Value) (pid $($script:job.Id))"
+    Set-Banner "Copying every readable file from $($tbPkg.Text) Disc $($numDisc.Value).  Do not eject." $T.Warn
+    $lblStage.Text = 'Copying files'; $lblSub.Text = "To $(Files-Root)"
     Set-Busy $true
 }
 
@@ -367,7 +390,13 @@ function Job-Finished {
         $r = Import-Csv (Join-Path $Cfg.archive_root 'INVENTORY.csv') | Where-Object { $_.software_package -eq $script:jobPkg -and [int]$_.disc_number -eq $script:jobDisc } | Select-Object -Last 1
         if ($r) { $status = $r.verification_status; $rd = "$($r.redump)"; Log "Result: $status  $($r.image_filename)" }
     }
+    elseif ($out -match 'SALVAGE (\{.*\})') { $status = 'FILES_ONLY' }
     else { Log "Imaging ended unexpectedly: $out $err" }
+    if ($out -match 'SALVAGE (\{.*\})') {
+        $sv = $Matches[1] | ConvertFrom-Json
+        Log "Files: $($sv.summary)"
+        $script:salvageMsg = if ($sv.complete) { "All $($sv.files) files copied complete." } else { "$($sv.incomplete) of $($sv.files) files incomplete (saved as .INCOMPLETE)." }
+    } else { $script:salvageMsg = '' }
     $script:prog_val = 100; $lblPct.Text = '100%'; $script:lba = $script:total; $discMap.Invalidate()
     if ($rd -match '^MATCH') { Set-Badge 'MATCH' 'MATCH  -  bit-perfect copy' $rd }
     elseif ($rd -match 'PARTIAL (.+?): (\d+)/(\d+) tracks match after offset ([+-]?\d+); not matching: (.*)$') {
@@ -379,7 +408,8 @@ function Job-Finished {
     if ($status -ne 'UNKNOWN') {
         Log 'Ejecting...'; $e = Run-Py @('eject'); Log $e.Trim()
         $color = if ($status -eq 'VERIFIED') { $T.Good } else { $T.Warn }
-        Set-Banner "Disc $($script:jobDisc) of $($script:jobPkg): $status.  Insert the next CD, or FINISH PACKAGE." $color
+        if ($status -eq 'FILES_ONLY') { $color = $T.Warn }
+        Set-Banner "Disc $($script:jobDisc) of $($script:jobPkg): $status. $($script:salvageMsg)  Insert the next CD, or FINISH PKG." $color
         $numDisc.Value = [Math]::Min(20, $script:jobDisc + 1)
     }
     Set-Busy $false
@@ -410,6 +440,8 @@ function Update-Progress {
         $tiles['C2 errors'].Text = "$c2"; $tiles['C2 errors'].ForeColor = $(if ($c2) { $T.Warn } else { $T.Good })
         $lblStage.Text = 'Reading disc'; $lblSub.Text = "{0:N0} of {1:N0} sectors" -f $script:lba, $tot
         $discMap.Invalidate()
+    } elseif ($line -match 'STAGE Copying files (\d+)%: (.*)') {
+        $script:prog_val = [int]$Matches[1]; $lblPct.Text = "$($Matches[1])%"; $lblStage.Text = 'Copying files'; $lblSub.Text = $Matches[2]; $discMap.Invalidate()
     } elseif ($line -match 'STAGE (.*)') {
         $st = $Matches[1].Trim(); $lblStage.Text = $st
         if ($st -match '^Drive health') { $lblSub.Text = 'Test-reading the disc before the full dump' }
@@ -438,6 +470,12 @@ function Check-Command {
             $form.Refresh(); Start-Sleep 2; $btnImage.PerformClick()
         }
         'finish' { if ($c.package) { $tbPkg.Text = $c.package }; $btnFinish.PerformClick() }
+        'salvage' {
+            if ($c.title) { $script:pkgEdited = $true; $tbTitle.Text = $c.title }
+            if ($c.package) { $tbPkg.Text = $c.package }
+            if ($c.disc) { $numDisc.Value = [int]$c.disc }
+            $form.Refresh(); Start-Sleep 2; $btnSalvage.PerformClick()
+        }
         'eject' { $btnEject.PerformClick() }
         'message' { Set-Banner $c.text $(if ($c.color -eq 'red') { $T.Bad } elseif ($c.color -eq 'green') { $T.Good } elseif ($c.color -eq 'yellow') { $T.Warn } else { $T.Accent }) }
     }
@@ -477,6 +515,7 @@ $btnSaveRoot.Add_Click({
 $btnOpen.Add_Click({ Start-Process explorer.exe $Cfg.archive_root })
 $btnIdentify.Add_Click({ Identify })
 $btnImage.Add_Click({ Start-Image })
+$btnSalvage.Add_Click({ Start-Salvage })
 $btnEject.Add_Click({ if (-not $script:job) { Log (Run-Py @('eject')).Trim() } })
 $btnRefresh.Add_Click({ Refresh-Tree })
 $btnFinish.Add_Click({
@@ -488,7 +527,7 @@ $btnFinish.Add_Click({
 $form.Add_FormClosing({ param($s, $e) if ($script:job -and -not $script:job.HasExited) { if ([Windows.Forms.MessageBox]::Show('A disc is still being imaged. It will keep running in the background. Close the window anyway?', 'CD Archive Station', 'YesNo') -ne 'Yes') { $e.Cancel = $true } } })
 
 # attach to an imaging run that was started outside the app
-$running = Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'cdarchive\.py.*\simage\s' } | Select-Object -First 1
+$running = Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'cdarchive\.py.*\s(image|salvage)\s' } | Select-Object -First 1
 if ($running) {
     $script:job = Get-Process -Id $running.ProcessId; $script:attached = $true
     Remove-Item (Join-Path $AppDir 'last_run.txt') -EA 0

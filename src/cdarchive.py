@@ -1,10 +1,12 @@
-"""CD archival workflow for DMC-CLIENT-01.
+"""CD archival workflow (CD Archive Station).
 
 Subcommands:
   status                      drive/media status
   wait   [--timeout S]        wait until media is present
   inspect                     identify the inserted disc (JSON)
   image  --package P --disc N --title T [--kind K] [--notes ...] [--format auto|iso|bincue|zip] [--deep] [--force]
+  salvage --package P --disc N --title T   copy every readable file (also automatic when an image is not clean)
+  fill   --package P --disc N --file F --candidate PATH --source URL
   finish --package P [--expected N]
   report                      regenerate ARCHIVAL_REPORT.md
   eject
@@ -13,14 +15,20 @@ import argparse, csv, ctypes, datetime as dt, hashlib, json, os, re, shutil
 import subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import redump
+import salvage
+import cooked
 
 CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
 _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) else {}
 ROOT = _cfg.get("archive_root", r"C:\Users\chris\Desktop\game_iso_old")
 DRIVE = _cfg.get("drive", "D:")
-REDUMPER = r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe"
+REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.3.3"
+APP_VERSION = "0.4.1"
+# readable files are copied here when a disc cannot be imaged cleanly (images stay in ROOT)
+FILES_ROOT = _cfg.get("files_root") or (os.path.join(os.path.dirname(ROOT.rstrip("\\/")), "files")
+                                        if os.path.basename(ROOT.rstrip("\\/")).lower() in ("iso", "images")
+                                        else os.path.join(ROOT, "_files"))
 RETRIES = 20
 INV = os.path.join(ROOT, "INVENTORY.csv")
 SESSION = os.path.join(ROOT, "SESSION_LOG.md")
@@ -28,7 +36,7 @@ REPORT = os.path.join(ROOT, "ARCHIVAL_REPORT.md")
 FIELDS = ["software_package", "title", "disc_number", "disc_kind", "volume_label",
           "volume_serial", "drive_letter", "image_filename", "image_format",
           "image_size_bytes", "sha256", "imaging_date", "verification_status",
-          "read_errors", "retry_limit", "redump", "notes"]
+          "read_errors", "retry_limit", "redump", "notes", "files_copy"]
 
 
 def now():
@@ -55,12 +63,25 @@ def ps(cmd, timeout=45):
     return r.stdout.strip()
 
 
+def _nt_device(letter):
+    """'E:' -> '\\Device\\CdRom1' (Windows object name used in the cdrom event messages)."""
+    try:
+        buf = ctypes.create_unicode_buffer(512)
+        if ctypes.windll.kernel32.QueryDosDeviceW(letter.rstrip("\\"), buf, 512):
+            return buf.value
+    except Exception:
+        pass
+    return ""
+
+
 def drive_errors(minutes=5):
     """Windows 'controller error on CdRom' events (cdrom, ID 11) in the last N minutes.
     A burst of these means the drive is timing out and being reset: overheating, a dirty lens,
     or a disc it cannot read. Imaging through it produces stuck reads and bad sectors."""
+    dev = _nt_device(DRIVE)   # only count errors of the drive we image with, e.g. \Device\CdRom1
+    flt = f" | ? {{ $_.Message -like '*{dev}.*' }}" if dev else ""
     out = ps("(Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='cdrom'; Id=11; "
-             f"StartTime=(Get-Date).AddMinutes(-{int(minutes)})}} -EA 0 | Measure-Object).Count", timeout=30)
+             f"StartTime=(Get-Date).AddMinutes(-{int(minutes)})}} -EA 0{flt} | Measure-Object).Count", timeout=30)
     try:
         return int(out)
     except ValueError:
@@ -440,7 +461,135 @@ def cmd_image(a):
             out.append(last_prog)
         lf.write(f"=== exit code {rc}, {int(time.time() - t0)}s\n")
     text = "".join(out)
-    finalize(a, pkg, base, ddir, work, stamp, vi, rc, text, t0)
+    row = finalize(a, pkg, base, ddir, work, stamp, vi, rc, text, t0)
+    if row["verification_status"] != "VERIFIED" and not getattr(a, "no_salvage", False) and media_present():
+        # not a clean image: keep every file the drive can still read, so the content survives
+        run_salvage(a, pkg, a.disc, row)
+
+
+def files_dest(pkg, disc):
+    return os.path.join(FILES_ROOT, pkg, f"Disc_{disc:02d}")
+
+
+def run_salvage(a, pkg, disc, row=None):
+    base = f"{pkg}_Disc_{disc:02d}"
+    dest = files_dest(pkg, disc)
+    log_session(f"START file copy {pkg} disc {disc:02d} -> {dest}")
+    def prog(i, n, rel, pct):
+        stage(base, f"Copying files {pct}%: file {i} of {n}  {rel}")
+    s = salvage.salvage(DRIVE + "\\", dest, a.title, progress=prog, log=lambda m: log_session(f"{pkg} disc {disc:02d}: {m}"))
+    txt = (f"{s['ok'] + s['recovered_online']} of {s['files']} files complete"
+           + (f", {s['incomplete']} incomplete ({s['missing_bytes']:,} bytes unreadable)" if s["incomplete"] else "")
+           + (f", {s['folder_errors']} unreadable folder(s)" if s["folder_errors"] else "")
+           + f" -> {dest}")
+    if row is None:
+        row = next((r for r in rows() if r["software_package"] == pkg and str(r["disc_number"]) == str(disc)), None)
+    if row is None:
+        vi = volume_info() or {"label": "", "serial": "", "filesystem": ""}
+        row = {k: "" for k in FIELDS}
+        row.update({"software_package": pkg, "title": a.title, "disc_number": disc, "disc_kind": getattr(a, "kind", ""),
+                    "volume_label": vi["label"], "volume_serial": vi["serial"], "drive_letter": DRIVE,
+                    "imaging_date": now(), "verification_status": "FILES_ONLY", "notes": getattr(a, "notes", "")})
+    row["files_copy"] = txt
+    append_inventory(row)
+    update_pkg_md(pkg, row["title"] or a.title)
+    log_session(f"END file copy {pkg} disc {disc:02d}: {txt}")
+    cmd_report(None)
+    stage(base, "Files copied: " + ("all complete" if s["complete"] else f"{s['incomplete']} incomplete"))
+    print("SALVAGE", json.dumps({**s, "dest": dest, "summary": txt}), flush=True)
+    return s
+
+
+def cmd_standard(a):
+    """Image with standard reads (ISO + WAV tracks + CUE) for drives that cannot do raw reads."""
+    pkg = norm(a.package)
+    nn = f"{a.disc:02d}"
+    base = f"{pkg}_Disc_{nn}"
+    ddir = os.path.join(ROOT, pkg, f"Disc_{nn}")
+    os.makedirs(ddir, exist_ok=True)
+    if any(f.startswith(base + ".") for f in os.listdir(ddir)):
+        print(f"EXISTS: {ddir} already holds an image. Not overwriting.")
+        sys.exit(3)
+    if not media_present():
+        print("NO_MEDIA")
+        sys.exit(2)
+    vi = volume_info() or {"label": "", "serial": "", "filesystem": ""}
+    log_session(f"START standard-read imaging {pkg} disc {nn} (label {vi['label']}, serial {vi['serial']})")
+    t0 = time.time()
+    def find_game(sizes):
+        c = redump.candidates(sizes)
+        if not c:
+            return None
+        return c[0], redump.load()[0][c[0]]
+    r = cooked.image(DRIVE, ddir, base, progress=lambda m: stage(base, m), passes=2, find_game=find_game)
+    stage(base, "Hashing and checking the image")
+    hs = write_hash_manifest(ddir, base, r["files"], a.title)
+    iso = r.get("iso")
+    mt = mount_test(iso) if iso else {"ok": True, "summary": "no data track"}
+    per = r.get("redump_tracks") or []
+    exact = bool(per) and all(per)
+    clean = r["verified"] and mt["ok"]
+    status = "VERIFIED" if (clean or exact) else "COMPLETED_WITH_ERRORS"
+    ntr = len([t for t in r["toc"] if t["n"] != 0xAA])
+    notes = ["drive cannot do raw/scrambled reads: imaged with standard reads; raw Mode 1 sectors rebuilt "
+             "(sync/header/EDC/ECC) and audio read as one stream",
+             "every sector read twice; " + ("both passes identical" if not r["mismatch"] else f"passes DIFFER on {r['mismatch']}"),
+             mt["summary"]]
+    if r.get("redump_game"):
+        notes.append(f"redump.org '{r['redump_game']}': {sum(per)}/{len(per)} tracks match exactly"
+                     + (f" (drive read offset {r.get('read_offset_samples', 0):+d} samples)" if ntr > 1 else ""))
+    else:
+        notes.append("not in the redump.org database (no exact-copy proof possible; two-pass check only)")
+    if r["bad_sectors"]:
+        notes.append(f"{r['bad_sectors']} unreadable sector(s) zero-filled")
+    if a.notes:
+        notes.append(a.notes)
+    with open(os.path.join(ddir, "standard_read.json"), "w", encoding="utf-8") as fo:
+        json.dump({k: v for k, v in r.items() if k != "files"}, fo, indent=1)
+    row = {k: "" for k in FIELDS}
+    row.update({"software_package": pkg, "title": a.title, "disc_number": a.disc, "disc_kind": a.kind,
+                "volume_label": vi["label"], "volume_serial": vi["serial"], "drive_letter": DRIVE,
+                "image_filename": os.path.basename(r["files"][0]), "image_format": "BIN/CUE (rebuilt) + ISO",
+                "image_size_bytes": sum(os.path.getsize(f) for f in r["files"]),
+                "sha256": hs[os.path.basename(iso)]["sha256"] if iso else "", "imaging_date": now(),
+                "verification_status": status, "read_errors": r["bad_sectors"], "retry_limit": cooked.TRIES,
+                "redump": (f"{r['redump_game']}: {sum(per)}/{len(per)} tracks" if r.get("redump_game") else "no match"), "notes": "; ".join(notes)})
+    old = next((x for x in rows() if x["software_package"] == pkg and str(x["disc_number"]) == str(a.disc)), None)
+    if old and old.get("files_copy"):
+        row["files_copy"] = old["files_copy"]
+    append_inventory(row)
+    update_pkg_md(pkg, a.title)
+    log_session(f"END standard-read imaging {pkg} disc {nn}: {status}, {r['bad_sectors']} bad sectors, "
+                f"{int(time.time() - t0)} s")
+    cmd_report(None)
+    stage(base, f"Finished: {status}")
+    print("RESULT", json.dumps({**row, "dir": ddir, "redump_tracks": per, "mount": mt["summary"]}, default=str), flush=True)
+
+
+def cmd_salvage(a):
+    if not media_present():
+        print("NO_MEDIA")
+        sys.exit(2)
+    run_salvage(a, norm(a.package), a.disc)
+
+
+def cmd_fill(a):
+    """Accept a replacement for an incomplete file only if it matches every byte read from the disc."""
+    pkg = norm(a.package)
+    dest = files_dest(pkg, a.disc)
+    ok, why = salvage.fill_from_candidate(dest, a.file, a.candidate, a.source)
+    log_session(f"FILL {pkg} disc {a.disc:02d} {a.file} from {a.source}: {'ACCEPTED' if ok else 'REJECTED'} ({why})")
+    if ok:
+        s = salvage.summary(json.load(open(dest + "_salvage.json", encoding="utf-8")))
+        row = next((r for r in rows() if r["software_package"] == pkg and str(r["disc_number"]) == str(a.disc)), None)
+        if row:
+            row["files_copy"] = (f"{s['ok'] + s['recovered_online']} of {s['files']} files complete"
+                                 + (f" ({s['recovered_online']} from exact online matches)" if s["recovered_online"] else "")
+                                 + (f", {s['incomplete']} incomplete" if s["incomplete"] else "") + f" -> {dest}")
+            append_inventory(row)
+            update_pkg_md(pkg, row["title"])
+            cmd_report(None)
+    print(json.dumps({"accepted": ok, "detail": why}))
 
 
 def _start_drive_watchdog(proc):
@@ -767,7 +916,8 @@ def finalize(a, pkg, base, ddir, work, stamp, vi, rc, text, t0):
     update_pkg_md(pkg, a.title)
     log_session(f"END {pkg} disc {a.disc:02d}: {status} {fmt} {size} bytes")
     cmd_report(None)
-    print("RESULT", json.dumps(row))
+    print("RESULT", json.dumps(row), flush=True)
+    return row
 
 
 def cmd_adopt(a):
@@ -802,7 +952,7 @@ def rows():
 
 
 BADGE = {"VERIFIED": "✅ VERIFIED", "COMPLETED_WITH_ERRORS": "⚠️ COMPLETED_WITH_ERRORS",
-         "PARTIAL": "🟧 PARTIAL", "FAILED": "❌ FAILED"}
+         "PARTIAL": "🟧 PARTIAL", "FAILED": "❌ FAILED", "FILES_ONLY": "🗂️ FILES ONLY"}
 
 
 def update_pkg_md(pkg, title, complete=None, expected=None):
@@ -827,6 +977,11 @@ def update_pkg_md(pkg, title, complete=None, expected=None):
     lines += [f"Disc {r['disc_number']}  {r['sha256']}" for r in rs]
     lines += ["```", "", "## Notes", ""]
     lines += [f"- Disc {r['disc_number']}: {r['notes'] or '(none)'}" for r in rs]
+    fc = [r for r in rs if r.get("files_copy")]
+    if fc:
+        lines += ["", "## 🗂️ File copies", "", "Readable files copied from discs that did not image cleanly "
+                  "(details in each `Disc_NN_SALVAGE_REPORT.md`):", ""]
+        lines += [f"- Disc {r['disc_number']}: {r['files_copy']}" for r in fc]
     open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 
 
@@ -920,6 +1075,18 @@ def main():
     i.add_argument("--format", choices=["auto", "iso", "bincue", "zip"], default="auto")
     i.add_argument("--deep", action="store_true", help="3 recovery passes at 8x, 4x, 1x")
     i.add_argument("--force", action="store_true", help="image even if the drive health check fails")
+    i.add_argument("--no-salvage", action="store_true", help="do not copy files when the image is not clean")
+    sv = sp.add_parser("salvage", help="copy every readable file from the disc")
+    sv.add_argument("--package", required=True); sv.add_argument("--disc", type=int, required=True)
+    sv.add_argument("--title", required=True); sv.add_argument("--kind", default="install"); sv.add_argument("--notes", default="")
+    fl = sp.add_parser("fill", help="replace an incomplete file with an exact match found elsewhere")
+    fl.add_argument("--package", required=True); fl.add_argument("--disc", type=int, required=True)
+    fl.add_argument("--file", required=True, help="path inside the disc, as in the manifest")
+    fl.add_argument("--candidate", required=True); fl.add_argument("--source", required=True, help="where the file came from (URL)")
+    st = sp.add_parser("standard", help="ISO + WAV + CUE with standard reads (drives without raw read support)")
+    st.add_argument("--package", required=True); st.add_argument("--disc", type=int, required=True)
+    st.add_argument("--title", required=True); st.add_argument("--kind", default="install"); st.add_argument("--notes", default="")
+    st.add_argument("--format", default="auto"); st.add_argument("--deep", action="store_true"); st.add_argument("--force", action="store_true")
     ad = sp.add_parser("adopt")
     ad.add_argument("--package", required=True); ad.add_argument("--disc", type=int, required=True)
     ad.add_argument("--title", required=True); ad.add_argument("--kind", default="install")
@@ -930,7 +1097,7 @@ def main():
     sp.add_parser("report"); sp.add_parser("eject"); sp.add_parser("redump-update")
     a = ap.parse_args()
     {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
-     "finish": cmd_finish, "adopt": cmd_adopt, "report": cmd_report, "eject": cmd_eject,
+     "finish": cmd_finish, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill, "report": cmd_report, "eject": cmd_eject,
      "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c](a)
 
 
