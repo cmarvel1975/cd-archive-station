@@ -192,7 +192,8 @@ def ia_candidates(identifier, want_names, want_sizes, work, say=lambda m: None, 
         if not safety.allowed_name(n):
             continue
         base = os.path.basename(n).lower()
-        if base in names or f["size"] in want_sizes:
+        # archive.org lists each file's size: a file of another size cannot be the damaged one, so skip it
+        if (f["size"] in want_sizes) if f["size"] else (base in names):
             say(f"archive.org: fetching {n}")
             yield f"archive.org/{identifier}/{n}", ia_fetch(identifier, n, dl, max_bytes)
         elif n.lower().endswith(".zip"):
@@ -201,7 +202,7 @@ def ia_candidates(identifier, want_names, want_sizes, work, say=lambda m: None, 
             except Exception:
                 members = []
             for m, sz in members:
-                if os.path.basename(m).lower() in names or sz in want_sizes:
+                if (sz in want_sizes) if sz else (os.path.basename(m).lower() in names):
                     say(f"archive.org: fetching {m} from inside {n}")
                     yield f"archive.org/{identifier}/{n}/{m}", ia_fetch(identifier, f"{n}/{m}", dl, max_bytes)
         elif n.lower().endswith((".iso", ".bin")) and f["size"] <= max_bytes:

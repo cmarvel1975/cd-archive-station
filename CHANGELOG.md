@@ -5,6 +5,23 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.17] - 2026-12-14
+
+### Changed
+- **Station page redesign.** Nothing moves or rescales while a read runs: every live line (phase, title, status, chips, figures) has a fixed height, and the page only rescales when the window changes. Before, a longer status line made the whole page zoom out and back in. A live **Activity** panel fills the space under the disc. The four figures have clearer labels, plus a progress bar and "% proven so far". **How it works** folds away. Chips that don't fit are left out whole, not cut off.
+- **Time left** is a range based on the recent pace ("15–25 min"), or "by 5:57 PM at the latest" while a time limit is running. It used to divide the rest of the disc by the average speed since the start, which gave figures like "59 hours". A **Last good read N s ago** chip shows when the drive is stuck on damage.
+- **Repair rounds spend time where data comes back.** Sectors that already returned partial data go first, then the edges of each damaged zone. A zone where 12 sectors in a row fail every try, with nothing recovered, is given up, and later rounds only sample it (1 in 64). The rounds stop after two rounds that recover nothing. On a simulated disc with a 2,000-sector dead band plus 20 weak spots, all weak spots are now recovered. Before, the whole time limit went into the dead band.
+
+### Added
+- **Damage map in GNU ddrescue format** (`<disc>.mapfile`, 2048-byte sectors) next to each image. A second drive, or `ddrescue -b2048`, can finish just the missing sectors.
+- **Keeps the PC awake** during disc reads and repairs (Windows drops this when the job ends).
+- **Done notice:** a Windows notification when a read or repair ends, and the window title shows ✓ Done / ⚠ Error until you look.
+- **Known-file check:** each downloaded replacement is looked up by fingerprint in CIRCL hashlookup (free, no key; includes NIST's software library). A match is noted in the verdict; it never overrides Defender or VirusTotal.
+
+### Fixed
+- **Defender verdict:** MpCmdRun exits with 2 both for "threat found" and for "the scan failed". A failed scan is no longer reported as a threat (checked on DigiDesktop: a missing file gives exit 2).
+- **archive.org downloads:** a file whose listed size differs from the damaged file is skipped, since it cannot be the same file.
+
 ## [0.7.16] - 2026-12-14
 
 ### Fixed

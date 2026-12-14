@@ -79,6 +79,24 @@ def vt_lookup(sha256, key):
             "total": sum(int(st.get(k, 0)) for k in ("malicious", "suspicious", "undetected", "harmless"))}
 
 
+CIRCL_URL = "https://hashlookup.circl.lu/lookup/sha256/"
+
+
+def circl_lookup(sha256):
+    """CIRCL hashlookup (free, no key; holds NIST's software reference library): {'known': bool, 'product'?}.
+    Only the fingerprint is sent. Raises on network problems."""
+    req = urllib.request.Request(CIRCL_URL + sha256, headers={"User-Agent": "CDArchiveStation", "Accept": "application/json"})
+    try:
+        d = json.loads(urllib.request.urlopen(req, timeout=20).read())
+    except urllib.error.HTTPError as e:
+        if e.code in (404, 400):
+            return {"known": False}
+        raise
+    pc = d.get("ProductCode")
+    prod = d.get("ProductName") or (pc.get("ProductName") if isinstance(pc, dict) else "")
+    return {"known": True, "product": str(prod or ""), "name": str(d.get("FileName") or "")}
+
+
 def _mpcmdrun():
     for base in (os.environ.get("ProgramFiles", r"C:\Program Files"),):
         p = os.path.join(base, "Windows Defender", "MpCmdRun.exe")
@@ -120,6 +138,10 @@ def defender_scan(path):
 def check(path, vt_key):
     """{'ok', 'verdict', 'sha256', 'virustotal', 'defender'} for a downloaded file."""
     sha = sha256_file(path)
+    try:
+        known = circl_lookup(sha)
+    except Exception:                  # noqa: BLE001 - only extra information: never blocks a check
+        known = None
     vt, vt_err = None, None
     if vt_key:
         try:
@@ -127,12 +149,14 @@ def check(path, vt_key):
         except Exception as e:        # noqa: BLE001 - a lookup failure is reported, Defender still decides
             vt_err = str(e)
     df = defender_scan(path)
-    out = {"sha256": sha, "virustotal": vt or ({"error": vt_err} if vt_err else None), "defender": df}
+    out = {"sha256": sha, "virustotal": vt or ({"error": vt_err} if vt_err else None), "defender": df, "known": known}
     if df.get("ran") and df.get("threat"):
         return {**out, "ok": False, "verdict": "Windows Defender found a threat" + (f" ({df['name']})" if df.get("name") else "")}
     if vt and not vt.get("unknown") and vt["malicious"] >= VT_REFUSE:
         return {**out, "ok": False, "verdict": f"VirusTotal: {vt['malicious']} of {vt['total']} scanners call it malicious"}
     parts = []
+    if known and known.get("known"):
+        parts.append("a known file in NIST's software library" + (f" ({known['product']})" if known.get("product") else ""))
     if vt and vt.get("unknown"):
         parts.append("not known to VirusTotal")
     elif vt:

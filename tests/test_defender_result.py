@@ -40,6 +40,7 @@ class DefenderResultTests(unittest.TestCase):
 
     def test_failed_scan_leads_to_unchecked_not_threat_verdict(self):
         with patch.object(safety, "defender_scan", lambda p: {"ran": False, "error": "hr = 0x80070002"}), \
+                patch.object(safety, "circl_lookup", lambda h: {"known": False}), \
                 patch.object(safety, "sha256_file", lambda p: "0" * 64):
             v = safety.check("x.bin", None)
         self.assertNotIn("threat", v["verdict"].lower())
