@@ -5,7 +5,7 @@ Start menu shortcuts. The first start from a shortcut runs setup.ps1 in a window
 download, config.json, redump.org database); launch.vbs runs it again whenever Python can't be found.
 Settings, the GitHub token and the archive itself are never touched by install, upgrade or uninstall.
 """
-import os, re, subprocess, sys, uuid
+import os, re, shutil, subprocess, sys, uuid
 from xml.sax.saxutils import quoteattr
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -25,6 +25,8 @@ def guid(name):
 # goes, and whether to install the game helpers. Fresh installs only; an upgrade keeps both folders.
 # wixl ignores Indirect="yes", so each folder gets its own Browse dialog.
 # wixl only accepts <UI> inside a <Fragment>, so it is referenced from the Product with <UIRef>.
+# FoldersDlg has a fixed Sequence: wixl turned Before="ProgressDlg" into Sequence 1 (0.6.4-0.6.7), so the
+# dialog ran before AppSearch and costing, the folder boxes were empty and Install failed with error 2343.
 BTN = 'Width="56" Height="17"'
 UI_XML = f"""    <UI Id="CDASUI">
       <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
@@ -44,6 +46,11 @@ UI_XML = f"""    <UI Id="CDASUI">
       <DialogRef Id="ExitDialog" />
       <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999">1</Publish>
       <Dialog Id="FoldersDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="Install" Type="PushButton" X="236" Y="243" {BTN} Default="yes" Text="Install">
+          <Publish Event="SetTargetPath" Value="INSTALLDIR">1</Publish>
+          <Publish Event="SetTargetPath" Value="LIBRARYDIR">1</Publish>
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
         <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
         <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{{\\WixUI_Font_Title}}Install [ProductName] [ProductVersion]" />
         <Control Id="Desc" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Choose where things go. You can change the library later in Settings." />
@@ -61,16 +68,15 @@ UI_XML = f"""    <UI Id="CDASUI">
         <Control Id="Helpers" Type="CheckBox" X="20" Y="160" Width="330" Height="18" Property="HELPERS" CheckBoxValue="1" Text="Also install the game helpers: WinCDEmu, DirectX 9 runtime and DirectPlay" />
         <Control Id="HelpersNote" Type="Text" X="33" Y="178" Width="317" Height="40" NoPrefix="yes" Text="They let old games mount and run. They come from the official sources and are signature-checked. The first time the app starts, Windows asks for permission once." />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
-        <Control Id="Install" Type="PushButton" X="236" Y="243" {BTN} Default="yes" Text="Install">
-          <Publish Event="SetTargetPath" Value="INSTALLDIR">1</Publish>
-          <Publish Event="SetTargetPath" Value="LIBRARYDIR">1</Publish>
-          <Publish Event="EndDialog" Value="Return">1</Publish>
-        </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" {BTN} Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
         </Control>
       </Dialog>
       <Dialog Id="BrowseAppDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="OK" Type="PushButton" X="236" Y="243" {BTN} Default="yes" Text="OK">
+          <Publish Event="SetTargetPath" Value="INSTALLDIR">1</Publish>
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
         <Control Id="Text" Type="Text" X="20" Y="14" Width="330" Height="15" NoPrefix="yes" Text="{{\\WixUI_Font_Title}}Pick a folder" />
         <Control Id="ComboLabel" Type="Text" X="20" Y="40" Width="44" Height="14" TabSkip="no" Text="Look in:" />
         <Control Id="DirectoryCombo" Type="DirectoryCombo" X="66" Y="37" Width="166" Height="80" Property="INSTALLDIR" Fixed="yes" Remote="yes" />
@@ -84,16 +90,16 @@ UI_XML = f"""    <UI Id="CDASUI">
         <Control Id="PathLabel" Type="Text" X="20" Y="188" Width="330" Height="10" TabSkip="no" Text="Folder:" />
         <Control Id="PathEdit" Type="PathEdit" X="20" Y="200" Width="324" Height="18" Property="INSTALLDIR" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
-        <Control Id="OK" Type="PushButton" X="236" Y="243" {BTN} Default="yes" Text="OK">
-          <Publish Event="SetTargetPath" Value="INSTALLDIR">1</Publish>
-          <Publish Event="EndDialog" Value="Return">1</Publish>
-        </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" {BTN} Cancel="yes" Text="Cancel">
           <Publish Event="Reset" Value="0">1</Publish>
           <Publish Event="EndDialog" Value="Return">1</Publish>
         </Control>
       </Dialog>
       <Dialog Id="BrowseLibDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="OK" Type="PushButton" X="236" Y="243" {BTN} Default="yes" Text="OK">
+          <Publish Event="SetTargetPath" Value="LIBRARYDIR">1</Publish>
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
         <Control Id="Text" Type="Text" X="20" Y="14" Width="330" Height="15" NoPrefix="yes" Text="{{\\WixUI_Font_Title}}Pick a folder" />
         <Control Id="ComboLabel" Type="Text" X="20" Y="40" Width="44" Height="14" TabSkip="no" Text="Look in:" />
         <Control Id="DirectoryCombo" Type="DirectoryCombo" X="66" Y="37" Width="166" Height="80" Property="LIBRARYDIR" Fixed="yes" Remote="yes" />
@@ -107,20 +113,45 @@ UI_XML = f"""    <UI Id="CDASUI">
         <Control Id="PathLabel" Type="Text" X="20" Y="188" Width="330" Height="10" TabSkip="no" Text="Folder:" />
         <Control Id="PathEdit" Type="PathEdit" X="20" Y="200" Width="324" Height="18" Property="LIBRARYDIR" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
-        <Control Id="OK" Type="PushButton" X="236" Y="243" {BTN} Default="yes" Text="OK">
-          <Publish Event="SetTargetPath" Value="LIBRARYDIR">1</Publish>
-          <Publish Event="EndDialog" Value="Return">1</Publish>
-        </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" {BTN} Cancel="yes" Text="Cancel">
           <Publish Event="Reset" Value="0">1</Publish>
           <Publish Event="EndDialog" Value="Return">1</Publish>
         </Control>
       </Dialog>
       <InstallUISequence>
-        <Show Dialog="FoldersDlg" Before="ProgressDlg">NOT Installed AND NOT OLDERFOUND</Show>
+        <Show Dialog="FoldersDlg" Sequence="1297">NOT Installed AND NOT OLDERFOUND</Show>
       </InstallUISequence>
     </UI>
     <UIRef Id="WixUI_Common" />"""
+
+
+def check_ui_sequence(msi):
+    """Fail the build unless the folder page comes after costing (else Install fails with error 2343).
+    Needs msiinfo (apt msitools); skipped with a note where only wixl is installed."""
+    if not shutil.which("msiinfo"):
+        print("note: msiinfo not found, InstallUISequence not checked")
+        return
+    rows = subprocess.run(["msiinfo", "export", msi, "InstallUISequence"], check=True,
+                          capture_output=True, text=True).stdout.splitlines()[3:]
+    seq = {r.split("\t")[0]: int(r.split("\t")[2]) for r in rows if r.count("\t") == 2 and r.split("\t")[2].lstrip("-").isdigit()}
+    if not seq.get("CostFinalize", 10**6) < seq.get("FoldersDlg", -1) < seq.get("ProgressDlg", -1):
+        raise SystemExit(f"InstallUISequence is wrong: {seq}")
+    # Each of our dialogs: the first control must sit in one closed tab loop (else error 2834 on open).
+    def table(name):
+        lines = subprocess.run(["msiinfo", "export", msi, name], check=True, capture_output=True,
+                               text=True).stdout.splitlines()
+        head = lines[0].split("\t")
+        return [dict(zip(head, l.split("\t"))) for l in lines[3:]]
+    nxt = {(r["Dialog_"], r["Control"]): r["Control_Next"] for r in table("Control")}
+    for d in table("Dialog"):
+        if d["Dialog"] not in ("FoldersDlg", "BrowseAppDlg", "BrowseLibDlg"):
+            continue
+        c, seen = d["Control_First"], []
+        while c and c not in seen:
+            seen.append(c)
+            c = nxt.get((d["Dialog"], c), "")
+        if c != d["Control_First"]:
+            raise SystemExit(f"{d['Dialog']}: tab loop from {d['Control_First']} is broken: {seen}")
 
 
 def main():
@@ -166,7 +197,7 @@ def main():
       <UpgradeVersion Minimum="{version}" IncludeMinimum="no" OnlyDetect="yes" Property="NEWERFOUND" />
     </Upgrade>
     <Directory Id="TARGETDIR" Name="SourceDir">
-      <Directory Id="ProfileFolder">
+      <Directory Id="LocalAppDataFolder">
         <Directory Id="INSTALLDIR" Name="cdarchive">
           <Component Id="App" Guid="{guid('app')}">
             <RegistryValue Root="HKCU" Key="{reg}" Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
@@ -206,7 +237,14 @@ def main():
       <ComponentRef Id="Shortcuts" />
     </Feature>
     <UIRef Id="CDASUI" />
+    <!-- New installs default to %USERPROFILE%\\cdarchive (an upgrade keeps INSTALLDIR from the registry, found by
+         AppSearch at 50). Fixed Sequence numbers: wixl turns Before="..." into Sequence 1. -->
+    <CustomAction Id="DefaultInstallDir" Property="INSTALLDIR" Value="[%USERPROFILE]\\cdarchive\\" />
+    <InstallUISequence>
+      <Custom Action="DefaultInstallDir" Sequence="60">NOT INSTALLDIR</Custom>
+    </InstallUISequence>
     <InstallExecuteSequence>
+      <Custom Action="DefaultInstallDir" Sequence="60">NOT INSTALLDIR</Custom>
       <RemoveExistingProducts After="InstallInitialize" />
     </InstallExecuteSequence>
   </Product>
@@ -219,6 +257,7 @@ def main():
     open(wxs_path, "w", encoding="utf-8").write(wxs)
     out = os.path.join(ROOT, "dist", f"CDArchiveStation-{version}.msi")
     subprocess.run(["wixl", "-v", "--ext", "ui", "-o", out, wxs_path], check=True)
+    check_ui_sequence(out)
     print(out, os.path.getsize(out), "bytes")
 
 
