@@ -72,6 +72,11 @@ button,input,select,textarea{font:inherit;color:inherit}
 .dot.warn{background:var(--warn);box-shadow:0 0 0 4px var(--warn-bg)}
 .dot.busy{background:var(--accent);box-shadow:0 0 0 4px var(--info-bg),0 0 14px var(--accent);animation:pulse 1.4s infinite}
 @keyframes pulse{50%{opacity:.35}}
+.pbar{height:6px;border-radius:6px;background:var(--todo);overflow:hidden;margin-top:8px;position:relative}
+.pbar i{display:block;height:100%;width:0;border-radius:6px;background:linear-gradient(90deg,var(--ok),var(--accent));transition:width .5s ease}
+.pbar.ind i{width:30%!important;position:absolute;animation:indet 1.3s ease-in-out infinite;transition:none}
+@keyframes indet{from{left:-30%}to{left:100%}}
+@media (prefers-reduced-motion:reduce){.pbar.ind i{animation:pulse 1.6s infinite;left:0}}
 .muted{color:var(--muted)}
 /* main */
 main{overflow:auto;padding:22px 28px 26px;min-width:0}
@@ -316,7 +321,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
   <main>
     <div class="card glass" id="helperbar" style="display:none;margin-bottom:16px;align-items:center;gap:14px;border:1px solid var(--warn)">
       <span class="dot warn"></span>
-      <div style="flex:1"><b id="hb-title">Game helpers missing</b><div class="muted" id="hb-sub" style="font-size:13px">Old games need these to mount and run. Official downloads, signature-checked; Windows asks for permission once.</div></div>
+      <div style="flex:1"><b id="hb-title">Game helpers missing</b><div class="muted" id="hb-sub" style="font-size:13px">Old games need these to mount and run. Official downloads, signature-checked; Windows asks for permission once.</div><div class="pbar" id="hb-bar" style="visibility:hidden" aria-hidden="true"><i></i></div></div>
       <button class="btn primary" id="hb-install">Install</button><button class="btn" id="hb-later">Not now</button>
     </div>
     <!-- STATION -->
@@ -457,7 +462,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
         </div>
         <div class="stack">
           <div class="card glass"><h2>Helper programs</h2><div id="p-tools"></div>
-            <div class="muted" id="p-toolmsg" style="font-size:13.5px;margin-top:10px"></div></div>
+            <div class="muted" id="p-toolmsg" style="font-size:13.5px;margin-top:10px;min-height:20px"></div><div class="pbar" id="p-toolbar" style="visibility:hidden" aria-hidden="true"><i></i></div></div>
           <div class="card glass how"><h2 style="color:var(--text)">Which copy is used</h2>
             <ul><li><span>1</span><div><b>Patched</b> if there is one (latest official version), else</div></li>
             <li><span>2</span><div><b>Fixed</b> (repaired from a proven outside source), else</div></li>
@@ -589,7 +594,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
           <button class="btn primary" id="u-check">Check for updates</button>
           <button class="btn primary" id="u-install" style="display:none">Install update</button>
-          <span class="muted" id="u-msg" style="font-size:14px"></span></div>
+          <span class="muted" id="u-msg" style="font-size:14px"></span><div class="pbar" id="u-bar" style="visibility:hidden;flex:1 1 160px;max-width:320px;margin-top:0" aria-hidden="true"><i></i></div></div>
         <div id="u-notes" class="muted" style="font-size:13px;margin-top:10px;max-height:120px;overflow:auto;white-space:pre-wrap;display:none"></div>
         <p class="muted" style="font-size:13px;margin-top:12px">Updates come from the releases of <b id="u-repo"></b>. No token is needed while that repository is public. A token, if you add one, is stored on this computer only (<span data-lx="in your desktop keyring">encrypted for your Windows account</span>), and only sent to api.github.com.</p>
       </div>
@@ -928,6 +933,8 @@ function render(s) {
   const tsx0 = s.tools || {};
   if (render.toolSeq !== undefined && tsx0.seq !== render.toolSeq && document.querySelector('#v-play.on')) loadPlay();   // helper list after an install
   render.toolSeq = tsx0.seq;
+  setBar('#p-toolbar', tsx0); setBar('#hb-bar', tsx0);
+  if (tsx0.stage === 'working' && $('#p-toolmsg')) $('#p-toolmsg').textContent = tsx0.message + (tsx0.total ? ` · ${Math.floor(tsx0.got / tsx0.total * 100)}% of ${fmtB(tsx0.total)}` : '');
   const hb = s.helpers || {}, tsx = tsx0, hbOn = (hb.missing || []).length && (!hb.dismissed || tsx.stage === 'working' || HB.asked);
   $('#helperbar').style.display = hbOn ? 'flex' : 'none';
   if (hbOn) {
@@ -1279,12 +1286,19 @@ function linuxPage() {
   document.body.classList.add('lx');
   document.querySelectorAll('[data-lx]').forEach(el => { el.textContent = el.dataset.lx; });
 }
+function setBar(sel, st) {      // a thin bar under a long step: real % when the size is known, else a moving stripe
+  const el = $(sel); if (!el) return; const on = st && st.stage === 'working';
+  el.style.visibility = on ? 'visible' : 'hidden'; el.classList.toggle('ind', !!on && !st.total);
+  el.firstElementChild.style.width = on && st.total ? Math.min(100, st.got / st.total * 100).toFixed(1) + '%' : '0';
+}
 function drawTools(t, _) {
   t = t || {}; const row = (ok, name, what, btn) => `<div class="toolrow"><span class="dot ${ok ? 'ok' : 'warn'}"></span><div><b>${name}</b><div class="muted" style="font-size:12.5px">${what}</div></div>${ok ? '<span class="badge b-ok">Ready</span>' : (btn || '<span class="badge b-warn">Not installed</span>')}</div>`;
   if (LX) {
     const hint = k => `<span class="badge b-warn" title="Install it with: ${esc((t.hints || {})[k] || '')}">${esc((t.hints || {})[k] || 'Not installed')}</span>`;
     $('#p-tools').innerHTML =
-      row(true, 'udisks', 'Mounts images read-only without a password, like the file manager does.', '') +
+      row(t.udisks !== false, 'udisks', 'Mounts images read-only without a password, like the file manager does.', '<span class="badge b-warn">Install udisks2</span>') +
+      row(t.redumper, 'redumper', 'Only for drives that can read scrambled sectors (redump-style reads). The deep read needs nothing extra.', '<button class="btn" onclick="playOp(\'install_redumper\')" title="Download the official redumper release (checked against its SHA-256)" aria-label="Download redumper">Get it</button>') +
+      row(t.clamav, 'ClamAV', 'Virus check for replacement files that Repair downloads.', hint('clamscan')) +
       row(t.dosbox, 'DOSBox', 'Runs DOS games with the CD image and its music. Free, open source.', hint('dosbox')) +
       row(t.sevenzip, '7-Zip', 'Opens patch archives (7z, RAR, CAB, self-extracting EXE) for Repair and Patch.', hint('7z')) +
       row(t.wine, 'Wine', 'Runs Windows install programs and games.', hint('wine')) +
@@ -1454,7 +1468,8 @@ $('#u-install').onclick = async () => {
 let updClosing = false;
 function renderUpdate(u) {
   if (!u || !u.stage) return;
-  $('#u-msg').textContent = u.message;
+  $('#u-msg').textContent = u.message + (u.stage === 'downloading' && u.total ? ` · ${Math.floor(u.got / u.total * 100)}%` : '');
+  setBar('#u-bar', {stage: u.stage === 'downloading' || u.stage === 'installing' ? 'working' : '', got: u.got, total: u.stage === 'downloading' ? u.total : 0});
   if (u.stage === 'installing' && !updClosing) { updClosing = true; toast(u.message); setTimeout(() => window.close(), 3500); }
   if (u.stage === 'error') $('#u-install').style.display = '';
 }

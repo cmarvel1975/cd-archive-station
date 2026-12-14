@@ -786,15 +786,23 @@ def helpers_banner(c):
             "dismissed": c.get("helpers_dismissed_version") == APP_VERSION}
 
 
+def _tool_progress(got, total):
+    TOOLS_STATE.update(got=got, total=total)
+
+
 def _bg_tool(name, fn):
     def run():
+        import tools
         try:
-            TOOLS_STATE.update(stage="working", message=f"Downloading {name}…")
+            TOOLS_STATE.update(stage="working", message=f"Downloading {name}…", got=0, total=0)
+            tools.PROGRESS = _tool_progress
             r = fn()
             TOOLS_STATE.update(stage="done", message=r if isinstance(r, str) and r else f"{name} is ready")
         except Exception as e:                       # noqa: BLE001  shown to the user
             TOOLS_STATE.update(stage="error", message=f"{name}: {e}")
         finally:                                     # the page reloads the helper list when seq moves
+            tools.PROGRESS = None
+            TOOLS_STATE.update(got=0, total=0)
             _HELPERS["t"] = 0
             TOOLS_STATE["seq"] = TOOLS_STATE.get("seq", 0) + 1
     if TOOLS_STATE.get("stage") == "working":
@@ -832,6 +840,8 @@ def play_op(d):
     import mountplay, tools
     op = d.get("op")
     lib = library_root()
+    if op == "install_redumper" and hostos.LINUX:
+        return _bg_tool("redumper", tools.redumper), "started"
     if op == "install_tools":
         return _bg_tool("DOSBox Staging and 7-Zip", lambda: (tools.dosbox(), tools.sevenzip())), "started"
     if op in ("install_helpers", "install_wincdemu"):
@@ -1373,8 +1383,16 @@ def install_update():
             raise RuntimeError(f"You already have {APP_VERSION}; the newest release is {latest}.")
         UPDATE["message"] = f"Downloading {a['name']} ({a.get('size', 0) // 1024} KB)"
         loc = gh(f"/releases/assets/{a['id']}", accept="application/octet-stream", raw=True)
-        data = urllib.request.urlopen(urllib.request.Request(loc, headers={"User-Agent": "CDArchiveStation"}),
-                                      timeout=120).read() if isinstance(loc, str) else loc
+        if isinstance(loc, str):
+            import tools
+            tools.PROGRESS = lambda g, t: UPDATE.update(got=g, total=t)
+            try:
+                data = tools._get(loc, 300)
+            finally:
+                tools.PROGRESS = None
+                UPDATE.update(got=0, total=0)
+        else:
+            data = loc
         got = hashlib.sha256(data).hexdigest()
         want = re.sub(r"^sha256:", "", str(a.get("digest") or "")).lower()
         if want and got != want:

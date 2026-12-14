@@ -34,7 +34,7 @@ NO_WINDOW = hostos.NO_WINDOW
 
 # Linux: the distribution's own packages (signed by Ubuntu / Fedora) instead of downloads.
 LINUX_PACKAGES = {"7z": ("7zip", "7zip"), "dosbox": ("dosbox", "dosbox-staging"), "ffmpeg": ("ffmpeg", "ffmpeg-free"),
-                  "wine": ("wine", "wine"), "clamscan": ("clamav", "clamav")}
+                  "wine": ("wine", "wine"), "clamscan": ("clamav", "clamav clamav-update")}
 
 
 def system_tool(*names):
@@ -71,10 +71,32 @@ HELPERS = ("wincdemu", "directx", "directplay")
 DOSBOX_REPO = "dosbox-staging/dosbox-staging"
 CLOUDFLARED_REPO = "cloudflare/cloudflared"
 FFMPEG_REPO = "BtbN/FFmpeg-Builds"           # official FFmpeg Windows builds linked from ffmpeg.org
+REDUMPER = {"tag": "b779", "repo": "superg/redumper",          # same build the Windows installer pins
+            "linux-x64": "eea43366b83a46c9e7f0734daceaced29446950a96c33f510f4303803dbd2e70",
+            "linux-arm64": "c37cd41d68fd354a4c920ccf0c20961401ea0def71a7d434a816e8008dc0fdb9"}
+
+
+PROGRESS = None          # optional hook (bytes_so_far, total_or_0): the app shows a progress bar with it
 
 
 def _get(url, timeout=120):
-    return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout).read()
+    """Download into memory, reporting progress through PROGRESS for anything bigger than a page."""
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
+        total = int(r.headers.get("Content-Length") or 0)
+        out, got, last = bytearray(), 0, 0.0
+        while True:
+            chunk = r.read(256 * 1024)
+            if not chunk:
+                break
+            out += chunk
+            got += len(chunk)
+            if PROGRESS and total > 1048576 and (time.time() - last > 0.25 or got == total):
+                last = time.time()
+                try:
+                    PROGRESS(got, total)
+                except Exception:                        # noqa: BLE001  a progress display must never break a download
+                    pass
+        return bytes(out)
 
 
 def _check(data, want, what):
@@ -208,6 +230,55 @@ def cloudflared():
     with open(os.path.join(root, "VERSION.txt"), "w") as f:
         f.write(rel.get("tag_name", ""))
     return exe
+
+
+def redumper_arch(machine=None):
+    import platform
+    m = (machine or platform.machine()).lower()
+    return "linux-arm64" if m in ("aarch64", "arm64") else "linux-x64"
+
+
+def redumper_path():
+    """Where redumper is on Linux: the user's own install first, else the copy this app downloaded, else None."""
+    p = system_tool("redumper")
+    if p:
+        return p
+    root = os.path.join(TOOLS, "redumper", REDUMPER["tag"])
+    for dp, _, fs in os.walk(root):
+        if "redumper" in fs:
+            return os.path.join(dp, "redumper")
+    return None
+
+
+def redumper():
+    """Linux: path to redumper, downloading the pinned official release (SHA-256 checked) on first use.
+    It is only needed for drives that can read scrambled sectors; the app's own deep read needs nothing."""
+    p = redumper_path()
+    if p:
+        return p
+    import io
+    import zipfile
+    arch = redumper_arch()
+    name = f"redumper-{REDUMPER['tag']}-{arch}.zip"
+    data = _get(f"https://github.com/{REDUMPER['repo']}/releases/download/{REDUMPER['tag']}/{name}", 600)
+    _check(data, REDUMPER[arch], "redumper")
+    root = os.path.join(TOOLS, "redumper", REDUMPER["tag"])
+    tmp = root + ".download"
+    shutil.rmtree(tmp, ignore_errors=True)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for m in z.infolist():                       # refuse paths that would land outside the folder
+            dest = os.path.realpath(os.path.join(tmp, m.filename))
+            if not dest.startswith(os.path.realpath(tmp) + os.sep):
+                raise RuntimeError("redumper download has an unsafe path; not installing it")
+        z.extractall(tmp)
+    exe = next((os.path.join(dp, "redumper") for dp, _, fs in os.walk(tmp) if "redumper" in fs), None)
+    if not exe:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise RuntimeError("redumper was not found in the download")
+    os.chmod(exe, 0o755)
+    shutil.rmtree(root, ignore_errors=True)
+    os.replace(tmp, root)
+    return redumper_path()
 
 
 def cloudflared_asset_name(machine=None):
@@ -400,7 +471,9 @@ def status():
         return {"sevenzip": bool(system_tool("7z", "7zz", "7za")), "dosbox": bool(system_tool("dosbox", "dosbox-staging")),
                 "cloudflared": bool(system_tool("cloudflared")) or has(os.path.join(TOOLS, "cloudflared", "cloudflared")),
                 "ffmpeg": bool(system_tool("ffmpeg")), "wine": bool(system_tool("wine")), "linux": True,
-                "hints": {k: install_hint(k) for k in ("7z", "dosbox", "ffmpeg", "wine")}}
+                "redumper": bool(redumper_path()), "clamav": bool(system_tool("clamdscan", "clamscan")),
+                "udisks": bool(system_tool("udisksctl")),
+                "hints": {k: install_hint(k) for k in ("7z", "dosbox", "ffmpeg", "wine", "clamscan")}}
     db = None
     for dp, _, fs in os.walk(os.path.join(TOOLS, "dosbox")):
         if "dosbox.exe" in [f.lower() for f in fs]:
@@ -420,10 +493,12 @@ if __name__ == "__main__":
             print(json.dumps(status()))
         elif cmd == "dosbox":
             print(dosbox())
+        elif cmd == "redumper":
+            print(redumper())
         elif cmd == "helpers":
             print(install_helpers(sys.argv[2:] or None))
         else:
-            sys.exit("usage: tools.py status | dosbox | helpers [wincdemu directx directplay]")
+            sys.exit("usage: tools.py status | dosbox | redumper | helpers [wincdemu directx directplay]")
     except Exception as e:                             # noqa: BLE001  shown in the setup window
         print("ERROR: " + str(e))
         sys.exit(1)

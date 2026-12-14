@@ -24,6 +24,16 @@ _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) e
 DRIVE = _cfg.get("drive", hostos.default_drive())
 REDUMPER = _cfg.get("redumper", (shutil.which("redumper") or "redumper") if hostos.LINUX else
                     r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
+
+
+def ensure_redumper():
+    """Linux: find redumper (own install or the app's copy), downloading the pinned release the first time."""
+    global REDUMPER
+    if hostos.LINUX and not os.path.exists(REDUMPER) and not shutil.which(REDUMPER):
+        import tools
+        print("Getting redumper (official release, checked against its SHA-256)…", flush=True)
+        REDUMPER = tools.redumper()
+    return REDUMPER
 REDUMPER_VER = "redumper b779"
 APP_VERSION = "0.7.17"
 
@@ -721,6 +731,7 @@ def cmd_image(a):
     work = os.path.join(ddir, f"_work_{stamp}")
     os.makedirs(work)
     log_session(f"START imaging {pkg} disc {nn} (label {vi['label']}, serial {vi['serial']})")
+    ensure_redumper()
     cmd = [REDUMPER, "disc", f"--drive={DRIVE}", f"--image-path={work}",
            f"--image-name={base}", f"--retries={RETRIES}", "--overread-leadout"]
     t0 = time.time()
