@@ -310,7 +310,10 @@ def next_disc(movies_root, package):
 
 def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=True, quality="best",
            log=print, status=print, app_version=""):
-    """Copy and encode. status(text, fraction 0..1) drives the progress bar. Returns the movie.json dict."""
+    """Copy and encode, always retaining originals. keep_original remains for API compatibility only.
+
+    status(text, fraction 0..1) drives the progress bar. Returns the movie.json dict.
+    """
     title = re.sub(r"[\x00-\x1f<>:\"/\\|?*]", "", title).strip()[:80] or scan_result["label"]
     package = safe_package(title)
     disc = int(disc or next_disc(movies_root, package))
