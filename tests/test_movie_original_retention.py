@@ -52,7 +52,7 @@ class MovieOriginalRetentionTests(unittest.TestCase):
         self.assertTrue(meta["original_kept"])
         self.assertTrue((original.parents[1] / "movie.json").is_file())
 
-    def test_completed_original_survives_encode_failure_for_retry(self):
+    def test_completed_original_survives_encode_failure_for_recovery(self):
         with patch.object(movies.tools, "ffmpeg", return_value="ffmpeg"), \
              patch.object(movies, "probe", return_value=60), \
              patch.object(movies, "encode", side_effect=RuntimeError("simulated encoder failure")):
