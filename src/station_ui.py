@@ -713,7 +713,8 @@ def movie_op(d):
         if not title:
             return False, "Give the movie a title, for example \"Christmas 1994\"."
         disc = int(d.get("disc") or 0) or None
-        keep = bool(d.get("keep", True))
+        # Original disc files are mandatory archive data; never trust a client toggle to delete them.
+        keep = True
         quality = d.get("quality") if d.get("quality") in ("best", "high", "good", "small") else "best"
         MOVIE_STATE.update(stage="working", message="Starting…", fraction=0, title=title)
 
