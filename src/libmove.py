@@ -222,7 +222,14 @@ def rename_game(lib, src, dst, title):
         td, dd = os.path.join(lib, c, tok), os.path.join(lib, c, dst)
         os.makedirs(dd, exist_ok=True)
         for x in os.listdir(td):
-            os.rename(os.path.join(td, x), os.path.join(dd, x))
+            # the game's own summary files win over the ones the disc moves just wrote (status, closed date);
+            # os.replace overwrites on Windows too, where os.rename refuses an existing target
+            src_p, dst_p = os.path.join(td, x), os.path.join(dd, x)
+            if os.path.isdir(src_p) and os.path.isdir(dst_p):
+                shutil.copytree(src_p, dst_p, dirs_exist_ok=True)
+                shutil.rmtree(src_p)
+            else:
+                os.replace(src_p, dst_p)
         os.rmdir(td)
     fields, rs = _read_inv(lib)
     for r in rs:

@@ -23,7 +23,7 @@ _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) e
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.7.11"
+APP_VERSION = "0.7.12"
 
 
 def library_root(c):
@@ -280,36 +280,57 @@ def pick_package(sug, label, rs):
     return title, pkg
 
 
+INSPECT_SECONDS = 8      # a scratched folder makes the drive retry ~10 s per read: answer with what was found by then
+
+
+def drive_root():
+    return DRIVE + "\\"
+
+
+def _scan_disc(root, out):
+    """Fill out with the disc's top level, docs, file count/size and programs. Runs in a worker thread, because
+    one read of a scratched folder can block for a long time and Identify must still answer."""
+    for e in sorted(os.listdir(root)):
+        p = os.path.join(root, e)
+        out["top"].append(e + ("/" if os.path.isdir(p) else f" ({os.path.getsize(p)})"))
+        if re.search(r"(autorun\.inf|readme|read\.me|\.nfo|setup\.ini|install.*\.txt|\.diz)$", e, re.I) and os.path.isfile(p):
+            out["docs"][e] = read_text(p, 3000)
+    base = root.rstrip("\\/").count(os.sep)
+    for d, _, files in os.walk(root):
+        for fn in files:
+            out["files"] += 1
+            try:
+                out["bytes"] += os.path.getsize(os.path.join(d, fn))
+            except OSError:
+                pass
+            if fn.lower().endswith(".exe") and d.rstrip("\\/").count(os.sep) - base <= 1:
+                out["exes"].append(os.path.join(d, fn))
+    out["done"] = True
+
+
 def cmd_inspect(a):
     vi = volume_info()
     if not vi:
         print(json.dumps({"error": NO_MEDIA_TEXT.get(tray_state(), "no readable media")}))
         return
-    root = DRIVE + "\\"
-    top = []
-    for e in sorted(os.listdir(root)):
-        p = os.path.join(root, e)
-        top.append(e + ("/" if os.path.isdir(p) else f" ({os.path.getsize(p)})"))
-    total_files, total_bytes, exes = 0, 0, []
-    for d, _, files in os.walk(root):
-        for fn in files:
-            total_files += 1
-            try:
-                total_bytes += os.path.getsize(os.path.join(d, fn))
-            except OSError:
-                pass
-            if fn.lower().endswith(".exe") and d.count("\\") <= 2:
-                exes.append(os.path.join(d, fn))
-    docs = {}
-    for e in os.listdir(root):
-        if re.search(r"(autorun\.inf|readme|read\.me|\.nfo|setup\.ini|install.*\.txt|\.diz)$", e, re.I) \
-                and os.path.isfile(os.path.join(root, e)):
-            docs[e] = read_text(os.path.join(root, e), 3000)
+    import threading
+    scan = {"top": [], "docs": {}, "files": 0, "bytes": 0, "exes": [], "done": False}
+    t0 = time.time()
+    th = threading.Thread(target=lambda: _scan_disc(drive_root(), scan), daemon=True)
+    th.start()
+    th.join(INSPECT_SECONDS)
+    partial = not scan["done"]
+    if partial:
+        applog(f"identify: the disc {vi['label']} is slow to read (scratches?); answered after {INSPECT_SECONDS:.0f} s "
+               f"with {scan['files']} files listed", "WARN")
+    top, docs, exes = list(scan["top"]), dict(scan["docs"]), list(scan["exes"])
+    total_files, total_bytes = scan["files"], scan["bytes"]
     ver = ""
     if exes:
         lst = ",".join("'" + x.replace("'", "''") + "'" for x in exes[:25])
         ver = ps(f"@({lst}) | % {{ $v=(Get-Item -LiteralPath $_).VersionInfo; "
-                 "'{0} | {1} | {2} | {3} | {4}' -f $_,$v.ProductName,$v.CompanyName,$v.FileDescription,$v.ProductVersion }")
+                 "'{0} | {1} | {2} | {3} | {4}' -f $_,$v.ProductName,$v.CompanyName,$v.FileDescription,$v.ProductVersion }",
+                 timeout=max(5, INSPECT_SECONDS * 2 - (time.time() - t0)))
     sug = ""                                         # from the game's own setup files or program
     for name, txt in docs.items():
         m = re.search(r"AppName\s*=\s*(.+)", txt) or re.search(r"header\s*=\s*(.+?)(?: Installation| Setup)?\s*$", txt, re.M | re.I)
@@ -340,7 +361,8 @@ def cmd_inspect(a):
     except Exception:
         red = []
     red = by_size[:4] + [g for g in red if g not in by_size]
-    print(json.dumps({"suggested_title": sug, "suggested_package": pkg, "title_source": source, "redump_candidates": red[:8],
+    print(json.dumps({"suggested_title": sug, "suggested_package": pkg, "title_source": source, "partial": partial,
+                      "redump_candidates": red[:8],
                       "label_disc_hint": int(m.group(1)) if m else None,
                       "next_disc": (max(existing) + 1) if existing else 1,
                       "volume": vi, "top_level": top, "file_count": total_files,

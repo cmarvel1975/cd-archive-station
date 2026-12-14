@@ -148,6 +148,25 @@ class LibraryMoveTests(_Library):
         with self.assertRaises(libmove.MoveError):
             libmove.rename_game(self.lib, "Mafia_Cd_1", "MAFIA", "Mafia")
 
+    def test_rename_works_where_rename_never_overwrites(self):
+        """Windows' rename refuses an existing target (Linux overwrites): the game's summary files must still
+        end up in the renamed game, its status kept, and no temporary folder left behind."""
+        st = json.load(open(self._orig("Mafia_Cd_1", ".package_state.json")))
+        st.update(status="COMPLETE", expected=1)
+        json.dump(st, open(self._orig("Mafia_Cd_1", ".package_state.json"), "w"))
+        real = os.rename
+
+        def windows_rename(a, b):
+            if os.path.exists(b):
+                raise FileExistsError(183, "Cannot create a file when that file already exists", b)
+            real(a, b)
+        from unittest.mock import patch
+        with patch.object(libmove.os, "rename", windows_rename):
+            libmove.rename_game(self.lib, "Mafia_Cd_1", "Alien_Test", "Alien Test")
+        self.assertEqual(sorted(os.listdir(os.path.join(self.lib, "original"))), ["Alien_Test", "MAFIA"])
+        st = json.load(open(self._orig("Alien_Test", ".package_state.json")))
+        self.assertEqual((st["title"], st["status"], st["expected"]), ("Alien Test", "COMPLETE", 1))
+
     def test_title_only_change(self):
         libmove.rename_game(self.lib, "MAFIA", "MAFIA", "Mafia")
         self.assertEqual([r["title"] for r in self._rows() if r["software_package"] == "MAFIA"], ["Mafia"])

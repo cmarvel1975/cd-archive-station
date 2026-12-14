@@ -144,7 +144,7 @@ class FakeDrive:
         self._cost(lba, count)
         return [(self._raw(x), bytes(294) if c2 else None) for x in range(lba, lba + count)]
 
-    def read_user(self, lba, count):
+    def read_user(self, lba, count, timeout=60):
         if lba < 0 or lba + count > self.count:
             raise ScsiError("logical block address out of range", 0x05, 0x21)
         self._cost(lba, count)
