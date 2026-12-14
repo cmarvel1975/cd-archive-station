@@ -144,7 +144,7 @@ class Share:
         with self.lock:
             self.state["invites"].append(inv)
             self._save()
-        self.log("you", f"created an invite for {name} ({days} days)")
+        self.log("you", f"created an invite for {name} ({days} day{'s' if days != 1 else ''})")
         return {**self.public_invite(inv), "code": code}       # the code is shown once, never stored in clear
 
     def revoke(self, iid):
