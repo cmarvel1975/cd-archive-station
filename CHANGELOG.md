@@ -11,6 +11,11 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 - 🔒 **Copy-protected discs read in minutes, not hours.** The deep read now spots SafeDisc and LaserLock (and names SecuROM) from the disc's own files. Their protection area, which sits outside every game file, is read last: the reader learns the pattern of sectors made unreadable on purpose and skips them instead of letting the drive retry each one for ~10 seconds. Every game file is still read and proven as before. Mafia CD 1 (SafeDisc 2) went from a read that stalled at sector 360 to a full read.
 - New status **PROTECTED** ("Verified, copy-protected"): every file proven, only the protection area's unreadable sectors are blank. It can be shared like a verified disc. The read report has a Copy protection section, and the sector map shows the area in purple.
 - Progress keeps updating while the drive retries a damaged spot (it used to look frozen for minutes).
+- The read report names the exact protection version from the game's own program (e.g. "SafeDisc 2.70.030"), the way redump's tools do, and says plainly what an image cannot hold (SecuROM's physical checks, LaserLock's ring).
+- Unreadable protection sectors are stored the way redump stores them (sync, address, then 0x55 bytes), so they can never be mistaken for data that was read, and a full read ("Maximum" plan) can match redump.
+
+### Changed
+- 🗃️ The redump list now comes from **redump.info**, where redump moved in June 2026 (redump.org's list stopped at 58,837 PC discs on 2026-06-15; redump.info has 62,806). It refreshes itself in the background when it is more than a week old; redump.org is kept as a fallback.
 
 ### Fixed
 - After a drive command timed out (Windows error 121), the next command was often refused too while the drive kept retrying; the reader now waits for the drive to answer first.
