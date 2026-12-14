@@ -35,7 +35,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.7.17"
+APP_VERSION = "0.8.0"
 
 
 def library_root(c):

@@ -5,6 +5,14 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.8.0] - 2026-12-14
+
+### Added
+- **Linux (Ubuntu 24.04/26.04, Fedora 45):** `.deb` and `.rpm` packages (`tools/build_linux.py`) with every dependency declared: python3, udisks2, pkexec/polkit, xdg-utils, notify-send, zenity, secret-tool, eject, systemd; recommended: a browser, 7-Zip, DOSBox, FFmpeg, ClamAV (+ signature updates), Wine. The app talks to the drive through SG_IO (`/dev/sr0`), keeps settings in `~/.config/cd-archive-station`, mounts images with udisks, scans downloads with ClamAV, keeps secrets in the desktop keyring, runs Windows setup programs with Wine, and gets redumper's official Linux build (pinned SHA-256) when a redumper read needs it. Disc serials match the ones Windows shows. The in-app updater installs the new package with pkexec.
+- `tools/linux_smoke_test.sh`: installs a package in a fresh container and checks every feature that runs without a disc drive, then the whole test suite.
+- **Sharing downloads in segments:** guests get Start, Pause, Stop, Restart and Save buttons with a live progress bar, speed and time left. Downloads go on after a pause, a dropped connection, a reload or a closed tab (8 MiB segments, three at once, kept every MiB in the browser's own storage); ZIP64 for copies over 4 GB. The owner's Sharing page shows each guest's progress.
+- Progress bars for helper-program downloads and app updates.
+
 ## [0.7.17] - 2026-12-14
 
 ### Changed

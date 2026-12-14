@@ -1,7 +1,9 @@
 # Publishes a GitHub Release whenever VERSION on main names a version that has no release yet.
 # Runs only on a self-hosted Linux runner (owner rule: local runners only, no GitHub-hosted jobs).
-# The runner needs python3, gh and wixl (msitools) installed once: sudo apt-get install -y wixl gh
-# The release carries the MSI (tools/build_msi.py) and the one-file PowerShell installer; the in-app updater reads it.
+# The runner needs python3, gh, wixl (msitools) and rpm (for rpmbuild) installed once:
+#   sudo apt-get install -y wixl gh rpm
+# The release carries the MSI (tools/build_msi.py), the one-file PowerShell installer and the Linux packages
+# (tools/build_linux.py: .deb for Ubuntu/Debian, .rpm for Fedora); the in-app updater reads them.
 name: Release
 
 on:
@@ -47,8 +49,14 @@ jobs:
           python3 -m py_compile src/*.py
           python3 tools/build_msi.py
           python3 tools/build_installer.py
+          python3 tools/build_linux.py deb
+          if command -v rpmbuild >/dev/null; then
+            python3 tools/build_linux.py rpm
+          else
+            echo "::warning::rpmbuild is missing on this runner (install once: sudo apt-get install -y rpm); this release has no Fedora .rpm"
+          fi
           python3 tools/release_notes.py "${{ steps.v.outputs.version }}" > dist/notes.md
-          sha256sum dist/*.msi dist/*.ps1
+          sha256sum dist/*.msi dist/*.ps1 dist/*.deb dist/*.rpm 2>/dev/null || true
 
       - name: Publish release
         if: steps.exists.outputs.found == 'false'
@@ -56,5 +64,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="${{ steps.v.outputs.version }}"
-          gh release create "v$v" "dist/CDArchiveStation-$v.msi" "dist/Install-CDArchiveStation-$v.ps1" \
+          linux=$(ls dist/cd-archive-station_"$v"_all.deb dist/cd-archive-station-"$v"-1.noarch.rpm 2>/dev/null)
+          gh release create "v$v" "dist/CDArchiveStation-$v.msi" "dist/Install-CDArchiveStation-$v.ps1" $linux \
             --target "$GITHUB_SHA" --title "CD Archive Station $v" --notes-file dist/notes.md --latest
