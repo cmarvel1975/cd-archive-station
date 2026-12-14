@@ -108,7 +108,13 @@ if ($Drive) { $cfg.drive = $Drive.TrimEnd('\') }
 elseif (-not $cfg.drive -or -not ($drives | Where-Object Drive -eq $cfg.drive)) {
     $pick = $drives | Where-Object MediaLoaded | Select-Object -First 1
     if (-not $pick) { $pick = $drives | Select-Object -First 1 }
-    if ($pick) { $cfg.drive = $pick.Drive } else { $cfg.drive = 'D:'; Note 'no CD/DVD drive found right now; set the drive letter later in config.json' }
+    if ($pick) { $cfg.drive = $pick.Drive }
+    else {
+        # WMI can time out while a drive is busy; Windows' own drive list always knows the CD/DVD letters
+        $cd = [IO.DriveInfo]::GetDrives() | Where-Object DriveType -eq 'CDRom' | Select-Object -First 1
+        if ($cd) { $cfg.drive = $cd.Name.TrimEnd('\') }
+        else { $cfg.drive = 'D:'; Note 'no CD/DVD drive found right now; the app picks one when it is plugged in' }
+    }
 }
 $cfg.python = $py
 $cfg.redumper = $redumper.FullName
