@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.6.8"
+APP_VERSION = "0.6.9"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -530,18 +530,16 @@ def play_op(d):
         return False, f"No {copy} image for this disc."
     iso = img[:-4] + ".iso" if img.endswith(".cue") else img
     if op == "mount":
-        if img.endswith(".cue") and tools.wincdemu_batchmnt() and d.get("music"):
-            return True, mountplay.mount_cue(img)
-        letter = mountplay.mount_iso(iso)
+        letter = mountplay.mount(img, music=bool(d.get("music")))
         os.startfile(letter + "\\")
         return True, f"Mounted as {letter}"
     if op == "unmount":
+        mountplay.unmount_all_wincdemu()
         for m in mountplay.mounted():
             try:
                 mountplay.unmount_iso(m["image"])
             except Exception:
                 pass
-        mountplay.unmount_all_wincdemu()
         return True, "Unmounted"
     if op in ("dosbox_shell", "dosbox_install", "dosbox_play"):
         if not tools.status()["dosbox"]:
@@ -559,7 +557,7 @@ def play_op(d):
         mountplay.launch_dosbox(lib, pkg, img, run if run and run != "D:\\" else None, title=pkg)
         return True, "DOSBox started"
     if op == "windows_setup":
-        letter = mountplay.mount_iso(iso)
+        letter = mountplay.mount(iso)
         prog = d.get("program") or (info["installers"] or [""])[0]
         if prog:
             os.startfile(os.path.join(letter + "\\", prog))

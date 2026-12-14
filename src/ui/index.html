@@ -381,20 +381,21 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
             <div class="btns" style="grid-template-columns:repeat(3,1fr)">
               <button class="btn" data-op="mount">Mount in Windows</button><button class="btn" data-op="unmount">Unmount all</button><button class="btn" data-op="test">Test image</button></div>
             <label class="check" style="margin-top:10px"><input type="checkbox" id="p-music"> Mount with music tracks (BIN/CUE, needs WinCDEmu)</label>
+            <p class="muted" style="font-size:13px;margin:8px 0 0">Mounts on the last free drive letter (Z:, then Y:, and so on), never on a letter your PC already uses.</p>
             <div id="p-mounted" class="muted" style="font-size:13.5px;margin-top:8px"></div>
             <div id="p-test"></div>
           </div>
           <div class="card glass"><h2>DOS games: DOSBox</h2>
-            <div class="frow" style="grid-template-columns:1fr auto"><div><label class="f" for="p-inst">Install program on the CD (D:)</label><select class="in" id="p-inst"></select></div>
+            <div class="frow" style="grid-template-columns:1fr auto"><div><label class="f" for="p-inst">Install program on the CD</label><select class="in" id="p-inst"></select></div>
               <div style="align-self:end"><button class="btn primary" data-op="dosbox_install">Install</button></div></div>
-            <div class="frow" style="grid-template-columns:1fr auto"><div><label class="f" for="p-prog">Game program, after installing (C:)</label><select class="in" id="p-prog"></select></div>
+            <div class="frow" style="grid-template-columns:1fr auto"><div><label class="f" for="p-prog">Game program, after installing</label><select class="in" id="p-prog"></select></div>
               <div style="align-self:end"><button class="btn primary" data-op="dosbox_play">Play</button></div></div>
-            <button class="btn" data-op="dosbox_shell" style="width:100%">Open a DOS prompt with the CD as D:</button>
-            <p class="muted" style="font-size:13px;margin:10px 0 0">The game gets its own C: drive in <b id="p-cdir">play\&lt;game&gt;\C</b> inside the library, so installs never touch Windows. The CD image is attached as D: with its music tracks.</p>
+            <button class="btn" data-op="dosbox_shell" style="width:100%">Open a DOS prompt on the CD</button>
+            <p class="muted" style="font-size:13px;margin:10px 0 0">Inside DOSBox the CD is drive D: (with its music tracks) and the game gets its own C: drive, the folder <b id="p-cdir">play\&lt;game&gt;\C</b> in the library. These letters exist only inside DOSBox: your PC's own C: and D: drives are never touched.</p>
           </div>
           <div class="card glass"><h2>Windows games</h2>
             <button class="btn" data-op="windows_setup" style="width:100%">Mount and run the installer</button>
-            <p class="muted" style="font-size:13px;margin:10px 0 0">Mounts the ISO with Windows' own mounter (no admin needed) and starts the install program chosen above.</p>
+            <p class="muted" style="font-size:13px;margin:10px 0 0">Mounts the CD on the last free drive letter and starts the install program chosen above. No admin rights needed.</p>
           </div>
         </div>
         <div class="stack">
@@ -937,10 +938,10 @@ async function loadPlay() {
 function drawTools(t, _) {
   t = t || {}; const row = (ok, name, what, btn) => `<div class="toolrow"><span class="dot ${ok ? 'ok' : 'warn'}"></span><div><b>${name}</b><div class="muted" style="font-size:12.5px">${what}</div></div>${ok ? '<span class="badge b-ok">Ready</span>' : (btn || '<span class="badge b-warn">Not installed</span>')}</div>`;
   $('#p-tools').innerHTML =
-    row(true, 'Windows mounter', 'Built in. Mounts ISO files as a drive letter, no admin needed.', '') +
+    row(true, 'Windows mounter', 'Built in. Used only when WinCDEmu is missing: Windows then picks the first free letter itself.', '') +
     row(t.dosbox, 'DOSBox Staging', 'Runs DOS games with the CD image and its music. Free, open source.', '<button class="btn" onclick="playOp(\'install_tools\')">Get it</button>') +
     row(t.sevenzip, '7-Zip', 'Opens patch archives (7z, RAR, CAB, self-extracting EXE) for Repair and Patch.', '<button class="btn" onclick="playOp(\'install_tools\')">Get it</button>') +
-    row(t.wincdemu, 'WinCDEmu', 'Mounts BIN/CUE discs with their music tracks as a real CD drive in Windows.', '') +
+    row(t.wincdemu, 'WinCDEmu', 'Mounts discs (also BIN/CUE with music tracks) on the last free drive letter, Z: and down.', '') +
     row(t.directx, 'DirectX 9 runtime', 'Microsoft\'s June 2010 package. Many 1998 to 2010 Windows games need it to start.', '') +
     row(t.directplay, 'DirectPlay', 'A Windows feature late-90s games use, mostly for multiplayer.', '') +
     (t.wincdemu && t.directx && t.directplay ? '' : '<div style="margin-top:14px"><button class="btn primary" style="width:100%" onclick="playOp(\'install_helpers\')">Install the missing ones</button><div class="muted" style="font-size:12.5px;margin-top:8px;line-height:1.45">Official downloads, signature-checked. Windows asks for permission once.</div></div>');

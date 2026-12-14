@@ -5,6 +5,12 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.6.9] - 2026-12-14
+
+### Changed
+- 💿 Mount & Play mounts discs on the **last free drive letter** (Z:, then Y:, ...), never on a letter the PC already uses (disks, DVD drives, card readers, network shares, also remembered ones that aren't connected). WinCDEmu is now used for ISO images too whenever it is installed, because it lets the app choose the letter; without it, Windows' own mounter picks the first free letter by itself (choosing one needs admin rights). A disc that is already mounted is reused instead of mounted twice.
+- 💿 The DOSBox card says plainly that its C: and D: exist only inside DOSBox and never touch the PC's own drives. Mount & Play's "Mounted now" line also lists WinCDEmu drives.
+
 ## [0.6.8] - 2026-12-14
 
 ### Fixed
