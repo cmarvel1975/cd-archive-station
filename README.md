@@ -1,0 +1,96 @@
+<div align="center">
+
+# 💿 CD Archive Station
+
+**Bit-perfect, verified archiving of PC game and software CDs, one package at a time.**
+
+![version](https://img.shields.io/badge/version-0.3.0-4F8CFF) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E)
+
+</div>
+
+> [!IMPORTANT]
+> CD Archive Station reads discs only. It never writes to a source disc, never overwrites an existing image, and does not bypass copy protection.
+
+## ✨ Features
+
+| Area | What it does |
+|---|---|
+| 🎯 **Exact copies** | Raw reads with [redumper](https://github.com/superg/redumper): C2 error pointers, subchannel, scrambled data. |
+| ✅ **Proof** | redump.org match, second independent read, ISO mount test, CRC32 / MD5 / SHA-1 / SHA-256 per file. |
+| 🩺 **Drive health check** | Test read before each dump; stops when the drive is crawling and names CPU hogs. |
+| 🛠️ **Deep recovery** | Up to 3 re-read passes at 8x → 4x → 1x for weak sectors. |
+| 📦 **Output choices** | Auto · ISO (+WAV) · BIN/CUE · ZIP |
+| 🖥️ **GUI** | Dark theme, live progress, speed, ETA, error tiles, disc map, inventory, archive browser. |
+| 🧾 **Records** | `INVENTORY.csv`, `ARCHIVAL_REPORT.md`, `SESSION_LOG.md`, per-package `SOFTWARE_METADATA.md`. |
+
+## 🔄 How a disc is archived
+
+```mermaid
+flowchart LR
+    A[Insert CD] --> B[Identify]
+    B --> C[Health check]
+    C -->|slow| X[Stop and warn]
+    C -->|ok| D[Raw dump]
+    D --> E{Errors?}
+    E -->|yes| F[Deep recovery]
+    E -->|no| G[Split tracks]
+    F --> G
+    G --> H[redump.org check + offset fix]
+    H --> I[Build ISO / BIN-CUE / ZIP]
+    I --> J[Verify: 2nd read, mount test, hashes]
+    J --> K[Inventory + reports]
+    K --> L[Eject, ask for next disc]
+```
+
+## 📊 Statuses
+
+| Status | Meaning |
+|---|---|
+| `VERIFIED` | Matches redump.org, or every check passed with no unreadable sectors. |
+| `COMPLETED_WITH_ERRORS` | Image made, but some sectors could not be read or a check failed. |
+| `PARTIAL` | Dump stopped early; partial files kept. |
+| `FAILED` | Nothing usable was read. |
+
+## 📁 Archive layout
+
+```text
+game_iso_old/
+├── INVENTORY.csv
+├── ARCHIVAL_REPORT.md
+├── SESSION_LOG.md
+└── <Package>/
+    ├── SOFTWARE_METADATA.md
+    └── Disc_01/
+        ├── <Package>_Disc_01.iso | .cue + .bin | .zip
+        ├── <Package>_Disc_01.hashes.txt
+        ├── <Package>_Disc_01.dat
+        ├── audio/            (ISO mode, music tracks as WAV)
+        ├── master_bincue/    (ISO mode on mixed discs)
+        ├── imaging.log
+        ├── metadata.txt
+        └── redumper/         (logs, TOC, subchannel)
+```
+
+## 🚀 Requirements
+
+- Windows 10 or 11, administrator rights (raw drive access).
+- Python 3.10+.
+- redumper (official GitHub release).
+- Optional: redump.org IBM PC datfile in `redump/`.
+
+<details>
+<summary>⌨️ Command line</summary>
+
+```powershell
+python cdarchive.py inspect
+python cdarchive.py image --package Malkari --disc 1 --title "Malkari" --format auto --deep
+python cdarchive.py finish --package Malkari
+python cdarchive.py report
+python cdarchive.py eject
+```
+
+</details>
+
+## 🗺️ Roadmap
+
+See [ROADMAP.md](ROADMAP.md).

@@ -1,0 +1,794 @@
+"""CD archival workflow for DMC-CLIENT-01.
+
+Subcommands:
+  status                      drive/media status
+  wait   [--timeout S]        wait until media is present
+  inspect                     identify the inserted disc (JSON)
+  image  --package P --disc N --title T [--kind K] [--notes ...] [--format auto|iso|bincue|zip] [--deep] [--force]
+  finish --package P [--expected N]
+  report                      regenerate ARCHIVAL_REPORT.md
+  eject
+"""
+import argparse, csv, ctypes, datetime as dt, hashlib, json, os, re, shutil
+import subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import redump
+
+CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+_cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) else {}
+ROOT = _cfg.get("archive_root", r"C:\Users\chris\Desktop\game_iso_old")
+DRIVE = _cfg.get("drive", "D:")
+REDUMPER = r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe"
+REDUMPER_VER = "redumper b779"
+APP_VERSION = "0.3.0"
+RETRIES = 20
+INV = os.path.join(ROOT, "INVENTORY.csv")
+SESSION = os.path.join(ROOT, "SESSION_LOG.md")
+REPORT = os.path.join(ROOT, "ARCHIVAL_REPORT.md")
+FIELDS = ["software_package", "title", "disc_number", "disc_kind", "volume_label",
+          "volume_serial", "drive_letter", "image_filename", "image_format",
+          "image_size_bytes", "sha256", "imaging_date", "verification_status",
+          "read_errors", "retry_limit", "redump", "notes"]
+
+
+def now():
+    return dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def log_session(msg):
+    os.makedirs(ROOT, exist_ok=True)
+    new = not os.path.exists(SESSION)
+    with open(SESSION, "a", encoding="utf-8") as f:
+        if new:
+            f.write("# Session Log\n\n> [!NOTE]\n> Every meaningful archival operation, newest at the bottom.\n\n"
+                    "| Time | Event |\n|---|---|\n")
+        f.write(f"| {now()} | {msg.replace('|', '/')} |\n")
+
+
+def ps(cmd):
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", cmd],
+                       capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def media_present():
+    out = ps(f"(Get-CimInstance Win32_CDROMDrive | ? Drive -eq '{DRIVE}').MediaLoaded")
+    return out.lower() == "true"
+
+
+def volume_info():
+    name = ctypes.create_unicode_buffer(261)
+    fs = ctypes.create_unicode_buffer(261)
+    serial = ctypes.c_ulong()
+    ok = ctypes.windll.kernel32.GetVolumeInformationW(
+        DRIVE + "\\", name, 261, ctypes.byref(serial), None, None, fs, 261)
+    if not ok:
+        return None
+    return {"label": name.value, "filesystem": fs.value,
+            "serial": f"{serial.value >> 16:04X}-{serial.value & 0xFFFF:04X}"}
+
+
+def cmd_status(a):
+    info = ps(f"Get-CimInstance Win32_CDROMDrive | ? Drive -eq '{DRIVE}' | "
+              "select Drive,Name,MfrAssignedRevisionLevel,MediaLoaded,MediaType | ConvertTo-Json")
+    print(info)
+    print(json.dumps(volume_info()))
+
+
+def cmd_wait(a):
+    end = time.time() + a.timeout
+    while time.time() < end:
+        if media_present() and volume_info():
+            print("MEDIA_READY", json.dumps(volume_info()))
+            return
+        time.sleep(3)
+    print("NO_MEDIA")
+
+
+def read_text(p, n=4000):
+    try:
+        with open(p, "rb") as f:
+            return f.read(n).decode("latin-1", "replace")
+    except Exception as e:
+        return f"<unreadable: {e}>"
+
+
+def cmd_inspect(a):
+    vi = volume_info()
+    if not vi:
+        print(json.dumps({"error": "no readable media"}))
+        return
+    root = DRIVE + "\\"
+    top = []
+    for e in sorted(os.listdir(root)):
+        p = os.path.join(root, e)
+        top.append(e + ("/" if os.path.isdir(p) else f" ({os.path.getsize(p)})"))
+    total_files, total_bytes, exes = 0, 0, []
+    for d, _, files in os.walk(root):
+        for fn in files:
+            total_files += 1
+            try:
+                total_bytes += os.path.getsize(os.path.join(d, fn))
+            except OSError:
+                pass
+            if fn.lower().endswith(".exe") and d.count("\\") <= 2:
+                exes.append(os.path.join(d, fn))
+    docs = {}
+    for e in os.listdir(root):
+        if re.search(r"(autorun\.inf|readme|read\.me|\.nfo|setup\.ini|install.*\.txt|\.diz)$", e, re.I) \
+                and os.path.isfile(os.path.join(root, e)):
+            docs[e] = read_text(os.path.join(root, e), 3000)
+    ver = ""
+    if exes:
+        lst = ",".join("'" + x.replace("'", "''") + "'" for x in exes[:25])
+        ver = ps(f"@({lst}) | % {{ $v=(Get-Item -LiteralPath $_).VersionInfo; "
+                 "'{0} | {1} | {2} | {3} | {4}' -f $_,$v.ProductName,$v.CompanyName,$v.FileDescription,$v.ProductVersion }")
+    sug = ""
+    for name, txt in docs.items():
+        m = re.search(r"AppName\s*=\s*(.+)", txt) or re.search(r"header\s*=\s*(.+?)(?: Installation| Setup)?\s*$", txt, re.M | re.I)
+        if m:
+            sug = m.group(1).strip()
+            break
+    if not sug:
+        for line in ver.splitlines():
+            parts = [p.strip() for p in line.split("|")]
+            if len(parts) > 1 and parts[1] and not re.search(r"InstallShield|Macromedia|Setup|Application|Microsoft", parts[1], re.I):
+                sug = parts[1]
+                break
+    sug = sug or vi["label"].replace("_", " ").title()
+    pkg = norm(sug)
+    existing = [int(r["disc_number"]) for r in rows() if r["software_package"] == pkg and r["verification_status"] != "FAILED"]
+    m = re.search(r"(?:DISC|CD)[ _-]?(\d)", vi["label"], re.I)
+    try:
+        words = [w for w in re.findall(r"[a-z0-9]+", sug.lower()) if len(w) > 2] or [sug.lower()]
+        red = [g for g in redump.load()[0] if all(w in g.lower() for w in words)][:8]
+    except Exception:
+        red = []
+    print(json.dumps({"suggested_title": sug, "suggested_package": pkg, "redump_candidates": red,
+                      "label_disc_hint": int(m.group(1)) if m else None,
+                      "next_disc": (max(existing) + 1) if existing else 1,
+                      "volume": vi, "top_level": top, "file_count": total_files,
+                      "content_bytes": total_bytes, "exe_versioninfo": ver.splitlines(),
+                      "docs": docs}, indent=1))
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(8 << 20), b""):
+            h.update(b)
+    return h.hexdigest().upper()
+
+
+def parse_cue(cue):
+    tracks = []
+    for line in open(cue, encoding="utf-8", errors="replace"):
+        m = re.match(r"\s*TRACK\s+(\d+)\s+(\S+)", line)
+        if m:
+            tracks.append(m.group(2))
+    return tracks
+
+
+def bin_to_iso(bin_path, iso_path, mode):
+    off = 16 if mode == "MODE1/2352" else 24
+    with open(bin_path, "rb") as fi, open(iso_path, "xb") as fo:
+        while True:
+            s = fi.read(2352)
+            if len(s) < 2352:
+                break
+            fo.write(s[off:off + 2048])
+
+
+def device_hash(length):
+    """Independent second read of the data track through Windows (cooked 2048-byte sectors)."""
+    h = hashlib.sha256()
+    got = 0
+    with open(r"\\.\%s" % DRIVE, "rb", buffering=0) as f:
+        while got < length:
+            n = min(64 * 2048, length - got)
+            try:
+                b = f.read(n)
+            except OSError:
+                if n > 2048:  # retry the tail sector by sector to find the readable end
+                    b = b""
+                    for _ in range(n // 2048):
+                        try:
+                            c = f.read(2048)
+                        except OSError:
+                            c = b""
+                        if not c:
+                            break
+                        b += c
+                else:
+                    b = b""
+            if not b:
+                break
+            h.update(b)
+            got += len(b)
+    return h.hexdigest().upper(), got
+
+
+def prefix_hash(path, length):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        left = length
+        while left:
+            b = f.read(min(8 << 20, left))
+            if not b:
+                break
+            h.update(b)
+            left -= len(b)
+    return h.hexdigest().upper()
+
+
+def preflight(seconds=12, mb=24):
+    """Read the start of the disc through Windows and measure throughput. Catches a stuck/slow drive before a 12-minute dump turns into 12 hours."""
+    got = 0
+    try:
+        with open(r"\\.\%s" % DRIVE, "rb", buffering=0) as f:
+            f.read(64 * 2048)  # spin-up, not timed
+            t0 = time.time()
+            while got < mb * 1048576 and time.time() - t0 < seconds:
+                b = f.read(32 * 2048)
+                if not b:
+                    break
+                got += len(b)
+    except OSError as e:
+        if got == 0:  # no readable data track (e.g. pure audio CD): cannot test this way, do not block
+            return {"ok": True, "mbps": None, "note": f"cooked read not possible ({e}); health check skipped"}
+        return {"ok": False, "mbps": 0.0, "error": str(e)}
+    dt_ = max(time.time() - t0, 0.001)
+    mbps = got / 1048576 / dt_
+    hogs = ps("Get-Counter '\\Process(*)\\% Processor Time' -EA 0 | % CounterSamples | "
+              "? { $_.InstanceName -notmatch '^(_total|idle|system)$' -and $_.CookedValue -gt 50 } | "
+              "% { $_.InstanceName + '=' + [int]$_.CookedValue }")
+    return {"ok": mbps >= 0.5, "mbps": round(mbps, 2), "read_mb": round(got / 1048576, 1),
+            "cpu_hogs": [h for h in hogs.splitlines() if h.strip()]}
+
+
+def write_wav(bin_path, wav_path):
+    """Raw CD audio (44.1 kHz, 16-bit, stereo, little endian) with a WAV header. Samples are untouched."""
+    import struct
+    n = os.path.getsize(bin_path)
+    with open(bin_path, "rb") as fi, open(wav_path, "xb") as fo:
+        fo.write(b"RIFF" + struct.pack("<I", 36 + n) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 2, 44100, 176400, 4, 16)
+                 + b"data" + struct.pack("<I", n))
+        for b in iter(lambda: fi.read(8 << 20), b""):
+            fo.write(b)
+
+
+def multi_hash(path):
+    import zlib
+    c, m5, s1, s2 = 0, hashlib.md5(), hashlib.sha1(), hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(8 << 20), b""):
+            c = zlib.crc32(b, c); m5.update(b); s1.update(b); s2.update(b)
+    return {"size": os.path.getsize(path), "crc32": f"{c & 0xffffffff:08x}", "md5": m5.hexdigest(),
+            "sha1": s1.hexdigest(), "sha256": s2.hexdigest()}
+
+
+def write_hash_manifest(ddir, base, files, title):
+    """redump-style per-file hashes (size/CRC32/MD5/SHA-1/SHA-256) plus a clrmamepro .dat for ROM managers."""
+    hs = {os.path.basename(f): multi_hash(f) for f in files}
+    with open(os.path.join(ddir, base + ".hashes.txt"), "w", encoding="utf-8") as fo:
+        fo.write(f"# {title}  ({now()})\n# file | size | crc32 | md5 | sha1 | sha256\n")
+        for n, h in hs.items():
+            fo.write(f"{n} | {h['size']} | {h['crc32']} | {h['md5']} | {h['sha1']} | {h['sha256']}\n")
+    esc = lambda x: x.replace("&", "&amp;").replace("<", "&lt;").replace('"', "&quot;")
+    with open(os.path.join(ddir, base + ".dat"), "w", encoding="utf-8") as fo:
+        fo.write('<?xml version="1.0"?>\n<datafile>\n <header><name>CD Archive Station</name></header>\n'
+                 f' <game name="{esc(base)}">\n  <description>{esc(title)}</description>\n')
+        for n, h in hs.items():
+            fo.write(f'  <rom name="{esc(n)}" size="{h["size"]}" crc="{h["crc32"]}" md5="{h["md5"]}" sha1="{h["sha1"]}"/>\n')
+        fo.write(" </game>\n</datafile>\n")
+    return hs
+
+
+def make_zip(zip_path, files):
+    import zipfile
+    with zipfile.ZipFile(zip_path, "x", zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as z:
+        for f in files:
+            z.write(f, os.path.basename(f))
+    with zipfile.ZipFile(zip_path) as z:
+        bad = z.testzip()  # re-reads every member and checks its CRC
+    return bad is None
+
+
+def mount_test(iso):
+    """Mount the ISO in Windows and compare its whole file tree (names and sizes) with the disc in the drive."""
+    script = (
+        f"$i='{iso}'; $m=Mount-DiskImage -ImagePath $i -PassThru -EA Stop; Start-Sleep 2; "
+        "$l=($m | Get-Volume).DriveLetter; "
+        f"function T($r){{ Get-ChildItem \"$r\" -Recurse -Force -File -EA 0 | % {{ $_.FullName.Substring($r.Length).ToUpper() + '|' + $_.Length }} | Sort-Object }}; "
+        f"$a=T '{DRIVE}\\'; $b=T ($l + ':\\'); Dismount-DiskImage -ImagePath $i | Out-Null; "
+        "$d=Compare-Object $a $b; \"FILES=$($a.Count) IMAGE=$($b.Count) DIFF=$(@($d).Count)\"; $d | select -First 5 | % { $_.SideIndicator + $_.InputObject }")
+    out = ps(script)
+    m = re.search(r"FILES=(\d+) IMAGE=(\d+) DIFF=(\d+)", out)
+    if not m:
+        return {"ok": False, "summary": "mount test could not run: " + out[:200]}
+    files, img, diff = (int(x) for x in m.groups())
+    ok = diff == 0 and files == img and files > 0
+    return {"ok": ok, "summary": (f"mount test passed: all {files} files present with identical sizes" if ok
+                                  else f"mount test found {diff} differences ({files} on disc, {img} in image)")}
+
+
+def parse_errors(text):
+    errs = {}
+    for k in ("SCSI", "C2", "Q"):
+        vals = [int(x) for x in re.findall(rf"\b{k}s?(?: errors)?:\s*(\d+)", text)]
+        errs[k] = max(vals) if vals else None
+    return errs
+
+
+def norm(s):
+    return re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9]+", "_", s)).strip("_")
+
+
+def cmd_image(a):
+    pkg = norm(a.package)
+    nn = f"{a.disc:02d}"
+    base = f"{pkg}_Disc_{nn}"
+    pdir = os.path.join(ROOT, pkg)
+    ddir = os.path.join(pdir, f"Disc_{nn}")
+    if os.path.isdir(ddir) and any(f.startswith(base + ".") for f in os.listdir(ddir)):
+        print(f"EXISTS: {ddir} already holds an image. Not overwriting.")
+        print(read_text(os.path.join(ddir, "metadata.txt")))
+        sys.exit(3)
+    if not media_present():
+        print("NO_MEDIA")
+        sys.exit(2)
+    vi = volume_info() or {"label": "", "serial": "", "filesystem": ""}
+    stage(base, "Drive health check: test read")
+    pf = preflight()
+    hog = f"; busy processes: {', '.join(pf.get('cpu_hogs', []))}" if pf.get("cpu_hogs") else ""
+    print(f"PREFLIGHT {json.dumps(pf)}", flush=True)
+    if not pf["ok"] and not getattr(a, "force", False):
+        stage(base, f"STOPPED: drive reads only {pf['mbps']} MB/s{hog}")
+        log_session(f"PREFLIGHT FAILED {pkg} disc {nn}: {pf['mbps']} MB/s{hog}")
+        print(f"DRIVE_SLOW {pf['mbps']} MB/s{hog}. Clean the disc, stop heavy programs or restart, then retry (or use --force).")
+        sys.exit(4)
+    os.makedirs(ddir, exist_ok=True)
+    stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+    work = os.path.join(ddir, f"_work_{stamp}")
+    os.makedirs(work)
+    log_session(f"START imaging {pkg} disc {nn} (label {vi['label']}, serial {vi['serial']})")
+    cmd = [REDUMPER, "disc", f"--drive={DRIVE}", f"--image-path={work}",
+           f"--image-name={base}", f"--retries={RETRIES}"]
+    t0 = time.time()
+    with open(os.path.join(ddir, "imaging.log"), "a", encoding="utf-8") as lf:
+        lf.write(f"=== {now()} {' '.join(cmd)}\n")
+        lf.flush()
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, errors="replace")
+        out = []
+        last_pct = None
+        last_prog = ""
+        prog = os.path.join(ROOT, ".progress")
+        for line in p.stdout:
+            if "\r" in line:
+                line = line.split("\r")[-1]
+            m = re.search(r"\[\s*(\d+)%\]", line)
+            if m:
+                last_prog = line
+                try:
+                    with open(prog, "w", encoding="utf-8") as pf:
+                        pf.write(f"{base}|{line.strip()}")
+                except OSError:
+                    pass
+                if m.group(1) == last_pct:
+                    continue
+                last_pct = m.group(1)
+            lf.write(line)
+            lf.flush()
+            out.append(line)
+        rc = p.wait()
+        if last_prog:
+            lf.write(last_prog)
+            out.append(last_prog)
+        lf.write(f"=== exit code {rc}, {int(time.time() - t0)}s\n")
+    text = "".join(out)
+    finalize(a, pkg, base, ddir, work, stamp, vi, rc, text, t0)
+
+
+def bin_data_hash(bin_path, mode, length):
+    off = 16 if mode == "MODE1/2352" else 24
+    h = hashlib.sha256()
+    got = 0
+    with open(bin_path, "rb") as fi:
+        while got < length:
+            s = fi.read(2352)
+            if len(s) < 2352:
+                break
+            h.update(s[off:off + 2048])
+            got += 2048
+    return h.hexdigest().upper()
+
+
+def redump_verify(work, base, text, run, forced, notes):
+    """Compare the dump with redump.org; if only the audio alignment differs, re-split with the corrected offset."""
+    try:
+        if not redump.load()[0]:
+            return {"summary": "redump database missing"}
+        bins = sorted(os.path.join(work, f) for f in os.listdir(work) if f.endswith(".bin"))
+        m = redump.match(bins)
+        if m["redump_game"]:
+            notes.append(f"bit-perfect match with redump.org entry '{m['redump_game']}'")
+            return {"redump_game": m["redump_game"], "summary": f"MATCH {m['redump_game']} ({m['total']}/{m['total']} tracks)"}
+        cands = redump.candidates([os.path.getsize(b) for b in bins])
+        for g in cands[:5]:
+            shift = redump.probe_shift(bins, g) if len(bins) > 1 else None
+            if shift:
+                offs = re.findall(r"disc write offset:\s*([+-]?\d+)", text)
+                cur = int(offs[-1]) if offs else 0
+                new = cur + shift
+                rc, o = run([REDUMPER, "split", "--overwrite", f"--force-offset={new:+d}"]
+                            + (["--force-split"] if forced else []) + [f"--image-path={work}", f"--image-name={base}"])
+                if rc == 0:
+                    bins = sorted(os.path.join(work, f) for f in os.listdir(work) if f.endswith(".bin"))
+                    m = redump.match(bins)
+                    notes.append(f"audio re-aligned to redump offset {new:+d} samples (drive reported {cur:+d})")
+                    if m["redump_game"]:
+                        notes.append(f"bit-perfect match with redump.org entry '{m['redump_game']}'")
+                        return {"redump_game": m["redump_game"], "offset": new,
+                                "summary": f"MATCH {m['redump_game']} ({m['total']}/{m['total']} tracks, offset {new:+d})"}
+                    return {"offset": new, "candidate": g,
+                            "summary": f"PARTIAL {g}: {m['matched']}/{m['total']} tracks match after offset {new:+d}; "
+                                       f"not matching: {', '.join(r['file'] for r in m['files'] if not r['games'])}"}
+        if cands:
+            return {"summary": f"same layout as {', '.join(cands[:3])} but contents differ ({m['matched']}/{m['total']} tracks match)"}
+        return {"summary": f"not in redump.org database ({m['matched']}/{m['total']} tracks known)"}
+    except Exception as e:  # never let database problems break imaging
+        return {"summary": f"redump check failed: {e}"}
+
+
+
+def stage(base, msg):
+    """Tell the GUI which phase is running (shown under the progress bar)."""
+    try:
+        with open(os.path.join(ROOT, ".progress"), "w", encoding="utf-8") as pf:
+            pf.write(f"{base}|STAGE {msg}")
+    except OSError:
+        pass
+
+def finalize(a, pkg, base, ddir, work, stamp, vi, rc, text, t0):
+    lf = open(os.path.join(ddir, "imaging.log"), "a", encoding="utf-8")
+    notes = [a.notes] if a.notes else []
+    forced = False
+    def run(cmd):
+        lf.write(f"=== {now()} {' '.join(cmd)}\n")
+        lf.flush()
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+        out = "\n".join(l for l in (r.stdout + r.stderr).splitlines() if not re.search(r"LBA:\s+\d+/\d+", l))
+        lf.write(out + f"\n=== exit code {r.returncode}\n")
+        lf.flush()
+        return r.returncode, r.stdout
+    scram = os.path.join(work, base + ".scram")
+    if rc != 0 and os.path.exists(scram) and "data errors detected" in text and media_present():
+        # recovery pass: re-read only the bad sectors slowly (slower spin often reads marginal areas)
+        speeds = [8, 4, 1] if getattr(a, "deep", False) else [4]
+        for i, sp in enumerate(speeds, 1):
+            stage(base, f"Recovery pass {i}/{len(speeds)}: re-reading weak sectors at {sp}x")
+            run([REDUMPER, "refine", f"--drive={DRIVE}", f"--speed={sp}", f"--retries={RETRIES if sp == 1 else RETRIES // 2}",
+                 f"--image-path={work}", f"--image-name={base}"])
+            rc, o = run([REDUMPER, "split", "--overwrite", f"--image-path={work}", f"--image-name={base}"])
+            text += o
+            if rc == 0:
+                notes.append(f"recovery pass {i} at {sp}x read the remaining bad sectors")
+                break
+    if rc != 0 and os.path.exists(scram) and "data errors detected" in text:
+        # bounded retries already spent; keep every readable sector and mark the image as having errors
+        rc, o = run([REDUMPER, "split", "--force-split", "--overwrite", f"--image-path={work}", f"--image-name={base}"])
+        text += o
+        forced = True
+    redump_info = None
+    if rc == 0 and os.path.exists(os.path.join(work, base + ".cue")):
+        stage(base, "Checking against redump.org database")
+        redump_info = redump_verify(work, base, text, run, forced, notes)
+    m = re.findall(r"SCSIs?:\s*(\d+),\s*C2s?:\s*(\d+),\s*Q:\s*(\d+)", text)
+    scsi, c2, q = (int(x) for x in m[-1]) if m else (0, 0, 0)
+    skipped = max([int(x) for x in re.findall(r"sectors: \{SKIP: (\d+)", text)] or [0])
+    c2sec = max([int(x) for x in re.findall(r"sectors: \{SKIP: \d+, C2: (\d+)", text)] or [0])
+    bad_tracks = sorted(set(re.findall(r"errors detected, track: (\d+)", text)))
+    errs_txt = f"unreadable_sectors={skipped} c2_sectors={c2sec} scsi_samples={scsi} c2_samples={c2} subchannel_q={q}"
+    if bad_tracks:
+        notes.append(f"unreadable sectors in track(s) {', '.join(bad_tracks)} after {RETRIES} retries"
+                     + ("; split forced, missing samples filled" if forced else ""))
+    cue = os.path.join(work, base + ".cue")
+    fmt, img_name, size, digest, verified = "", "", 0, "", False
+    if rc == 0 and os.path.exists(cue):
+        tracks = parse_cue(cue)
+        bins = sorted(f for f in os.listdir(work) if f.endswith(".bin"))
+        want = getattr(a, "format", "auto")
+        single = len(tracks) == 1 and tracks[0] in ("MODE1/2352", "MODE2/2352") and len(bins) == 1
+        if want == "iso" and not single and tracks[0] in ("MODE1/2352", "MODE2/2352"):
+            # mixed-mode disc as ISO: data track -> ISO, music tracks -> WAV, exact BIN/CUE master kept alongside
+            stage(base, "Writing ISO + WAV audio tracks")
+            fmt = "ISO + WAV (BIN/CUE master kept)"
+            img_name = base + ".iso"
+            iso = os.path.join(ddir, img_name)
+            bin_to_iso(os.path.join(work, bins[0]), iso, tracks[0])
+            adir = os.path.join(ddir, "audio")
+            os.makedirs(adir, exist_ok=True)
+            for b_, t_ in zip(bins[1:], tracks[1:]):
+                if t_ == "AUDIO":
+                    write_wav(os.path.join(work, b_), os.path.join(adir, b_[:-4] + ".wav"))
+            mdir = os.path.join(ddir, "master_bincue")
+            os.makedirs(mdir, exist_ok=True)
+            for f in [base + ".cue"] + bins:
+                shutil.move(os.path.join(work, f), os.path.join(mdir, f))
+            size = os.path.getsize(iso)
+            digest = sha256(iso)
+            stage(base, "Verifying: second read of the data track")
+            dh, got = device_hash(size)
+            verified = got > 0 and dh == prefix_hash(iso, got)
+            notes.append(f"{len(tracks)} tracks; data track as ISO, {len(tracks) - 1} music tracks as WAV in audio/, exact BIN/CUE master in master_bincue/")
+            notes.append("data verified by second read through Windows" if verified else "second read through Windows did NOT match")
+            single = None
+        if single and want in ("auto", "iso"):
+            fmt = "ISO"
+            img_name = base + ".iso"
+            iso = os.path.join(ddir, img_name)
+            bin_to_iso(os.path.join(work, bins[0]), iso, tracks[0])
+            size = os.path.getsize(iso)
+            digest = sha256(iso)
+            stage(base, "Verifying: second read of the disc")
+            dh, got = device_hash(size)
+            ph = prefix_hash(iso, got) if got != size else digest
+            verified = dh == ph
+            notes.append("data verified by second read through Windows" if verified else "second read through Windows did NOT match")
+        elif single is not None:
+            fmt = "BIN/CUE"
+            img_name = base + ".cue"
+            for f in [base + ".cue"] + bins:
+                shutil.move(os.path.join(work, f), os.path.join(ddir, f))
+            size = sum(os.path.getsize(os.path.join(ddir, f)) for f in bins)
+            digest = sha256(os.path.join(ddir, bins[0])) if len(bins) == 1 else "; ".join(
+                f"{f}={sha256(os.path.join(ddir, f))}" for f in bins)
+            notes.append(f"{len(tracks)} tracks: {', '.join(sorted(set(tracks)))}")
+            if tracks[0] in ("MODE1/2352", "MODE2/2352"):
+                t1 = os.path.join(ddir, bins[0])
+                n = os.path.getsize(t1) // 2352 * 2048
+                stage(base, "Verifying: second read of the data track")
+                dh, got = device_hash(n)
+                verified = got > 0 and dh == bin_data_hash(t1, tracks[0], got)
+                notes.append((f"data track verified by second read through Windows ({got // 2048} of {n // 2048} sectors)") if verified else "data track second read did NOT match")
+            else:
+                verified = True
+        if redump_info and redump_info.get("redump_game"):
+            status = "VERIFIED"  # bit-identical to the redump.org reference dump
+        else:
+            status = "VERIFIED" if (verified and not forced and skipped == 0 and c2 == 0 and c2sec == 0) else "COMPLETED_WITH_ERRORS"
+        # exact-copy evidence: per-file CRC32/MD5/SHA-1/SHA-256 manifest + .dat
+        stage(base, "Writing hash manifest (CRC32 / MD5 / SHA-1 / SHA-256)")
+        outs = [os.path.join(ddir, f) for f in sorted(os.listdir(ddir)) if f.endswith((".iso", ".bin", ".cue"))]
+        outs += [os.path.join(ddir, "audio", f) for f in sorted(os.listdir(os.path.join(ddir, "audio")))] if os.path.isdir(os.path.join(ddir, "audio")) else []
+        for sub in ("master_bincue",):
+            sd = os.path.join(ddir, sub)
+            outs += [os.path.join(sd, f) for f in sorted(os.listdir(sd))] if os.path.isdir(sd) else []
+        write_hash_manifest(ddir, base, outs, a.title)
+        if fmt == "ISO" or fmt.startswith("ISO +"):
+            stage(base, "Mount test: comparing every file in the ISO with the disc")
+            mt = mount_test(os.path.join(ddir, base + ".iso"))
+            notes.append(mt["summary"])
+            if not mt["ok"] and status == "VERIFIED" and "could not run" not in mt["summary"]:
+                status = "COMPLETED_WITH_ERRORS"
+        if want == "zip" and fmt == "BIN/CUE":
+            stage(base, "Packing ZIP and testing every member CRC")
+            members = [os.path.join(ddir, f) for f in [base + ".cue"] + bins]
+            zp = os.path.join(ddir, base + ".zip")
+            if make_zip(zp, members + [os.path.join(ddir, base + ".hashes.txt")]):
+                for f in members:
+                    os.remove(f)
+                notes.append(f"packed as ZIP ({len(members)} files, CRC-tested); hashes in {base}.hashes.txt are for the files inside")
+                fmt, img_name, size, digest = "ZIP (BIN/CUE)", base + ".zip", os.path.getsize(zp), sha256(zp)
+            else:
+                notes.append("ZIP test failed; loose BIN/CUE kept")
+        side = os.path.join(ddir, "redumper")
+        os.makedirs(side, exist_ok=True)
+        for f in os.listdir(work):
+            src = os.path.join(work, f)
+            if (status == "VERIFIED" and f.endswith((".scram", ".state", ".scrap"))) or (fmt == "ISO" and f.endswith(".bin")):
+                os.remove(src)
+            else:
+                shutil.move(src, os.path.join(side, f))
+        os.rmdir(work)
+    else:
+        kept = os.listdir(work) if os.path.isdir(work) else []
+        if kept:
+            status = "PARTIAL"
+            fail = os.path.join(ddir, f"_failed_attempt_{stamp}")
+            if os.path.abspath(work) != os.path.abspath(fail):
+                os.rename(work, fail)
+            notes.append(f"redumper exit {rc}; partial files kept in {os.path.basename(fail)}")
+        else:
+            status = "FAILED"
+            if os.path.isdir(work):
+                os.rmdir(work)
+            notes.append(f"redumper exit {rc}; no output")
+    lf.close()
+    row = {"software_package": pkg, "title": a.title, "disc_number": a.disc,
+           "disc_kind": a.kind, "volume_label": vi["label"], "volume_serial": vi["serial"],
+           "drive_letter": DRIVE, "image_filename": img_name, "image_format": fmt,
+           "image_size_bytes": size, "sha256": digest, "imaging_date": now(),
+           "verification_status": status, "read_errors": errs_txt,
+           "retry_limit": RETRIES, "notes": "; ".join(notes),
+           "redump": (redump_info or {}).get("summary", "not checked")}
+    with open(os.path.join(ddir, "metadata.txt"), "w", encoding="utf-8") as f:
+        for k in FIELDS:
+            f.write(f"{k}: {row[k]}\n")
+        f.write(f"filesystem: {vi['filesystem']}\nimaging_software: {REDUMPER_VER} "
+                f"(disc --retries={RETRIES}{', split --force-split' if forced else ''}), verification by cdarchive.py\n"
+                f"elapsed_seconds: {int(time.time() - t0)}\n")
+    append_inventory(row)
+    update_pkg_md(pkg, a.title)
+    log_session(f"END {pkg} disc {a.disc:02d}: {status} {fmt} {size} bytes")
+    cmd_report(None)
+    print("RESULT", json.dumps(row))
+
+
+def cmd_adopt(a):
+    """Finish an earlier attempt whose dump completed but whose split failed."""
+    pkg = norm(a.package)
+    nn = f"{a.disc:02d}"
+    base = f"{pkg}_Disc_{nn}"
+    ddir = os.path.join(ROOT, pkg, f"Disc_{nn}")
+    work = a.workdir
+    text = read_text(os.path.join(ddir, "imaging.log"), 50 << 20)
+    vi = volume_info() or {"label": "", "serial": "", "filesystem": ""}
+    log_session(f"ADOPT earlier dump for {pkg} disc {nn} from {os.path.basename(work)}")
+    finalize(a, pkg, base, ddir, work, os.path.basename(work).replace("_failed_attempt_", ""), vi, 1, text, time.time())
+
+
+def append_inventory(row):
+    """One row per disc: a new attempt replaces the earlier row (attempt history stays in imaging.log / SESSION_LOG.md)."""
+    rs = [r for r in rows() if not (r["software_package"] == row["software_package"]
+                                     and str(r["disc_number"]) == str(row["disc_number"]))]
+    rs.append(row)
+    with open(INV, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, FIELDS, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rs)
+
+
+def rows():
+    if not os.path.exists(INV):
+        return []
+    with open(INV, newline="", encoding="utf-8-sig") as f:
+        return list(csv.DictReader(f))
+
+
+BADGE = {"VERIFIED": "✅ VERIFIED", "COMPLETED_WITH_ERRORS": "⚠️ COMPLETED_WITH_ERRORS",
+         "PARTIAL": "🟧 PARTIAL", "FAILED": "❌ FAILED"}
+
+
+def update_pkg_md(pkg, title, complete=None, expected=None):
+    path = os.path.join(ROOT, pkg, "SOFTWARE_METADATA.md")
+    state_file = os.path.join(ROOT, pkg, ".package_state.json")
+    st = json.load(open(state_file)) if os.path.exists(state_file) else {"title": title, "status": "IN_PROGRESS"}
+    if complete:
+        st["status"], st["closed"], st["expected"] = "COMPLETE", now(), expected
+    json.dump(st, open(state_file, "w"))
+    rs = [r for r in rows() if r["software_package"] == pkg]
+    lines = [f"# {st['title']}", "",
+             f"> [!{'TIP' if st['status'] == 'COMPLETE' else 'NOTE'}]",
+             f"> Package status: **{st['status']}**" + (f" (closed {st.get('closed')})" if st.get('closed') else ""),
+             "", "## Discs", "",
+             "| Disc | Kind | Volume label | Serial | Image | Format | Size (MB) | Status | Read errors |",
+             "|---|---|---|---|---|---|---|---|---|"]
+    for r in rs:
+        lines.append(f"| {r['disc_number']} | {r['disc_kind']} | `{r['volume_label']}` | {r['volume_serial']} | "
+                     f"`{r['image_filename']}` | {r['image_format']} | "
+                     f"{int(r['image_size_bytes'] or 0) / 1048576:.1f} | {BADGE.get(r['verification_status'])} | {r['read_errors']} |")
+    lines += ["", "## Hashes (SHA-256)", "", "```text"]
+    lines += [f"Disc {r['disc_number']}  {r['sha256']}" for r in rs]
+    lines += ["```", "", "## Notes", ""]
+    lines += [f"- Disc {r['disc_number']}: {r['notes'] or '(none)'}" for r in rs]
+    open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+
+
+def cmd_finish(a):
+    pkg = norm(a.package)
+    rs = [r for r in rows() if r["software_package"] == pkg]
+    nums = sorted({int(r["disc_number"]) for r in rs})
+    missing = [n for n in range(1, (a.expected or max(nums or [0])) + 1) if n not in nums]
+    title = rs[0]["title"] if rs else a.package
+    update_pkg_md(pkg, title, complete=True, expected=a.expected or len(nums))
+    log_session(f"CLOSE package {pkg}: discs {nums}, missing {missing}")
+    cmd_report(None)
+    print(json.dumps({"package": pkg, "discs": nums, "missing": missing,
+                      "statuses": [r["verification_status"] for r in rs]}))
+
+
+def cmd_report(a):
+    rs = rows()
+    du = shutil.disk_usage("C:\\")
+    total = sum(int(r["image_size_bytes"] or 0) for r in rs)
+    pk = {}
+    for r in rs:
+        pk.setdefault(r["software_package"], []).append(r)
+    drive = ps(f"Get-CimInstance Win32_CDROMDrive | ? Drive -eq '{DRIVE}' | % {{ $_.Name + ' (firmware ' + $_.MfrAssignedRevisionLevel + ')' }}")
+    osv = ps("(Get-CimInstance Win32_OperatingSystem) | % { $_.Caption + ' ' + $_.Version }")
+    cnt = {s: sum(1 for r in rs if r["verification_status"] == s) for s in BADGE}
+    L = ["# Archival Report", "", f"_Updated {now()}_", "",
+         "> [!IMPORTANT]",
+         f"> **{len(pk)}** packages · **{len(rs)}** disc images · **{cnt['VERIFIED']}** verified · "
+         f"**{cnt['COMPLETED_WITH_ERRORS']}** with errors · **{cnt['PARTIAL'] + cnt['FAILED']}** partial/failed",
+         "", "## System", "", "| Item | Value |", "|---|---|",
+         f"| Computer | {os.environ.get('COMPUTERNAME')} |", f"| Windows | {osv} |",
+         f"| Optical drive | {DRIVE} {drive} |",
+         f"| Imaging software | {REDUMPER_VER} (primary, CLI); AnyBurn 6.9 (GUI fallback) |",
+         f"| Archive location | `{ROOT}` |",
+         f"| Archive size | {total / 1073741824:.2f} GB |",
+         f"| C: free | {du.free / 1073741824:.1f} GB of {du.total / 1073741824:.1f} GB |",
+         "", "## Packages", "", "| Package | Discs | Formats | Statuses | Package state |", "|---|---|---|---|---|"]
+    for p, prs in pk.items():
+        sf = os.path.join(ROOT, p, ".package_state.json")
+        state = json.load(open(sf))["status"] if os.path.exists(sf) else "IN_PROGRESS"
+        L.append(f"| [{p}]({p}/SOFTWARE_METADATA.md) | {len(prs)} | "
+                 f"{', '.join(sorted({r['image_format'] for r in prs}))} | "
+                 f"{', '.join(BADGE.get(r['verification_status'], '') for r in prs)} | {state} |")
+    bad = [r for r in rs if r["verification_status"] != "VERIFIED"]
+    L += ["", "## Damaged, failed or partial discs", ""]
+    L += [f"- **{r['software_package']}** disc {r['disc_number']}: {r['verification_status']} ({r['read_errors']}) {r['notes']}"
+          for r in bad] or ["_None so far._"]
+    open_pk = [p for p in pk if not os.path.exists(os.path.join(ROOT, p, ".package_state.json"))
+               or json.load(open(os.path.join(ROOT, p, ".package_state.json")))["status"] != "COMPLETE"]
+    L += ["", "## Outstanding", ""] + ([f"- {p} (package not closed yet)" for p in open_pk] or ["_Nothing open._"])
+    open(REPORT, "w", encoding="utf-8").write("\n".join(L) + "\n")
+
+
+def ioctl_eject():
+    k = ctypes.windll.kernel32
+    k.CreateFileW.restype = ctypes.c_void_p
+    h = k.CreateFileW(r"\\.\%s" % DRIVE, 0xC0000000, 3, None, 3, 0, None)
+    if h in (None, ctypes.c_void_p(-1).value):
+        return False
+    ret = ctypes.c_ulong()
+    pmr = ctypes.c_ubyte(0)
+    k.DeviceIoControl(ctypes.c_void_p(h), 0x2D4804, ctypes.byref(pmr), 1, None, 0, ctypes.byref(ret), None)  # allow removal
+    ok = k.DeviceIoControl(ctypes.c_void_p(h), 0x2D4808, None, 0, None, 0, ctypes.byref(ret), None)  # eject
+    k.CloseHandle(ctypes.c_void_p(h))
+    return bool(ok)
+
+
+def cmd_eject(a):
+    r = subprocess.run([REDUMPER, "eject", f"--drive={DRIVE}"], capture_output=True, text=True)
+    time.sleep(3)
+    method = "redumper"
+    if r.returncode != 0 or media_present():
+        method = "ioctl" if ioctl_eject() else "failed"
+        time.sleep(3)
+    ok = not media_present()
+    log_session(f"EJECT drive {DRIVE} via {method}: {'ok' if ok else 'FAILED'}")
+    print("EJECT", "OK" if ok else "FAILED", method, r.returncode)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sp = ap.add_subparsers(dest="c", required=True)
+    sp.add_parser("status")
+    w = sp.add_parser("wait"); w.add_argument("--timeout", type=int, default=600)
+    sp.add_parser("inspect")
+    i = sp.add_parser("image")
+    i.add_argument("--package", required=True); i.add_argument("--disc", type=int, required=True)
+    i.add_argument("--title", required=True); i.add_argument("--kind", default="install")
+    i.add_argument("--notes", default="")
+    i.add_argument("--format", choices=["auto", "iso", "bincue", "zip"], default="auto")
+    i.add_argument("--deep", action="store_true", help="3 recovery passes at 8x, 4x, 1x")
+    i.add_argument("--force", action="store_true", help="image even if the drive health check fails")
+    ad = sp.add_parser("adopt")
+    ad.add_argument("--package", required=True); ad.add_argument("--disc", type=int, required=True)
+    ad.add_argument("--title", required=True); ad.add_argument("--kind", default="install")
+    ad.add_argument("--notes", default=""); ad.add_argument("--workdir", required=True)
+    ad.add_argument("--format", choices=["auto", "iso", "bincue", "zip"], default="auto"); ad.add_argument("--deep", action="store_true")
+    f = sp.add_parser("finish"); f.add_argument("--package", required=True)
+    f.add_argument("--expected", type=int)
+    sp.add_parser("report"); sp.add_parser("eject"); sp.add_parser("redump-update")
+    a = ap.parse_args()
+    {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
+     "finish": cmd_finish, "adopt": cmd_adopt, "report": cmd_report, "eject": cmd_eject,
+     "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c](a)
+
+
+if __name__ == "__main__":
+    main()
