@@ -23,7 +23,7 @@ _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) e
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.7.5"
+APP_VERSION = "0.7.6"
 
 
 def library_root(c):
@@ -525,6 +525,28 @@ def run_salvage(a, pkg, disc, row=None):
     return s
 
 
+def clear_interrupted(ddir, base, pkg, disc):
+    """Image files of a read that never finished (no read_result.json, no metadata.txt, no inventory row:
+    the app was closed or the read was stopped) are incomplete by definition. Remove them so the disc can be
+    read again; the old read log is kept under a new name. Returns the removed file names."""
+    try:
+        names = os.listdir(ddir)
+    except OSError:
+        return []
+    mine = [f for f in names if f.startswith(base + ".") or f.startswith(base + " (")]
+    if not mine or "read_result.json" in names or "metadata.txt" in names:
+        return []
+    if any(r.get("software_package") == pkg and str(r.get("disc_number")) == str(disc) for r in rows()):
+        return []
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for f in mine:
+        os.remove(os.path.join(ddir, f))
+    if "read_log.jsonl" in names:
+        os.replace(os.path.join(ddir, "read_log.jsonl"), os.path.join(ddir, f"read_log.interrupted-{stamp}.jsonl"))
+    applog(f"{base}: removed {len(mine)} file(s) left by a read that did not finish: {', '.join(mine)}", "WARN")
+    return sorted(mine)
+
+
 def cmd_standard(a):
     """Image with standard reads (ISO + WAV tracks + CUE) for drives that cannot do raw reads."""
     pkg = norm(a.package)
@@ -532,6 +554,7 @@ def cmd_standard(a):
     base = f"{pkg}_Disc_{nn}"
     ddir = os.path.join(ROOT, pkg, f"Disc_{nn}")
     os.makedirs(ddir, exist_ok=True)
+    clear_interrupted(ddir, base, pkg, a.disc)
     if any(f.startswith(base + ".") for f in os.listdir(ddir)):
         print(f"EXISTS: {ddir} already holds an image. Not overwriting.")
         sys.exit(3)
@@ -698,6 +721,7 @@ def cmd_deep(a):
     base = f"{pkg}_Disc_{nn}"
     ddir = os.path.join(ROOT, pkg, f"Disc_{nn}")
     os.makedirs(ddir, exist_ok=True)
+    clear_interrupted(ddir, base, pkg, a.disc)
     if any(f.startswith(base + ".") or f.startswith(base + " (") for f in os.listdir(ddir)):
         print(f"EXISTS: {ddir} already holds an image. Not overwriting.")
         sys.exit(3)
