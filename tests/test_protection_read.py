@@ -58,6 +58,10 @@ class ProtectionReadTests(unittest.TestCase):
         d = FakeDrive(COUNT + 10, files, clock=Clock(), content={"GAME.EXE": exe})
         self.assertEqual(deepread.detect_protection(d, COUNT + 10)["name"], "SafeDisc 2.70.030")
 
+    def test_names_the_safedisc_range_from_its_driver_when_no_program_has_the_version(self):
+        entries = [{"path": "\\SECDRV.SYS", "lba": 10641, "size": 11376, "dir": False, "sectors": 6}]
+        self.assertEqual(deepread._secdrv_version(entries), "SafeDisc 2.70.030-2.72.000")
+
     def test_no_markers_means_no_protection(self):
         d = FakeDrive(COUNT, PLAIN, clock=Clock())
         self.assertIsNone(deepread.detect_protection(d, COUNT))

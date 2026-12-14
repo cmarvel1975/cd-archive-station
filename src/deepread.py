@@ -201,10 +201,26 @@ def detect_protection(d, count):
         areas = [x for x in areas if x[0] < count and x[1] > x[0]]
     name = " + ".join(n for n, _ in found)
     if any(n == "SafeDisc" for n, _ in found):
-        ver = _safedisc_version(img, entries)
+        ver = _safedisc_version(img, entries) or _secdrv_version(entries)
         if ver:
             name = name.replace("SafeDisc", ver, 1)
     return {"name": name, "markers": [h for _, hs in found for h in hs][:20], "areas": areas}
+
+
+# SafeDisc version by the size of its secdrv.sys driver (BinaryObjectScanner's table, from redump entries):
+# used when no program on the disc carries the version block (e.g. the game's program is inside an installer).
+SECDRV_SIZES = {14304: "1.06.000-1.20.001", 14368: "1.30.010-1.35.000", 10848: "1.40.004-1.41.001",
+                11968: "1.45.011", 11616: "1.50.020", 18768: "2.05.030", 20128: "2.10.030",
+                27440: "2.30.030-2.30.033", 28624: "2.40.010-2.40.011", 28400: "2.51.020-2.51.021",
+                29392: "2.60.052", 11376: "2.70.030-2.72.000", 12464: "2.80.010-2.80.011", 12400: "2.90.040",
+                12528: "3.10.020-3.15.011", 11973: "3.20.020-3.20.022", 163644: "4.00.000-4.70.000"}
+
+
+def _secdrv_version(entries):
+    for e in entries:
+        if not e["dir"] and e["path"].upper().endswith("\\SECDRV.SYS") and e["size"] in SECDRV_SIZES:
+            return "SafeDisc " + SECDRV_SIZES[e["size"]]
+    return None
 
 
 BOG = b"BoG_ *90.0&!!  Yy>"
