@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.7.2"
+APP_VERSION = "0.7.3"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -367,7 +367,7 @@ def library():
         copies = [c for c in COPIES if os.path.isdir(os.path.join(copy_root(c), n))]
         out.append({"package": n, "title": (rs[0]["title"] if rs else n), "discs": rs,
                     "state": package_state(a, n), "copies": copies,
-                    "has_images": "original" in copies, "has_files": "files" in copies,
+                    "has_images": "original" in copies, "has_files": "files" in copies, "art": art_stamp("games", n),
                     "size": sum(int(r.get("image_size_bytes") or 0) for r in rs)})
     return out
 
@@ -658,9 +658,15 @@ def movies_root():
     return os.path.join(library_root(), "movies")
 
 
-def pick_path(folder=False):
-    """Windows' Open dialog for a video file, or the folder picker. Returns a path or ''."""
-    if folder:
+def pick_path(folder=False, image=False):
+    """Windows' Open dialog for a video file (or a picture), or the folder picker. Returns a path or ''."""
+    if image:
+        ps = ("Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}; "
+              "$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Pick the cover picture'; "
+              "$d.Filter = 'Pictures|*.jpg;*.jpeg;*.png;*.webp|All files (*.*)|*.*'; "
+              "$d.InitialDirectory = [Environment]::GetFolderPath('MyPictures'); "
+              "if ($d.ShowDialog($f) -eq 'OK') { $d.FileName }")
+    elif folder:
         ps = ("Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}; "
               "$d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Pick the folder with the video'; "
               "if ($d.ShowDialog($f) -eq 'OK') { $d.SelectedPath }")
@@ -675,6 +681,56 @@ def pick_path(folder=False):
     return r.stdout.strip()
 
 
+def art_stamp(kind, pkg):
+    """Change time of the cover (for the page to reload it), or None when there is none."""
+    import artwork
+    p = artwork.find(library_root(), kind, pkg)
+    return int(os.path.getmtime(p)) if p else None
+
+
+def _movie_video(pkg):
+    """The first MP4 of a movie package and its length, for frame suggestions."""
+    import movies
+    for p in movies.library(movies_root()):
+        if p["package"] != pkg:
+            continue
+        for x in p["discs"]:
+            for m in x["meta"].get("movies", []):
+                f = os.path.join(x["movie_dir"] or "", os.path.basename(str(m.get("file", ""))))
+                if x["movie_dir"] and os.path.isfile(f):
+                    return f, m.get("seconds") or movies.probe(f)
+    raise RuntimeError("This movie has no MP4 yet.")
+
+
+def art_op(d):
+    import artwork, tools
+    op, kind, pkg = d.get("op"), str(d.get("kind", "")), str(d.get("package", ""))
+    if kind not in artwork.KINDS:
+        return False, "bad kind"
+    lib = library_root()
+    if op == "info":
+        return True, {"art": artwork.info(lib, kind, pkg)}
+    if op == "pick":
+        path = pick_path(image=True)
+        if not path:
+            return True, {"cancelled": True}
+        return True, {"art": artwork.save_file(lib, kind, pkg, path)}
+    if op == "remove":
+        return True, {"removed": artwork.remove(lib, kind, pkg)}
+    if op == "suggest":
+        if kind == "games":
+            title = str(d.get("title") or pkg.replace("_", " "))
+            return True, {"items": artwork.suggest_game(title)}
+        video, secs = _movie_video(pkg)
+        return True, {"items": artwork.suggest_movie(tools.ffmpeg(), video, secs)}
+    if op == "choose":
+        if kind == "games":
+            return True, {"art": artwork.choose_game(lib, pkg, str(d.get("id", "")), str(d.get("page", ""))[:300])}
+        video, _ = _movie_video(pkg)
+        return True, {"art": artwork.choose_movie(lib, pkg, tools.ffmpeg(), video, float(d.get("id") or 0))}
+    return False, "unknown operation"
+
+
 def movie_busy():
     return MOVIE_STATE.get("stage") == "working"
 
@@ -684,7 +740,7 @@ def movie_op(d):
     op = d.get("op")
     if op == "list":
         lib = movies.library(movies_root())
-        return True, {"movies": [{"package": p["package"], "title": p["title"],
+        return True, {"movies": [{"package": p["package"], "title": p["title"], "art": art_stamp("movies", p["package"]),
                                    "discs": [{"disc": x["disc"], "movies": x["meta"].get("movies", []),
                                               "kind": x["meta"].get("kind"), "created": x["meta"].get("created"),
                                               "unreadable": x["meta"].get("unreadable_sectors", 0),
@@ -774,6 +830,7 @@ def share_catalogue(hidden=None):
     """Only finished work is offered to guests: a game must be closed ("Close game") and each disc
     shown must be VERIFIED or REPAIRED; movies only once every MP4 in movie.json exists.
     hidden (a list) collects what was left out and why, for the owner's Sharing page."""
+    import artwork
     out = []
     for p in library():
         title = p["title"] if p["title"] and p["title"] != p["package"] else p["package"].replace("_", " ")
@@ -807,7 +864,8 @@ def share_catalogue(hidden=None):
                 discs.append({"disc": n, "status": status, "verdict": info.get("verdict"),
                               "redump": row.get("redump"), "copies": copies, "sizes": sizes})
         if discs and not skipped:
-            out.append({"package": p["package"], "title": title, "discs": discs})
+            out.append({"package": p["package"], "title": title, "discs": discs,
+                        "art": artwork.find(library_root(), "games", p["package"])})
         elif hidden is not None:
             hidden.append({"title": title, "why": "; ".join(skipped) or "no finished copy"})
     import movies
@@ -834,7 +892,7 @@ def share_catalogue(hidden=None):
                           "sizes": {"movie": movie_size}})
         if discs:
             out.append({"package": "movies/" + p["package"], "title": p["title"],
-                        "kind": "movie", "discs": discs})
+                        "kind": "movie", "discs": discs, "art": artwork.find(library_root(), "movies", p["package"])})
     return out
 
 
@@ -1038,6 +1096,13 @@ class H(BaseHTTPRequestHandler):
             if q.get("t", [""])[0] != TOKEN:
                 return self._send(403, b"Open CD Archive Station from its shortcut.", "text/plain")
             return self._send(200, open(UI, "rb").read(), "text/html; charset=utf-8")
+        if u.path == "/api/art" and secrets.compare_digest(q.get("t", [""])[0], TOKEN):
+            import artwork
+            f = artwork.find(library_root(), q.get("kind", [""])[0], q.get("package", [""])[0])
+            if not f:
+                return self._send(404, {"error": "no cover"})
+            ext = f.rsplit(".", 1)[-1]
+            return self._send(200, open(f, "rb").read(), "image/" + ("jpeg" if ext == "jpg" else ext))
         if not self._auth():
             return self._send(403, {"error": "forbidden"})
         LAST_PING[0] = time.time()
@@ -1119,6 +1184,12 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/import":
             try:
                 ok, msg = import_op(d)
+            except Exception as e:                    # noqa: BLE001  shown to the user
+                ok, msg = False, str(e)
+            return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
+        if p == "/api/art":
+            try:
+                ok, msg = art_op(d)
             except Exception as e:                    # noqa: BLE001  shown to the user
                 ok, msg = False, str(e)
             return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
@@ -1257,7 +1328,7 @@ def first_copy():
     """Only one copy runs per PC. Named mutexes close the gap where two quick double-clicks both find no
     ui.port yet; Windows frees them when the process ends, even after a crash. Global\\ covers every
     Windows session and both the new and the classic window (CDArchiveStation.ps1 takes the same one);
-    Local\\CDArchiveStation.UI is what 0.6.8 to 0.7.2 took, so an older copy still counts."""
+    Local\\CDArchiveStation.UI is what 0.6.8 to 0.7.3 took, so an older copy still counts."""
     global _MUTEX
     if os.name != "nt":
         return True

@@ -31,6 +31,7 @@ import subprocess
 import zipfile
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"        # no 0/O, 1/I/L
@@ -473,12 +474,24 @@ class GuestHandler(BaseHTTPRequestHandler):
             out = []
             for p in S.visible(inv):
                 out.append({"package": p["package"], "title": p["title"], "kind": p.get("kind", "game"),
+                            "art": bool(p.get("art") and os.path.isfile(p["art"])),
                             "discs": [{"disc": d["disc"], "status": d.get("status"), "verdict": d.get("verdict"),
                                        "redump": d.get("redump"), "copies": sorted(d["copies"]),
                                        "sizes": d.get("sizes", {})} for d in p["discs"]]})
             return self._send(200, out)
         if path == "/api/requests":
             return self._send(200, S.guest_requests(inv))
+        if path == "/art":                          # cover picture of a title this guest can see
+            want = urllib.parse.parse_qs(self.path.partition("?")[2]).get("p", [""])[0]
+            p = next((x for x in S.visible(inv) if x["package"] == want), None)
+            f = p and p.get("art")
+            if not f or not os.path.isfile(f) or os.path.getsize(f) > 25 * 1024 * 1024:
+                return self._send(404, {"error": "no cover"})
+            ext = f.rsplit(".", 1)[-1].lower()
+            if ext not in ("jpg", "png", "webp"):
+                return self._send(404, {"error": "no cover"})
+            with open(f, "rb") as fh:
+                return self._send(200, fh.read(), "image/" + ("jpeg" if ext == "jpg" else ext))
         m = re.fullmatch(r"/dl/([0-9a-f]{16})", path)
         if m:
             return self._download(inv, m.group(1))
@@ -561,6 +574,7 @@ h1{font-size:26px;margin:0 0 4px}.muted{color:var(--muted)}
 a.btn{display:inline-block;text-decoration:none}
 .game{display:flex;gap:14px;align-items:flex-start;border-top:1px solid var(--line);padding:14px 0}
 .game:first-child{border-top:0}
+.cover{width:60px;height:80px;object-fit:cover;border-radius:10px;flex:none}
 .disc{width:46px;height:46px;border-radius:50%;flex:none;background:conic-gradient(#4fd1ff,#9b7bff,#ff7ad9,#ffc552,#34e3a0,#4fd1ff);position:relative}
 .disc::after{content:"";position:absolute;inset:17px;border-radius:50%;background:var(--panel)}
 .b{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;margin-right:6px}
@@ -592,7 +606,7 @@ let LIB=[];
 async function start(){const me=await api('/api/me');if(!me.signed_in){$('#login').style.display='';$('#main').style.display='none';$('#code').focus();return}
  $('#login').style.display='none';$('#main').style.display='';$('#sub').textContent='Signed in as '+me.name+'.';LIB=await api('/api/library');draw();reqs();}
 function draw(){const q=$('#q').value.toLowerCase();const items=LIB.filter(p=>!q||p.title.toLowerCase().includes(q));
- $('#lib').innerHTML=items.length?items.map(p=>`<div class="game"><div class="disc"></div><div style="flex:1;min-width:0"><b style="font-size:16px">${esc(p.title)}</b>${p.discs.map(d=>{const b=BADGE[d.status]||['info',d.status||'In library'];
+ $('#lib').innerHTML=items.length?items.map(p=>`<div class="game">${p.art?`<img class="cover" alt="" src="/art?p=${encodeURIComponent(p.package)}">`:'<div class="disc"></div>'}<div style="flex:1;min-width:0"><b style="font-size:16px">${esc(p.title)}</b>${p.discs.map(d=>{const b=BADGE[d.status]||['info',d.status||'In library'];
  return `<div class="row"><span class="muted">Disc ${esc(d.disc)}</span><span class="b ${b[0]}">${esc(b[1])}</span>${d.redump?`<span class="muted" style="font-size:13px">${esc(d.redump)}</span>`:''}</div>
  ${d.verdict?`<div class="muted" style="font-size:13px">${esc(d.verdict)}</div>`:''}
  <div class="row"><select data-p="${esc(p.package)}" data-d="${esc(d.disc)}">${d.copies.map(c=>`<option value="${esc(c)}">${esc(COPY_LABEL[c]||'Completed archive')}${d.sizes&&d.sizes[c]?' · '+fmtB(d.sizes[c]):''}</option>`).join('')}</select><button class="btn" data-req>Request download</button></div>`}).join('')}</div></div>`).join(''):'<p class="muted">Nothing shared yet.</p>';

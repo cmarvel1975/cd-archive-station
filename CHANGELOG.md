@@ -5,6 +5,15 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.3] - 2026-12-14
+
+### Added
+- 🖼️ **Cover pictures** for games and movies. Library cards, the movie list and the guests' Sharing page show them.
+  - Games: **Find box art** suggests the lead pictures of matching Wikipedia articles (usually the box art); click one to keep it. Or use a picture from the PC.
+  - Movies: **Pick a frame** offers five stills from the movie itself.
+  - Kept as chosen (JPG, PNG or WebP, never re-encoded) in `artwork\games|movies\<Title>\` in the library, never inside the disc copies, with a note of where it came from.
+- **Close game** button on the game itself in the Library (no more typing the folder name on the Station page).
+
 ## [0.7.2] - 2026-12-14
 
 ### Added
