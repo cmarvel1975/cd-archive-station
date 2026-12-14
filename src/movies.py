@@ -104,7 +104,7 @@ def scan(source):
     if not os.path.isdir(source):
         raise RuntimeError(f"Can't open {source}. Is the disc in the drive?")
     is_drive = len(source.rstrip("\\/")) <= 2
-    label = os.path.basename(source.rstrip("\\/")) or source
+    label = (_volume_label(source) if is_drive else "") or os.path.basename(source.rstrip("\\/")) or source
     vts = _find(source, "VIDEO_TS")
     if vts:
         sets = {}
