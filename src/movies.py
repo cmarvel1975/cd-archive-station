@@ -10,7 +10,7 @@ What it reads
 
 What it writes, following the same rules as games (one original per disc, real titles, Disc_NN folders):
     movies\\<Package>\\Disc_NN\\original\\               the disc's files exactly as read
-    movies\\<Package>\\Disc_NN\\movie\\<Package>_Disc_NN.mp4    (…_Part_02.mp4 for more items)
+    movies\\<Package>\\Disc_NN\\movie\\<Package>_Disc_NN.mp4    (or numbered parts when splitting is enabled)
     movies\\<Package>\\Disc_NN\\<Package>_Disc_NN.hashes.txt   SHA-256 of every file above
     movies\\<Package>\\Disc_NN\\movie.json, <Package>_Disc_NN.log
 
