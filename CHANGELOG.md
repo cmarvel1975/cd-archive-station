@@ -5,6 +5,11 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.6] - 2026-12-14
+
+### Fixed
+- A read that was stopped part-way (app closed, Stop pressed) left an incomplete image behind, and reading the disc again was refused with "already holds an image". The leftover is now removed by itself (only when the disc has no result and no inventory entry); the old read log is kept as `read_log.interrupted-<time>.jsonl`.
+
 ## [0.7.5] - 2026-12-14
 
 ### Added
