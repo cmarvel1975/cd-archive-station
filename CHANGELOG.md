@@ -5,6 +5,11 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.13] - 2026-12-14
+
+### Fixed
+- **Identify kept starting by itself on a scratched disc.** The app identifies a newly inserted disc on its own, and it took a scratched disc that drops out while the drive retries, then comes back, for a new disc, so Identify started again every time it was stopped. The app now counts inserts: the same disc counts again only after the tray was open or the drive was empty. The form is no longer wiped while the drive is slow to answer.
+
 ## [0.7.12] - 2026-12-14
 
 ### Fixed

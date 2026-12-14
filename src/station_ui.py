@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.7.12"
+APP_VERSION = "0.7.13"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -133,12 +133,32 @@ def python_exe():
 
 
 # ---------------------------------------------------------------- drive polling (never blocks a request)
+class InsertTracker:
+    """Counts disc inserts. A scratched disc that drops out while the drive retries and then comes back is the
+    same insert; only an open/empty tray in between, or a different disc, makes a new one."""
+
+    def __init__(self):
+        self.seq, self.key, self.gone = 0, None, False
+
+    def update(self, st):
+        if st.get("ready"):
+            key = (st.get("label", ""), st.get("size", 0), st.get("serial", ""))
+            if key != self.key or self.gone:
+                self.seq += 1
+                self.key, self.gone = key, False
+        elif st.get("tray") in ("open", "empty"):
+            self.gone = True
+        return self.seq
+
+
 class DriveWatch(threading.Thread):
     daemon = True
 
     def __init__(self):
         super().__init__()
-        self.state = {"letter": "", "ready": False, "label": "", "fs": "", "serial": "", "size": 0, "drives": []}
+        self.state = {"letter": "", "ready": False, "label": "", "fs": "", "serial": "", "size": 0, "drives": [],
+                      "insert": 0}
+        self.inserts = InsertTracker()
 
     @staticmethod
     def cd_drives():
@@ -185,6 +205,7 @@ class DriveWatch(threading.Thread):
                 except Exception:
                     pass
             st.update(letter=letter, drives=cds)
+            st["insert"] = self.inserts.update(st)
             self.state = st
             time.sleep(2)
 

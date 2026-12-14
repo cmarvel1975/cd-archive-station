@@ -837,11 +837,12 @@ function render(s) {
   // log
   const lg = job.log || []; const pre = $('#log'); const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
   pre.textContent = lg.join('\n'); if (atEnd) pre.scrollTop = pre.scrollHeight; $('#logcount').textContent = lg.length ? `(${lg.length} lines)` : '';
-  // new disc in the drive: forget the last disc's details and identify the new one
-  const key = d.ready ? (d.label || '') + '|' + (d.size || 0) : '';
+  // a newly inserted disc: forget the last disc's details and identify it, once. The app counts inserts, so a
+  // scratched disc that drops out and comes back while the drive retries is not identified again.
+  const key = d.insert || 0;
   if (key !== discKey) {
     const first = discKey === null; discKey = key;
-    if (!first || !run) { clearDisc(); if (key && !run) { identShown = 'pending'; run_('identify'); } }
+    if (key && (!first || !run)) { clearDisc(); if (d.ready && !run) { identShown = 'pending'; run_('identify'); } }
   }
   // identify result (only for the disc in the drive now)
   const idk = job.identify ? JSON.stringify(job.identify) : null;
