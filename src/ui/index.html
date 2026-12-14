@@ -449,7 +449,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
           <div class="card glass how"><h2 style="color:var(--text)">How it works</h2>
             <ul><li><span>1</span><div>The disc is copied first, exactly as it is, into <b id="mv-root">movies</b> in your library. Scratched spots are read again and, if they still fail, left blank and noted in the log.</div></li>
             <li><span>2</span><div>Then the selected title-set segments are combined into one <b>MP4</b> (H.264 + AAC) with FFmpeg, the free video tool (downloaded once, about 90 MB, checked against its checksum). Old interlaced camcorder video is smoothed out.</div></li>
-            <li><span>3</span><div>Share movies with family on the <b>Sharing</b> page, like games. They can ask for the MP4 or the original files.</div></li></ul>
+            <li><span>3</span><div>Share movies with family on the <b>Sharing</b> page, like games. They can request the finished MP4.</div></li></ul>
             <p style="margin:10px 0 0">Home recordings only: encrypted commercial DVDs are detected and not copied.</p></div>
         </div>
       </div>
@@ -484,9 +484,9 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
           <div class="card glass"><h2>Invites</h2><div id="sh-invites" class="muted">None yet.</div></div>
           <div class="card glass how"><h2 style="color:var(--text)">How it stays private</h2>
             <ul><li><span>1</span><div>Codes are long and random, stored only as a hash, and wrong guesses are <b>rate limited</b>.</div></li>
-            <li><span>2</span><div>Guests see titles, discs and sizes, <b>never your folders</b>. Each download needs <b>your approval</b> and expires after 48 hours.</div></li>
+            <li><span>2</span><div>Guests see finished titles, disc numbers and sizes, <b>never your file list or folders</b>. Each download needs <b>your approval</b> and expires after 48 hours.</div></li>
             <li><span>3</span><div><b>Revoke</b> an invite to sign that person out at once. Everything is logged in <b>logs\sharing.log</b>.</div></li></ul>
-            <p style="margin:10px 0 0">Only share games and movies you have the right to share.</p></div>
+            <p style="margin:10px 0 0">Only completed, verified deliverables appear to guests. In-progress work, partial copies and internal recovery files stay private.</p></div>
         </div>
       </div>
     </section>
