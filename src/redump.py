@@ -155,3 +155,14 @@ if __name__ == "__main__":
     else:
         files = sorted(glob.glob(os.path.join(sys.argv[1], "*.bin")))
         print(json.dumps(match(files), indent=1))
+
+
+def by_layout(first_size, tracks):
+    """Games whose first track has exactly this size (bytes, 2352 per sector) and the same number of tracks."""
+    games, _, _ = load()
+    return sorted(g for g, roms in games.items() if roms and roms[0][1] == first_size and len(roms) == tracks)
+
+
+def clean_title(name):
+    """'Mafia (USA) (Disc 1)' -> 'Mafia': redump's name without region, disc and edition notes."""
+    return re.sub(r"\s*\(.*$", "", name).strip() or name
