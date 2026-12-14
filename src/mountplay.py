@@ -1,14 +1,17 @@
 """Mount & Play: use an archived disc like the real CD.
 
-* Windows mount   ISO images through Windows itself (Mount-DiskImage): no extra software, no admin.
-* WinCDEmu        BIN/CUE images with music tracks as a real virtual drive in Windows (optional).
-* DOSBox          DOS games: the image (music tracks included) becomes drive D:, the game installs to its
-                  own C: folder under play\\<game>, and Play starts it again later with one click.
+* WinCDEmu        ISO or BIN/CUE (music tracks) as a virtual drive on the LAST free letter (Z:, then Y:, ...),
+                  so it never lands on, or next to, the PC's own disks. Used whenever it is installed.
+* Windows mount   ISO images through Windows itself (Mount-DiskImage) when WinCDEmu is missing. Windows picks
+                  the first free letter itself (choosing one needs admin rights); it never takes a used one.
+* DOSBox          DOS games: the image (music tracks included) becomes drive D: INSIDE DOSBox only, the game
+                  installs to its own C: folder under play\\<game>, and Play starts it again later with one click.
 """
 import json
 import os
 import re
 import subprocess
+import time
 
 import iso9660
 import tools
@@ -22,8 +25,22 @@ def _ps(cmd, timeout=60):
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
+def _wincdemu_list():
+    """WinCDEmu mounts: [{'image','letter'}] from 'batchmnt /list'."""
+    exe = tools.wincdemu_batchmnt()
+    if not exe:
+        return []
+    try:
+        out = subprocess.run([exe, "/list"], capture_output=True, text=True, creationflags=NO_WINDOW,
+                             timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [{"image": m.group(2).strip(), "letter": m.group(1).upper() + ":"}
+            for m in re.finditer(r"^\s*([A-Za-z]):\s+(.+?)\s*$", out, re.M)]
+
+
 def mounted():
-    """Images Windows has mounted: [{'image','letter'}]."""
+    """Images mounted now, by Windows or by WinCDEmu: [{'image','letter'}]."""
     rc, out = _ps("Get-Volume | ? DriveType -eq 'CD-ROM' | % { $l=$_.DriveLetter; "
                   "$i=(Get-DiskImage -DevicePath ('\\\\.\\' + $l + ':') -EA 0).ImagePath; "
                   "if ($i) { $i + '|' + $l } }", 30)
@@ -32,10 +49,70 @@ def mounted():
         if "|" in line:
             p, l = line.rsplit("|", 1)
             res.append({"image": p.strip(), "letter": l.strip() + ":"})
-    return res
+    return res + _wincdemu_list()
+
+
+def used_letters():
+    """Drive letters in use: every drive Windows reports (disks, DVD drives, card readers, network shares,
+    virtual drives) plus network shares that are remembered but not connected right now."""
+    used = set("AB")                                  # floppy letters: never hand them out
+    try:
+        import ctypes
+        mask = ctypes.windll.kernel32.GetLogicalDrives()
+        used |= {chr(65 + i) for i in range(26) if mask >> i & 1}
+    except (AttributeError, OSError):
+        pass
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Network") as k:
+            i = 0
+            while True:
+                try:
+                    used.add(winreg.EnumKey(k, i).upper()[:1])
+                except OSError:
+                    break
+                i += 1
+    except (ImportError, OSError):
+        pass
+    return used
+
+
+def free_letter():
+    """The last free drive letter (Z:, Y:, ...). C: to E: are never used, even when free."""
+    used = used_letters()
+    for c in "ZYXWVUTSRQPONMLKJIHGF":
+        if c not in used:
+            return c + ":"
+    raise RuntimeError("Every drive letter from F: to Z: is taken. Unmount something and try again.")
+
+
+def mount(image, music=False):
+    """Mount a disc image and return its drive letter ('Z:'). With WinCDEmu: the .cue (music tracks) when
+    asked for and present, else the .iso, on the last free letter. Without it: Windows' own mounter."""
+    base = image[:-4] if image.lower().endswith((".cue", ".iso")) else image
+    target = base + ".cue" if music and os.path.exists(base + ".cue") else base + ".iso"
+    if not os.path.exists(target):
+        target = image
+    for m in mounted():                              # already mounted: reuse that drive
+        if os.path.normcase(m["image"]) == os.path.normcase(target):
+            return m["letter"]
+    exe = tools.wincdemu_batchmnt()
+    if not exe:
+        if target.lower().endswith(".cue"):
+            raise RuntimeError("Mounting with music tracks needs WinCDEmu (Mount & Play -> Install the missing ones).")
+        return mount_iso(target)
+    letter = free_letter()
+    r = subprocess.run([exe, target, letter, "/wait"], capture_output=True, text=True,
+                       creationflags=NO_WINDOW, timeout=60)
+    for _ in range(20):
+        if os.path.exists(letter + "\\"):
+            return letter
+        time.sleep(0.5)
+    raise RuntimeError(f"WinCDEmu could not mount the image on {letter}: " + (r.stdout + r.stderr).strip()[-300:])
 
 
 def mount_iso(path):
+    """Windows' own mounter. It picks the first free letter itself and never a used one."""
     q = path.replace("'", "''")
     rc, out = _ps(f"$m = Mount-DiskImage -ImagePath '{q}' -PassThru -EA Stop; Start-Sleep 1; ($m | Get-Volume).DriveLetter")
     m = re.search(r"^([A-Z])\s*$", out, re.M)
@@ -50,14 +127,6 @@ def unmount_iso(path):
     if rc:
         raise RuntimeError(out[-300:])
     return True
-
-
-def mount_cue(cue):
-    exe = tools.wincdemu_batchmnt()
-    if not exe:
-        raise RuntimeError("WinCDEmu is not installed (Mount & Play -> Install WinCDEmu)")
-    r = subprocess.run([exe, cue], capture_output=True, text=True, creationflags=NO_WINDOW, timeout=60)
-    return r.stdout.strip()
 
 
 def unmount_all_wincdemu():
