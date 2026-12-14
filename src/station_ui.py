@@ -7,8 +7,8 @@ Only 127.0.0.1 is served, and every request must carry the per-launch token.
 Run:  pythonw station_ui.py            (opens the window)
       python  station_ui.py --no-window (server only, prints the URL)
 """
-import collections, csv, ctypes, json, os, re, secrets, shutil, subprocess, sys, threading, time
-import urllib.parse
+import base64, collections, csv, ctypes, hashlib, json, os, re, secrets, shutil, subprocess, sys, threading, time
+import urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,7 +16,9 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.5.1"
+APP_VERSION = "0.5.2"
+UPDATE_REPO = "cmarvel1975/cd-archive-station"          # private repo; releases carry the installer
+UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
 TOKEN = secrets.token_urlsafe(18)
 
@@ -33,6 +35,54 @@ def save_cfg(c):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(c, f, indent=2)
     os.replace(tmp, CONFIG)
+
+
+# ---------------------------------------------------------------- GitHub token (stored with Windows DPAPI)
+class _Blob(ctypes.Structure):
+    _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+
+def _dpapi(data, protect):
+    """Encrypt/decrypt bytes for the current Windows user (CryptProtectData). None if unavailable."""
+    try:
+        crypt32, kernel32 = ctypes.windll.crypt32, ctypes.windll.kernel32
+    except AttributeError:
+        return None
+    buf = ctypes.create_string_buffer(data, len(data))
+    src, out = _Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), _Blob()
+    fn = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
+    if not fn(ctypes.byref(src), None, None, None, None, 0x1, ctypes.byref(out)):   # 0x1 = no UI
+        return None
+    try:
+        return ctypes.string_at(out.pbData, out.cbData)
+    finally:
+        kernel32.LocalFree(out.pbData)
+
+
+TOKEN_RE = re.compile(r"(github_pat_|ghp_)[A-Za-z0-9_]{20,250}")
+
+
+def set_github_token(c, tok):
+    """Store the token in config: DPAPI-encrypted when possible. Empty string removes it."""
+    c.pop("github_token", None)
+    c.pop("github_token_dpapi", None)
+    if tok:
+        enc = _dpapi(tok.encode(), True)
+        if enc:
+            c["github_token_dpapi"] = base64.b64encode(enc).decode()
+        else:
+            c["github_token"] = tok
+
+
+def github_token():
+    c = cfg()
+    if c.get("github_token_dpapi"):
+        try:
+            raw = _dpapi(base64.b64decode(c["github_token_dpapi"]), False)
+            return raw.decode() if raw else ""
+        except (ValueError, UnicodeDecodeError):
+            return ""
+    return c.get("github_token", "")
 
 
 def roots():
@@ -300,10 +350,130 @@ def state():
         disk = None
     c = cfg()
     return {"version": APP_VERSION, "config": {"archive_root": a, "files_root": fr, "drive": c.get("drive", "D:"),
-                                               "read_mode": c.get("read_mode", "raw")},
+                                               "read_mode": c.get("read_mode", "raw"),
+                                               "github_token_set": bool(c.get("github_token_dpapi") or c.get("github_token")),
+                                               "update_repo": c.get("update_repo") or UPDATE_REPO},
+            "update": dict(UPDATE),
             "drive": DRIVE.state, "job": {**JOB.info, "running": JOB.running(), "log": list(JOB.log)[-150:]},
             "progress": read_progress(), "map": read_map() if JOB.running() else None, "disk": disk,
             "computer": os.environ.get("COMPUTERNAME", "")}
+
+
+# ---------------------------------------------------------------- updates from GitHub Releases
+class NotFound(RuntimeError):
+    pass
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def vtuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3]) or (0,)
+
+
+def gh(path, accept="application/vnd.github+json", raw=False):
+    """GitHub API call with the token from Settings. Raises RuntimeError with a plain-English reason."""
+    tok = github_token()
+    if not tok:
+        raise RuntimeError("Add your GitHub token in Settings first.")
+    repo = cfg().get("update_repo") or UPDATE_REPO
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}{path}", headers={
+        "Authorization": f"Bearer {tok}", "Accept": accept, "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": f"CDArchiveStation/{APP_VERSION}"})
+    opener = urllib.request.build_opener(_NoRedirect) if raw else urllib.request.build_opener()
+    try:
+        r = opener.open(req, timeout=20)
+        return r.read() if raw else json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        if raw and e.code in (301, 302, 303, 307, 308):
+            return e.headers.get("Location")          # signed download link; fetched without the token
+        if e.code == 401:
+            raise RuntimeError("GitHub rejected the token (expired or mistyped). Paste a new one in Settings.")
+        if e.code in (403, 404):
+            raise NotFound(f"No access to {repo}. The token needs Contents: Read on that repository.")
+        raise RuntimeError(f"GitHub answered HTTP {e.code}.")
+    except (urllib.error.URLError, OSError) as e:
+        raise RuntimeError(f"Could not reach GitHub ({getattr(e, 'reason', e)}).")
+
+
+def installer_asset(rel):
+    for a in rel.get("assets", []):
+        if re.fullmatch(r"Install-CDArchiveStation-[\w.]+\.ps1", a.get("name", "")):
+            return a
+    return None
+
+
+def check_update():
+    try:
+        rel = gh("/releases/latest")
+    except NotFound:
+        gh("")                                          # raises the same error if the repo itself is out of reach
+        return {"ok": True, "current": APP_VERSION, "latest": None, "newer": False, "none": True}
+    latest = str(rel.get("tag_name", "")).lstrip("v")
+    a = installer_asset(rel)
+    return {"ok": True, "current": APP_VERSION, "latest": latest, "newer": vtuple(latest) > vtuple(APP_VERSION),
+            "name": rel.get("name") or rel.get("tag_name"), "notes": (rel.get("body") or "")[:6000],
+            "published": rel.get("published_at"), "url": rel.get("html_url"),
+            "asset": a and {"name": a["name"], "size": a.get("size", 0)}}
+
+
+UPDATE = {"stage": None, "message": ""}
+
+
+def install_update():
+    """Download the newest installer, check its SHA-256, then hand over to it and restart the app."""
+    try:
+        UPDATE.update(stage="downloading", message="Asking GitHub for the newest release")
+        rel = gh("/releases/latest")
+        latest = str(rel.get("tag_name", "")).lstrip("v")
+        a = installer_asset(rel)
+        if not a:
+            raise RuntimeError(f"Release {latest} has no installer file attached.")
+        if vtuple(latest) <= vtuple(APP_VERSION):
+            raise RuntimeError(f"You already have {APP_VERSION}; the newest release is {latest}.")
+        UPDATE["message"] = f"Downloading {a['name']} ({a.get('size', 0) // 1024} KB)"
+        loc = gh(f"/releases/assets/{a['id']}", accept="application/octet-stream", raw=True)
+        data = urllib.request.urlopen(urllib.request.Request(loc, headers={"User-Agent": "CDArchiveStation"}),
+                                      timeout=120).read() if isinstance(loc, str) else loc
+        got = hashlib.sha256(data).hexdigest()
+        want = re.sub(r"^sha256:", "", str(a.get("digest") or "")).lower()
+        if want and got != want:
+            raise RuntimeError("Download is damaged (SHA-256 does not match GitHub's). Nothing was changed.")
+        if len(data) != a.get("size", len(data)):
+            raise RuntimeError("Download is incomplete. Nothing was changed.")
+        os.makedirs(UPDATES_DIR, exist_ok=True)
+        inst = os.path.join(UPDATES_DIR, a["name"])
+        with open(inst, "wb") as f:
+            f.write(data)
+        pyw = python_exe()[:-4] + "w.exe"
+        if not os.path.exists(pyw):
+            pyw = python_exe()
+        log = os.path.join(UPDATES_DIR, "update.log")
+        cmd = os.path.join(UPDATES_DIR, "run_update.cmd")
+        with open(cmd, "w", encoding="ascii", errors="replace") as f:
+            f.write("@echo off\r\n"
+                    f":wait\r\ntasklist /FI \"PID eq {os.getpid()}\" | find \"{os.getpid()}\" >nul && "
+                    "(timeout /t 1 /nobreak >nul & goto wait)\r\n"
+                    f"powershell -NoProfile -ExecutionPolicy Bypass -File \"{inst}\" -InstallDir \"{HERE}\" "
+                    f"-NoShortcuts -SkipRedumpDb > \"{log}\" 2>&1\r\n"
+                    f"start \"\" \"{pyw}\" \"{os.path.join(HERE, 'station_ui.py')}\"\r\n")
+        UPDATE.update(stage="installing", message=f"Installing {latest}. The window reopens by itself in about a minute.",
+                      version=latest, sha256=got)
+        flags = NO_WINDOW | 0x00000200                  # + CREATE_NEW_PROCESS_GROUP
+        try:
+            subprocess.Popen(["cmd", "/c", cmd], creationflags=flags | 0x01000000, close_fds=True)  # breakaway from job
+        except OSError:
+            subprocess.Popen(["cmd", "/c", cmd], creationflags=flags, close_fds=True)
+        time.sleep(4)                                   # let the window read the final message
+        try:
+            os.remove(PORT_FILE)
+        except OSError:
+            pass
+        os._exit(0)
+    except Exception as e:                              # noqa: BLE001  shown to the user
+        UPDATE.update(stage="error", message=str(e))
 
 
 # ---------------------------------------------------------------- HTTP
@@ -352,6 +522,11 @@ class H(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "bad package"})
             return self._send(200, {"images": tree(os.path.join(a, pkg), 3), "files": tree(os.path.join(fr, pkg), 3),
                                     "images_dir": os.path.join(a, pkg), "files_dir": os.path.join(fr, pkg)})
+        if u.path == "/api/update/check":
+            try:
+                return self._send(200, check_update())
+            except RuntimeError as e:
+                return self._send(200, {"ok": False, "message": str(e)})
         return self._send(404, {"error": "not found"})
 
     def do_POST(self):
@@ -369,6 +544,21 @@ class H(BaseHTTPRequestHandler):
             return self._send(200 if ok else 409, {"ok": ok, "message": msg})
         if p == "/api/cancel":
             return self._send(200, {"ok": JOB.cancel()})
+        if p == "/api/token":
+            tok = str(d.get("github_token", "")).strip()
+            if tok and not TOKEN_RE.fullmatch(tok):
+                return self._send(400, {"ok": False, "message": "That doesn't look like a GitHub token (github_pat_... or ghp_...)."})
+            c = cfg()
+            set_github_token(c, tok)
+            save_cfg(c)
+            return self._send(200, {"ok": True, "saved": bool(tok)})
+        if p == "/api/update/install":
+            if JOB.running():
+                return self._send(409, {"ok": False, "message": "Wait until the current task finishes."})
+            if UPDATE.get("stage") in ("downloading", "installing"):
+                return self._send(409, {"ok": False, "message": "An update is already running."})
+            threading.Thread(target=install_update, daemon=True).start()
+            return self._send(200, {"ok": True})
         if p == "/api/config":
             if JOB.running():
                 return self._send(409, {"ok": False, "message": "Wait until the current task finishes."})

@@ -4,7 +4,7 @@
 
 **Bit-perfect, verified archiving of PC game and software CDs, one package at a time.**
 
-![version](https://img.shields.io/badge/version-0.5.1-4F8CFF) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E)
+![version](https://img.shields.io/badge/version-0.5.2-4F8CFF) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E)
 
 </div>
 
@@ -94,3 +94,24 @@ python cdarchive.py eject
 ## 🗺️ Roadmap
 
 See [ROADMAP.md](ROADMAP.md).
+
+## ⬆️ Updates
+
+```mermaid
+flowchart LR
+  A[Settings: paste GitHub token] --> B[Check for updates]
+  B -->|newer release| C[Download installer]
+  C --> D{SHA-256 matches GitHub?}
+  D -->|no| X[Stop, nothing changed]
+  D -->|yes| E[App closes, installer runs]
+  E --> F[Window reopens on the new version]
+```
+
+> [!TIP]
+> Use a **fine-grained** token limited to this repository with **Contents: Read only**. Remove it any time in Settings.
+
+| Step | Where |
+|---|---|
+| Build the installer | `python tools/build_installer.py` → `dist/Install-CDArchiveStation-<version>.ps1` |
+| Release text | `python tools/release_notes.py <version>` |
+| Publish | GitHub → Releases → tag `v<version>`, attach the installer |

@@ -208,7 +208,7 @@ td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
   <aside class="side">
     <div class="brand">
       <div class="logo" aria-hidden="true"></div>
-      <div><b>CD Archive Station</b><small id="ver">v0.5.1</small></div>
+      <div><b>CD Archive Station</b><small id="ver">v0.5.2</small></div>
     </div>
     <button class="nav on" data-view="station"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>Station</button>
     <button class="nav" data-view="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="12" y="4" width="4" height="16" rx="1"/><path d="M18 5l3 .6-2.6 14.6-3-.6"/></svg>Library</button>
@@ -330,6 +330,18 @@ td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
         <button class="btn primary" id="c-save">Save settings</button>
         <p class="muted" style="font-size:14px;margin-top:16px">Standard reads work on every drive. Raw reads need a drive that supports scrambled reads (Plextor, many ASUS / LG desktop drives).</p>
       </div>
+      <div class="card glass" style="max-width:820px;margin-top:16px">
+        <h2>Updates <span class="sub" id="u-ver"></span></h2>
+        <div class="fone"><label class="f" for="c-tok">GitHub token <span class="muted" id="u-tokstate" style="font-weight:400"></span></label>
+          <div style="display:flex;gap:10px"><input class="in" id="c-tok" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your read-only token (github_pat_…)" style="flex:1">
+          <button class="btn" id="c-toksave">Save token</button><button class="btn danger" id="c-tokdel">Remove</button></div></div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button class="btn primary" id="u-check">Check for updates</button>
+          <button class="btn primary" id="u-install" style="display:none">Install update</button>
+          <span class="muted" id="u-msg" style="font-size:14px"></span></div>
+        <div id="u-notes" class="muted" style="font-size:13px;margin-top:10px;max-height:120px;overflow:auto;white-space:pre-wrap;display:none"></div>
+        <p class="muted" style="font-size:13px;margin-top:12px">Releases come from the private repository <b id="u-repo"></b>. The token is stored on this PC only, encrypted for your Windows account, and is only sent to api.github.com.</p>
+      </div>
     </section>
   </main>
 </div>
@@ -361,7 +373,7 @@ document.querySelectorAll('.nav').forEach(b => b.onclick = () => {
   document.querySelectorAll('.nav').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + b.dataset.view));
   if (b.dataset.view === 'library') loadLibrary();
-  if (b.dataset.view === 'settings') fillSettings();
+  if (b.dataset.view === 'settings') { fillSettings(); fillUpdates(); }
   refit();
 });
 
@@ -467,7 +479,7 @@ new ResizeObserver(() => { const main = document.querySelector('main'); if (main
 /* state polling */
 let S = null, prevRunning = false, identShown = null;
 async function poll() {
-  try { S = await api('/api/state'); render(S); } catch (e) { $('#stitle').textContent = 'Lost contact with the app'; $('#ssub').textContent = String(e.message); }
+  try { S = await api('/api/state'); render(S); renderUpdate(S.update); } catch (e) { $('#stitle').textContent = 'Lost contact with the app'; $('#ssub').textContent = String(e.message); }
   setTimeout(poll, 1000);
 }
 function render(s) {
@@ -627,6 +639,42 @@ function fillSettings() {
   $('#c-arch').value = c.archive_root; $('#c-files').value = c.files_root; $('#c-mode').value = c.read_mode;
   const ds = new Set([...(S.drive.drives || []), c.drive]);
   $('#c-drive').innerHTML = [...ds].map(d => `<option ${d === c.drive ? 'selected' : ''}>${esc(d)}</option>`).join('');
+}
+function fillUpdates() {
+  if (!S) return; const c = S.config;
+  $('#u-ver').textContent = 'installed: v' + S.version;
+  $('#u-repo').textContent = c.update_repo || '';
+  $('#u-tokstate').textContent = c.github_token_set ? '· a token is saved' : '· no token saved yet';
+  $('#c-tokdel').style.display = c.github_token_set ? '' : 'none';
+}
+$('#c-toksave').onclick = async () => {
+  const v = $('#c-tok').value.trim(); if (!v) { toast('Paste the token first'); return; }
+  try { await api('/api/token', {github_token: v}); $('#c-tok').value = ''; toast('Token saved'); S = await api('/api/state'); fillUpdates(); } catch (e) { toast(e.message); }
+};
+$('#c-tokdel').onclick = async () => { try { await api('/api/token', {github_token: ''}); toast('Token removed'); S = await api('/api/state'); fillUpdates(); } catch (e) { toast(e.message); } };
+$('#u-check').onclick = async () => {
+  $('#u-msg').textContent = 'Checking…'; $('#u-install').style.display = 'none'; $('#u-notes').style.display = 'none';
+  try {
+    const r = await api('/api/update/check');
+    if (!r.ok) { $('#u-msg').textContent = r.message; return; }
+    if (r.none) { $('#u-msg').textContent = 'No releases published yet.'; return; }
+    if (r.newer) {
+      $('#u-msg').textContent = `Version ${r.latest} is available (you have ${r.current}).`;
+      $('#u-install').style.display = r.asset ? '' : 'none';
+      if (!r.asset) $('#u-msg').textContent += ' It has no installer attached yet.';
+      $('#u-notes').textContent = r.notes || ''; $('#u-notes').style.display = r.notes ? '' : 'none';
+    } else $('#u-msg').textContent = `You're up to date (v${r.current}).`;
+  } catch (e) { $('#u-msg').textContent = e.message; }
+};
+$('#u-install').onclick = async () => {
+  try { await api('/api/update/install', {}); $('#u-install').style.display = 'none'; $('#u-msg').textContent = 'Starting the update…'; } catch (e) { toast(e.message); }
+};
+let updClosing = false;
+function renderUpdate(u) {
+  if (!u || !u.stage) return;
+  $('#u-msg').textContent = u.message;
+  if (u.stage === 'installing' && !updClosing) { updClosing = true; toast(u.message); setTimeout(() => window.close(), 3500); }
+  if (u.stage === 'error') $('#u-install').style.display = '';
 }
 $('#c-save').onclick = async () => { try { await api('/api/config', {archive_root:$('#c-arch').value, files_root:$('#c-files').value, drive:$('#c-drive').value, read_mode:$('#c-mode').value}); toast('Settings saved'); } catch (e) { toast(e.message); } };
 

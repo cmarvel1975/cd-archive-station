@@ -5,6 +5,15 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.5.2] - 2026-12-14
+
+### Added
+- 🔑 **GitHub token in Settings.** Paste a fine-grained, read-only token (Contents: Read on `cd-archive-station`). It is stored in `config.json` encrypted with Windows DPAPI for your account, never shown again in the window, and only sent to `api.github.com`.
+- ⬆️ **In-app updater.** *Settings → Updates → Check for updates* reads the latest GitHub Release of the private repo. *Install update* downloads the installer, checks its size and GitHub's SHA-256 digest, closes the app, runs the installer (`-NoShortcuts -SkipRedumpDb`, settings and token kept) and reopens the window.
+
+### Changed
+- 📦 Installer ships the modern window (`station_ui.py`, `ui/`) and points the shortcuts at it.
+
 ## [0.5.1] - 2026-12-14
 
 ### Improved
