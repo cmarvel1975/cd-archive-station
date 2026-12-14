@@ -5,6 +5,14 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.3.1] - 2026-12-13
+
+### Fixed
+- 🐛 **Data track corrupted by offset correction.** Re-aligning audio to the redump.org offset also shifted the data track, breaking its sector sync (cue showed `MODE0`). Data tracks and the cue are now kept from the native split; only audio is re-aligned. A sync-header check guards it.
+- 🎨 redump.org card was clipped: taller card, wrapped text, plain-English summary ("9 of 11 tracks, different: track 1, track 11").
+- 🎨 Inventory **Status** / **redump.org** columns were blank and text boxes lost their dark theme (PowerShell `$t` shadowed the theme `$T`).
+- 🎨 "Finished: ..." stage text was cut off by the big percentage.
+
 ## [0.3.0] - 2026-12-13
 
 ### Added

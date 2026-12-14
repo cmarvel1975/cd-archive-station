@@ -20,7 +20,7 @@ ROOT = _cfg.get("archive_root", r"C:\Users\chris\Desktop\game_iso_old")
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe"
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.3.1"
 RETRIES = 20
 INV = os.path.join(ROOT, "INVENTORY.csv")
 SESSION = os.path.join(ROOT, "SESSION_LOG.md")
@@ -404,6 +404,55 @@ def bin_data_hash(bin_path, mode, length):
     return h.hexdigest().upper()
 
 
+SYNC = b"\x00" + b"\xff" * 10 + b"\x00"
+
+
+def data_track_ok(bin_path):
+    """True when the first raw sector of a data track starts with a CD sync pattern."""
+    try:
+        with open(bin_path, "rb") as f:
+            return f.read(12) == SYNC
+    except OSError:
+        return False
+
+
+def _cue_tracks(cue_path):
+    """[(file, track_type)] from a cue sheet."""
+    out, cur = [], None
+    with open(cue_path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            t = line.strip()
+            if t.upper().startswith("FILE"):
+                cur = t.split('"')[1] if '"' in t else t.split()[1]
+            elif t.upper().startswith("TRACK") and cur:
+                out.append((cur, t.split()[2].upper()))
+    return out
+
+
+def _keep_data_tracks(work, base):
+    """Copy the cue and every non-audio track bin aside before a forced-offset re-split."""
+    cue = os.path.join(work, base + ".cue")
+    if not os.path.exists(cue):
+        return None
+    keep = os.path.join(work, "_native_split")
+    os.makedirs(keep, exist_ok=True)
+    shutil.copy2(cue, keep)
+    data = [fn for fn, ty in _cue_tracks(cue) if ty != "AUDIO" and data_track_ok(os.path.join(work, fn))]
+    for fn in data:
+        shutil.copy2(os.path.join(work, fn), keep)
+    return {"dir": keep, "cue": base + ".cue", "data": data}
+
+
+def _restore_data_tracks(work, keep):
+    """Put the native data tracks and cue back after the audio was re-aligned."""
+    if not keep:
+        return []
+    for fn in keep["data"] + [keep["cue"]]:
+        shutil.copy2(os.path.join(keep["dir"], fn), os.path.join(work, fn))
+    shutil.rmtree(keep["dir"], ignore_errors=True)
+    return keep["data"]
+
+
 def redump_verify(work, base, text, run, forced, notes):
     """Compare the dump with redump.org; if only the audio alignment differs, re-split with the corrected offset."""
     try:
@@ -421,11 +470,17 @@ def redump_verify(work, base, text, run, forced, notes):
                 offs = re.findall(r"disc write offset:\s*([+-]?\d+)", text)
                 cur = int(offs[-1]) if offs else 0
                 new = cur + shift
+                # A forced offset only fixes audio; it breaks sector alignment of data tracks.
+                # Keep the data tracks + cue from the native split and restore them afterwards.
+                keep = _keep_data_tracks(work, base)
                 rc, o = run([REDUMPER, "split", "--overwrite", f"--force-offset={new:+d}"]
                             + (["--force-split"] if forced else []) + [f"--image-path={work}", f"--image-name={base}"])
                 if rc == 0:
+                    kept = _restore_data_tracks(work, keep)
                     bins = sorted(os.path.join(work, f) for f in os.listdir(work) if f.endswith(".bin"))
                     m = redump.match(bins)
+                    if kept:
+                        notes.append(f"data track(s) kept from native split: {', '.join(kept)}")
                     notes.append(f"audio re-aligned to redump offset {new:+d} samples (drive reported {cur:+d})")
                     if m["redump_game"]:
                         notes.append(f"bit-perfect match with redump.org entry '{m['redump_game']}'")

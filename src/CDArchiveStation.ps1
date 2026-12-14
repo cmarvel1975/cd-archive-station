@@ -1,4 +1,4 @@
-# CD Archive Station v2 - GUI front end for cdarchive.py (redumper based disc imaging)
+# CD Archive Station - GUI front end for cdarchive.py (redumper based disc imaging)
 # Launch: CD Archive Station shortcut (runs elevated; raw drive access needs admin)
 
 $ErrorActionPreference = 'Continue'
@@ -68,8 +68,8 @@ function New-Label($parent, $text, $x, $y, $w, $h = 22, $font = $F.Base, $color 
     $parent.Controls.Add($l); $l
 }
 function New-Input($parent, $x, $y, $w) {
-    $t = New-Object Windows.Forms.TextBox; $t.Location = "$x,$y"; $t.Width = $w; $t.BackColor = $T.Input; $t.ForeColor = $T.Text; $t.BorderStyle = 'FixedSingle'; $t.Font = $F.Base
-    $parent.Controls.Add($t); $t
+    $tb = New-Object Windows.Forms.TextBox; $tb.Location = "$x,$y"; $tb.Width = $w; $tb.BackColor = $T.Input; $tb.ForeColor = $T.Text; $tb.BorderStyle = 'FixedSingle'; $tb.Font = $F.Base
+    $parent.Controls.Add($tb); $tb
 }
 function New-Btn($parent, $text, $x, $y, $w, $h, $color, $primary = $false) {
     $b = New-Object Windows.Forms.Button; $b.Text = $text; $b.Location = "$x,$y"; $b.Size = "$w,$h"; $b.FlatStyle = 'Flat'; $b.Font = $F.Btn; $b.Cursor = 'Hand'
@@ -83,7 +83,7 @@ function New-Btn($parent, $text, $x, $y, $w, $h, $color, $primary = $false) {
 
 # --- form -----------------------------------------------------------------------
 $form = New-Object Windows.Forms.Form
-$AppVersion = '0.3.0'
+$AppVersion = '0.3.1'
 $form.Text = "CD Archive Station  v$AppVersion"; $form.Size = New-Object Drawing.Size(1400, 900); $form.MinimumSize = New-Object Drawing.Size(1400, 900)
 $form.StartPosition = 'CenterScreen'; $form.BackColor = $T.Bg; $form.ForeColor = $T.Text; $form.Font = $F.Base
 $icoPath = Join-Path $AppDir 'cdarchive.ico'; if (Test-Path $icoPath) { $form.Icon = New-Object Drawing.Icon $icoPath }
@@ -137,9 +137,9 @@ $btnFinish = New-Btn $form 'FINISH PACKAGE' ($L + 390) $y 170 44 $T.Good
 # live progress card
 $y += 58
 $cardProg = New-Card $form $L $y 560 236 'Live imaging'
-$lblPct = New-Label $cardProg '--' 12 30 200 70 $F.Big $T.Text
-$lblStage = New-Label $cardProg 'Idle' 200 40 344 24 $F.H2 $T.Text
-$lblSub = New-Label $cardProg 'Insert a CD to begin.' 200 66 344 22 $F.Small $T.Dim
+$lblPct = New-Label $cardProg '--' 12 30 180 70 $F.Big $T.Text
+$lblStage = New-Label $cardProg 'Idle' 196 34 352 48 $F.H2 $T.Text
+$lblSub = New-Label $cardProg 'Insert a CD to begin.' 196 82 352 22 $F.Small $T.Dim
 $discMap = New-Object Windows.Forms.Panel; $discMap.Location = '16,110'; $discMap.Size = '528,46'; $discMap.BackColor = $T.Card; Set-DoubleBuffer $discMap; $cardProg.Controls.Add($discMap)
 # stat tiles
 $tiles = @{}
@@ -159,24 +159,24 @@ $banner.Add_Paint({ param($s, $e) $c = $s.Tag; $e.Graphics.FillRectangle((New-Ob
 
 # ---- right column ----
 $R = 600
-$cardBadge = New-Card $form $R $top 760 96 'redump.org verification'
-$lblBadge = New-Label $cardBadge 'No disc imaged yet this session' 16 36 600 30 $F.H2 $T.Dim
-$lblBadgeSub = New-Label $cardBadge '58,837 IBM PC discs in the local redump.org database. A MATCH proves a bit-perfect copy.' 16 64 730 22 $F.Small $T.Dim
-$badgeDot = New-Object Windows.Forms.Panel; $badgeDot.Location = '700,34'; $badgeDot.Size = '40,40'; $badgeDot.BackColor = $T.Card; $badgeDot.Tag = $T.Edge; $cardBadge.Controls.Add($badgeDot)
+$cardBadge = New-Card $form $R $top 760 120 'redump.org verification'
+$lblBadge = New-Label $cardBadge 'No disc imaged yet this session' 16 34 660 30 $F.H2 $T.Dim
+$lblBadgeSub = New-Label $cardBadge '58,837 IBM PC discs in the local redump.org database. A MATCH proves a bit-perfect copy.' 16 66 660 48 $F.Base $T.Text
+$badgeDot = New-Object Windows.Forms.Panel; $badgeDot.Location = '700,40'; $badgeDot.Size = '40,40'; $badgeDot.BackColor = $T.Card; $badgeDot.Tag = $T.Edge; $cardBadge.Controls.Add($badgeDot)
 $badgeDot.Add_Paint({ param($s, $e) $e.Graphics.SmoothingMode = 'AntiAlias'; $e.Graphics.FillEllipse((New-Object Drawing.SolidBrush($s.Tag)), 4, 4, 32, 32) })
 
-$cardInv = New-Card $form $R ($top + 108) 760 250 'Inventory'
-$lv = New-Object Windows.Forms.ListView; $lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.Location = '16,38'; $lv.Size = '728,198'; $lv.BackColor = $T.Input; $lv.ForeColor = $T.Text; $lv.BorderStyle = 'None'; $lv.HeaderStyle = 'Nonclickable'; $lv.OwnerDraw = $true
+$cardInv = New-Card $form $R ($top + 132) 760 226 'Inventory'
+$lv = New-Object Windows.Forms.ListView; $lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.Location = '16,38'; $lv.Size = '728,174'; $lv.BackColor = $T.Input; $lv.ForeColor = $T.Text; $lv.BorderStyle = 'None'; $lv.HeaderStyle = 'Nonclickable'; $lv.OwnerDraw = $true
 foreach ($c in @(@('Package', 190), @('Disc', 50), @('Status', 190), @('redump.org', 110), @('Size', 90), @('Date', 95))) { [void]$lv.Columns.Add($c[0], $c[1]) }
 $lv.Add_DrawColumnHeader({ param($s, $e) $e.Graphics.FillRectangle((New-Object Drawing.SolidBrush($T.Card)), $e.Bounds); $e.Graphics.DrawString($e.Header.Text.ToUpper(), $F.Label, (New-Object Drawing.SolidBrush($T.Dim)), $e.Bounds.X + 4, $e.Bounds.Y + 4) })
 $lv.Add_DrawItem({ param($s, $e) $e.DrawDefault = $false })
 $lv.Add_DrawSubItem({ param($s, $e)
     $bg = if ($e.ItemIndex % 2) { $T.Input } else { $T.Panel }
     $e.Graphics.FillRectangle((New-Object Drawing.SolidBrush($bg)), $e.Bounds)
-    $col = $T.Text; $t = $e.SubItem.Text
-    if ($e.ColumnIndex -eq 2) { $col = if ($t -eq 'VERIFIED') { $T.Good } elseif ($t -match 'ERRORS|PARTIAL') { $T.Warn } elseif ($t -eq 'FAILED') { $T.Bad } else { $T.Dim } }
-    if ($e.ColumnIndex -eq 3) { $col = if ($t -eq 'MATCH') { $T.Good } elseif ($t -match 'PARTIAL') { $T.Warn } else { $T.Dim } }
-    $e.Graphics.DrawString($t, $F.Base, (New-Object Drawing.SolidBrush($col)), $e.Bounds.X + 4, $e.Bounds.Y + 3)
+    $col = $T.Text; $txt = $e.SubItem.Text
+    if ($e.ColumnIndex -eq 2) { $col = if ($txt -eq 'VERIFIED') { $T.Good } elseif ($txt -match 'ERRORS|PARTIAL') { $T.Warn } elseif ($txt -eq 'FAILED') { $T.Bad } else { $T.Dim } }
+    if ($e.ColumnIndex -eq 3) { $col = if ($txt -eq 'MATCH') { $T.Good } elseif ($txt -match 'PARTIAL') { $T.Warn } else { $T.Dim } }
+    $e.Graphics.DrawString($txt, $F.Base, (New-Object Drawing.SolidBrush($col)), $e.Bounds.X + 4, $e.Bounds.Y + 3)
 })
 $cardInv.Controls.Add($lv)
 
@@ -195,7 +195,7 @@ $log = New-Object Windows.Forms.TextBox; $log.Multiline = $true; $log.ScrollBars
 $cardLog.Controls.Add($log)
 function Log($m) { $log.AppendText("$(Get-Date -f HH:mm:ss)  $m`r`n") }
 
-$btnEject = New-Btn $form 'EJECT' ($R + 640) ($top + 108 + 6) 110 26 $T.Warn
+$btnEject = New-Btn $form 'EJECT' ($R + 640) ($top + 132 + 6) 110 26 $T.Warn
 $btnEject.Font = $F.Small; $btnEject.BringToFront()
 
 # --- helpers --------------------------------------------------------------------
@@ -255,14 +255,14 @@ $discMap.Add_Paint({ param($s, $e)
         $g.DrawString('Disc map appears once the table of contents is read', $F.Small, (New-Object Drawing.SolidBrush($T.Dim)), 4, $h + 1); return
     }
     for ($i = 0; $i -lt $script:tracks.Count; $i++) {
-        $t = $script:tracks[$i]; $end = if ($i + 1 -lt $script:tracks.Count) { $script:tracks[$i + 1].start } else { $script:total }
-        $x0 = [int]($w * [Math]::Max(0, $t.start) / $script:total); $x1 = [int]($w * $end / $script:total)
-        $base = if ($t.kind -eq 'data') { $T.Data } else { $T.Audio }
+        $trk = $script:tracks[$i]; $end = if ($i + 1 -lt $script:tracks.Count) { $script:tracks[$i + 1].start } else { $script:total }
+        $x0 = [int]($w * [Math]::Max(0, $trk.start) / $script:total); $x1 = [int]($w * $end / $script:total)
+        $base = if ($trk.kind -eq 'data') { $T.Data } else { $T.Audio }
         $g.FillRectangle((New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(45, $base))), $x0, 0, $x1 - $x0, $h)
         $rd = [Math]::Min($x1, [int]($w * $script:lba / $script:total))
         if ($rd -gt $x0) { $g.FillRectangle((New-Object Drawing.SolidBrush($base)), $x0, 0, $rd - $x0, $h) }
         $g.FillRectangle((New-Object Drawing.SolidBrush($T.Card)), $x1 - 1, 0, 2, $h)
-        if ($x1 - $x0 -gt 22) { $g.DrawString($t.n.TrimStart('0'), $F.Small, (New-Object Drawing.SolidBrush($T.Dim)), $x0 + 2, $h + 1) }
+        if ($x1 - $x0 -gt 22) { $g.DrawString($trk.n.TrimStart('0'), $F.Small, (New-Object Drawing.SolidBrush($T.Dim)), $x0 + 2, $h + 1) }
     }
     if ($script:lba -gt 0 -and $script:lba -lt $script:total) { $hx = [int]($w * $script:lba / $script:total); $g.FillRectangle((New-Object Drawing.SolidBrush([Drawing.Color]::White)), $hx - 1, 0, 2, $h) }
     $g.DrawString('DATA', $F.Label, (New-Object Drawing.SolidBrush($T.Data)), $w - 90, $h + 1); $g.DrawString('AUDIO', $F.Label, (New-Object Drawing.SolidBrush($T.Audio)), $w - 48, $h + 1)
@@ -333,6 +333,9 @@ function Job-Finished {
     else { Log "Imaging ended unexpectedly: $out $err" }
     $script:prog_val = 100; $lblPct.Text = '100%'; $script:lba = $script:total; $discMap.Invalidate()
     if ($rd -match '^MATCH') { Set-Badge 'MATCH' 'MATCH  -  bit-perfect copy' $rd }
+    elseif ($rd -match 'PARTIAL (.+?): (\d+)/(\d+) tracks match after offset ([+-]?\d+); not matching: (.*)$') {
+        $bad = ([regex]::Matches($Matches[5], 'Track (\d+)') | ForEach-Object { 'track ' + [int]$_.Groups[1].Value }) -join ', '
+        Set-Badge 'PARTIAL' "PARTIAL MATCH  -  $($Matches[2]) of $($Matches[3]) tracks" "Matches '$($Matches[1])' on redump.org (audio offset $($Matches[4])). Different: $bad. Usually a scratch or a sector this drive cannot read." }
     elseif ($rd -match 'PARTIAL') { Set-Badge 'PARTIAL' 'PARTIAL MATCH' $rd }
     elseif ($rd) { Set-Badge 'NONE' 'Not matched' $rd }
     $lblStage.Text = "Finished: $status"; $lblSub.Text = ''
