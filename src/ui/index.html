@@ -138,6 +138,9 @@ label.f{display:block;font-size:12.5px;color:var(--muted);margin:0 0 5px;font-we
 select.in option{background:var(--panel-solid)}
 .frow{display:grid;grid-template-columns:1fr 92px;gap:10px;margin-bottom:12px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.frow.frow3{grid-template-columns:1fr 72px 72px}
+.setline{display:flex;align-items:center;gap:10px;margin:-2px 0 12px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--info-bg);font-size:13.5px}
+.setline span{flex:1;min-width:0}
 .fone{margin-bottom:12px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 14px;border-radius:12px;
   border:1px solid var(--line2);background:var(--panel2);cursor:pointer;font-weight:600;font-size:14.5px;transition:transform .08s,background .15s,border-color .15s;position:relative;overflow:hidden}
@@ -343,10 +346,12 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
             <div id="identbox" class="ident" style="display:none"></div>
             <div class="fone"><label class="f" for="f-title">Title</label><input class="in" id="f-title" placeholder="e.g. Malkari (Interactive Magic, 1998)"></div>
             <div id="cands" class="cands"></div>
-            <div class="frow">
+            <div class="frow frow3">
               <div><label class="f" for="f-pkg">Folder name</label><input class="in" id="f-pkg" placeholder="Malkari"></div>
-              <div><label class="f" for="f-disc">Disc #</label><input class="in" id="f-disc" type="number" min="1" value="1"></div>
+              <div><label class="f" for="f-disc">Disc #</label><input class="in" id="f-disc" type="number" min="1" max="99" value="1"></div>
+              <div><label class="f" for="f-count" title="How many discs this game has. Discs 2, 3… then go into the same game, and it closes after the last one.">Of</label><input class="in" id="f-count" type="number" min="1" max="99" value="1" title="How many discs this game has"></div>
             </div>
+            <div id="setline" class="setline" style="display:none"></div>
             <div class="frow" style="grid-template-columns:1fr 1fr">
               <div><label class="f" for="f-kind">Kind of disc</label>
               <select class="in" id="f-kind"><option>install disc</option><option>standalone install disc</option><option>play disc</option><option>expansion</option><option>bonus / extras disc</option><option>other</option></select></div>
@@ -750,7 +755,8 @@ new ResizeObserver(() => { const main = document.querySelector('main'); if (main
 let S = null, prevRunning = false, identShown = null, discKey = null;
 function clearDisc() {
   identShown = null; $('#identbox').style.display = 'none'; $('#identbox').innerHTML = ''; $('#cands').innerHTML = '';
-  ['#f-title', '#f-pkg', '#f-notes'].forEach(x => $(x).value = ''); $('#f-disc').value = 1; delete $('#f-pkg').dataset.touched;
+  ['#f-title', '#f-pkg', '#f-notes'].forEach(x => $(x).value = ''); $('#f-disc').value = 1; $('#f-count').value = 1; delete $('#f-pkg').dataset.touched;
+  if (S && S.game_set && !S.game_set.complete) useSet(S.game_set);
 }
 async function poll() {
   try { S = await api('/api/state'); render(S); renderUpdate(S.update); } catch (e) { $('#stitle').textContent = 'Lost contact with the app'; $('#ssub').textContent = String(e.message); }
@@ -766,6 +772,7 @@ function render(s) {
   $('#disk').textContent = s.disk ? `Archive disk: ${fmtB(s.disk.free)} free of ${fmtB(s.disk.total)}` : '';
   // buttons
   ['#b-image','#b-ident','#b-salv','#b-eject','#b-finish'].forEach(b => $(b).disabled = run);
+  renderSet(s.game_set);
   $('#b-cancel').style.display = run ? 'flex' : 'none';
   // status
   const p = s.progress, txt = p ? p.text : '';
@@ -863,7 +870,8 @@ function showIdent(r) {
     `<span class="muted">Top level:</span> ${esc((r.top_level || []).slice(0, 10).join(', '))}`;
   // a fresh identify always replaces the previous disc's title and folder
   $('#f-title').value = r.suggested_title || ''; $('#f-pkg').value = r.suggested_package || ''; delete $('#f-pkg').dataset.touched;
-  $('#f-disc').value = r.label_disc_hint || r.next_disc || 1;
+  $('#f-disc').value = r.label_disc_hint || r.next_disc || 1; $('#f-count').value = 1;
+  if (S && S.game_set && !S.game_set.complete) useSet(S.game_set);
   $('#cands').innerHTML = (r.redump_candidates || []).map(c => `<button class="cand" title="Use this redump.org title">${esc(c)}</button>`).join('');
   document.querySelectorAll('.cand').forEach(c => c.onclick = () => { $('#f-title').value = c.textContent; });
 }
@@ -897,7 +905,22 @@ document.addEventListener('click', e => { const el = e.target.closest('[data-ope
 async function openPath(pkg, root, rel) { try { await api('/api/open', {package:pkg, root, rel}); } catch (e) { toast('Could not open: ' + e.message); } }
 
 /* actions */
-const form = () => ({title:$('#f-title').value.trim(), package:$('#f-pkg').value.trim(), disc:$('#f-disc').value, kind:$('#f-kind').value, notes:$('#f-notes').value.trim()});
+const form = () => ({title:$('#f-title').value.trim(), package:$('#f-pkg').value.trim(), disc:$('#f-disc').value, discs:$('#f-count').value, kind:$('#f-kind').value, notes:$('#f-notes').value.trim()});
+function useSet(gs) {
+  // a game told "N discs" on disc 1 gets the next disc, whatever the new disc's label or program says
+  $('#f-title').value = gs.title; $('#f-pkg').value = gs.package; $('#f-pkg').dataset.touched = 1;
+  $('#f-disc').value = gs.next; $('#f-count').value = gs.expected;
+}
+function renderSet(gs) {
+  const el = $('#setline');
+  if (!gs || gs.complete) { el.style.display = 'none'; el.dataset.k = ''; return; }
+  const k = gs.package + '|' + gs.next + '|' + gs.expected;
+  if (el.dataset.k === k) return;
+  el.dataset.k = k; el.style.display = 'flex';
+  el.innerHTML = `<span><b>${esc(gs.title)}</b>: disc ${gs.next} of ${gs.expected} goes next (${gs.done.length} read).</span>
+    <button class="btn" id="set-clear" title="The disc in the drive is a different game" aria-label="The disc in the drive is a different game">Not part of it</button>`;
+  $('#set-clear').onclick = async () => { try { await api('/api/run', {action:'set_clear'}); $('#f-count').value = 1; delete $('#f-pkg').dataset.touched; toast('The next disc starts a new game.'); } catch (e) { toast(e.message); } };
+}
 $('#f-title').addEventListener('input', () => { if (!$('#f-pkg').dataset.touched) $('#f-pkg').value = $('#f-title').value.replace(/\(.*?\)/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, ''); });
 $('#f-pkg').addEventListener('input', () => $('#f-pkg').dataset.touched = 1);
 const run_ = (a, x) => run(a, x);
