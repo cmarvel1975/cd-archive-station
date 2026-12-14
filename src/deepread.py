@@ -79,6 +79,24 @@ def lba_runs(lbas):
     return out
 
 
+def mapfile_text(status, start):
+    """The read as a GNU ddrescue mapfile in 2048-byte ISO sectors: '+' proven, '-' tried and unreadable,
+    '?' never tried. ddrescue (or a second drive) can then finish just the missing sectors."""
+    sym = {GOOD: "+", RECOVERED: "+", BAD: "-", PROTECTED: "-", TODO: "?", SKIPPED: "?"}
+    out = ["# Mapfile. Created by CD Archive Station (GNU ddrescue format, 2048-byte sectors)",
+           "# current_pos  current_status  current_pass", "0x00000000     +               1",
+           "#      pos        size  status"]
+    i = 0
+    while i < len(status):
+        c = sym.get(status[i], "?")
+        j = i
+        while j < len(status) and sym.get(status[j], "?") == c:
+            j += 1
+        out.append(f"0x{(start + i) * 2048:08X}  0x{(j - i) * 2048:08X}  {c}")
+        i = j
+    return "\n".join(out) + "\n"
+
+
 def unproven_lbas(res, image=None):
     """Every sector a read could not prove. read_result.json keeps the full list as runs; results written
     before 0.7.16 kept only the first 5,000 sectors, so when that list is short and the image is at hand,
@@ -1045,6 +1063,13 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
         res["unrecovered"] = [{"lba": l, "reads": len(r.sec[l].reads) if l in r.sec else 0,
                                "doubtful_bytes": r.sec[l].doubtful_bytes() if l in r.sec else 2048} for l in bad][:5000]
         res["unrecovered_runs"] = lba_runs(bad)   # the full list; "unrecovered" is cut at 5,000 for size
+        try:
+            mp = os.path.join(ddir, base + ".mapfile")
+            with open(mp, "w", encoding="ascii", newline="\n") as fm:
+                fm.write(mapfile_text(st, r.start))
+            res["mapfile"] = mp
+        except OSError:
+            pass
         res["nonstandard_ecc"] = r.nonstandard[:200]
         res["scsi_errors"] = r.scsi_errors
         res["c2_sectors_first_pass"] = r.c2_sectors
