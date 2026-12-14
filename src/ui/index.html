@@ -430,10 +430,10 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
           </div>
           <div class="card glass" id="mv-setup" style="display:none"><h2>2. Name it and start</h2>
             <div id="mv-items" style="margin-bottom:12px"></div>
-            <div class="frow"><div><label class="f" for="mv-title">Title</label><input class="in" id="mv-title" placeholder="e.g. Christmas 1994" maxlength="80"></div>
+            <div class="frow"><div><label class="f" for="mv-title">Movie title (detected from disc when available)</label><input class="in" id="mv-title" placeholder="e.g. Christmas 1994" maxlength="80"></div>
               <div><label class="f" for="mv-disc">Disc</label><input class="in" id="mv-disc" type="number" min="1" max="99" placeholder="auto"></div></div>
             <div class="fone"><label class="f" for="mv-quality">Quality</label><select class="in" id="mv-quality">
-              <option value="high">Best (bigger files)</option><option value="good" selected>Good (recommended)</option><option value="small">Smaller files</option></select></div>
+              <option value="best" selected>Best quality (recommended · larger files)</option><option value="high">High quality</option><option value="good">Balanced</option><option value="small">Smaller files</option></select></div>
             <label class="check"><input type="checkbox" id="mv-keep" checked> Also keep the original disc files (an exact copy of the disc)</label>
             <button class="btn primary" id="mv-go" style="width:100%;margin-top:14px">Back it up</button>
           </div>
