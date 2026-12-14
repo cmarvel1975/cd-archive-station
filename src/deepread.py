@@ -48,6 +48,13 @@ PROTECTED, SKIPPED = 4, 5     # copy-protection area: read and unreadable / pred
 # A full SafeDisc area (~600 unreadable sectors) takes ~1.5-2 h on such a drive: only the "max" plan waits
 # for that (and may then match redump exactly); the others keep what they could read in their time.
 AREA_BUDGET = {"quick": 60, "deep": 300, "max": 7200}
+# Damage outside protection areas (scratches): the first pass jumps past a failed chunk, doubling the jump while
+# reads keep failing (like ddrescue), and comes back afterwards to trim each skipped stretch from both ends.
+# Sector by sector through a scratched band costs ~10 s per sector on a slim drive: hours for one scratch.
+MAX_JUMP = 4096
+TRIM_SHARE = 3          # trimming may use a third of the repair time limit (at least TRIM_MIN s); the rest is for rounds
+TRIM_MIN = 600
+SCRAPE_FAILS = 3        # consecutive unreadable sectors that end the scrape of a stretch
 AREA_MIN = 64                 # unallocated stretch (sectors) treated as a protection area
 AREA_CHUNK = 1                # sectors per read inside a protection area (see above)
 
@@ -300,6 +307,8 @@ class DataReader:
         self.scsi_errors = {}
         self.c2_sectors = 0
         self.nonstandard = []
+        self.damaged = []        # [first, end) stretches skipped by the first pass, trimmed by trim_damage
+        self.jump = CHUNK
 
     def _err(self, e):
         k = str(e)
@@ -376,23 +385,28 @@ class DataReader:
             n = min(CHUNK, start + count - lba, (area[0] - lba) if area else CHUNK)
             try:
                 items = d.read_cd(lba, n, c2=True)
+                self.jump = CHUNK
             except ScsiError as e:
                 self._err(e)
                 log("chunk_error", lba=lba, n=n, error=str(e))
                 self._settle(e)
-                items = []
-                for k in range(n):
-                    try:
-                        items.append(d.read_cd(lba + k, 1, c2=True)[0])
-                    except ScsiError as e2:
-                        self._err(e2)
-                        self._settle(e2)
-                        items.append(None)
-                    if time.time() - t_last > 3:
-                        t_last = time.time()
-                        self.map.done = lba + k + 1 - start
-                        self.map.write()
-                        self._progress(lba + k + 1, ": the drive is retrying a damaged spot")
+                limit = area[0] if area else start + count
+                end = min(lba + n + self.jump, limit)
+                self.jump = min(self.jump * 2, MAX_JUMP)
+                if pend:
+                    self._classify(pend_lba, pend)
+                    pend = []
+                if self.damaged and self.damaged[-1][1] == lba:
+                    self.damaged[-1] = (self.damaged[-1][0], end)
+                else:
+                    self.damaged.append((lba, end))
+                log("damage_skipped", first=lba, end=end)
+                lba = pend_lba = end
+                self.map.done = lba - start
+                self.map.write()
+                t_last = time.time()
+                self._progress(lba, ": skipped a damaged spot, coming back to it later")
+                continue
             pend += items
             lba += n
             if len(pend) >= 480 or lba >= start + count:
@@ -409,6 +423,56 @@ class DataReader:
         self.map.write(force=True)
         log("first_pass_done", seconds=round(time.time() - self.map.t0, 1), bad=len(self.map.bad),
             recovered=len(self.map.rec), c2_sectors=self.c2_sectors, scsi_errors=self.scsi_errors)
+
+    def _one(self, lba, n):
+        """One plain read for trimming: the items, or None after an error (drive settled)."""
+        try:
+            return self.d.read_cd(lba, n, c2=True)
+        except ScsiError as e:
+            self._err(e)
+            self._settle(e)
+            return None
+
+    def trim_damage(self, deadline):
+        """Come back to the stretches the first pass skipped: read forward from the start sector by sector up
+        to the first failure, then backward from the end sector by sector up to the first failure (single
+        sectors: a multi-sector read that meets an unreadable sector can hang for the full 60 s timeout).
+        What is left between is marked not proven, for the repair rounds. Past the deadline, the rest of every
+        stretch is marked not proven without reading."""
+        if not self.damaged:
+            return
+        self.map.phase = "Damaged spots: reading up to the scratch from both sides"
+        left = 0
+        for j, (a, b) in enumerate(self.damaged):
+            pos, end = a, b
+            while pos < end and time.time() <= deadline:
+                it = self._one(pos, 1)
+                self._classify(pos, it or [None])
+                pos += 1
+                if not it or self.status[pos - 1 - self.start] == BAD:
+                    break
+            while end > pos and time.time() <= deadline:
+                it = self._one(end - 1, 1)
+                self._classify(end - 1, it or [None])
+                end -= 1
+                if not it or self.status[end - self.start] == BAD:
+                    break
+            # scrape what is between, sector by sector: two scratches close together leave readable sectors
+            # in the middle; several failures in a row mean a real scratched band, left to the repair rounds
+            fails = 0
+            while pos < end and fails < SCRAPE_FAILS and time.time() <= deadline:
+                it = self._one(pos, 1)
+                self._classify(pos, it or [None])
+                fails = fails + 1 if (not it or self.status[pos - self.start] == BAD) else 0
+                pos += 1
+            if end > pos:
+                self._classify(pos, [None] * (end - pos))
+                left += end - pos
+            log("damage_trimmed", first=a, end=b, left=[pos, end])
+            self.map.write()
+            self.say(f"Damaged spots: {j + 1} of {len(self.damaged)} trimmed, {len(self.map.bad)} sector(s) left to repair")
+        self.map.write(force=True)
+        log("trim_done", stretches=len(self.damaged), left=left)
 
     def _settle(self, e):
         """After a command timeout (Windows error 121) the drive keeps retrying for a while: wait until it
@@ -843,6 +907,13 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
             r = DataReader(d, 0, data_count, out, say, PLANS.get(plan, PLANS["deep"]), leadout,
                            budget_s=budget_min * 60 if budget_min else None, areas=areas)
             r.first_pass()
+            if r.damaged:
+                tt = time.time()
+                share = max((r.budget or 90 * 60) / TRIM_SHARE, TRIM_MIN)
+                r.trim_damage(tt + share)
+                if r.budget:
+                    r.budget = max(60, int(r.budget - (time.time() - tt)))
+                res["notes"].append(f"{len(r.damaged)} damaged spot(s) skipped in the first pass and read from both sides afterwards")
             if areas:
                 ta = time.time()
                 r.read_areas(AREA_BUDGET.get(plan, AREA_BUDGET["deep"]))
