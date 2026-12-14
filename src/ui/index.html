@@ -364,6 +364,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
               <button class="btn" id="b-eject"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5l7 8H5z"/><path d="M5 18h14"/></svg>Eject</button>
               <button class="btn" id="b-finish"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12l4 4 10-10"/></svg>Close game</button>
             </div>
+            <button class="btn" id="b-finishnow" style="width:100%;margin-top:8px;display:none" title="Stop retrying damaged sectors and save what is proven now" aria-label="Stop retrying damaged sectors and save what is proven now">Finish now and save</button>
             <button class="btn danger" id="b-cancel" style="width:100%;margin-top:8px;display:none">Stop current task</button>
           </div>
           <div class="card glass how">
@@ -781,6 +782,7 @@ function render(s) {
   ['#b-image','#b-ident','#b-salv','#b-eject','#b-finish'].forEach(b => $(b).disabled = run);
   renderSet(s.game_set);
   $('#b-cancel').style.display = run && !job.stopping ? 'flex' : 'none';
+  $('#b-finishnow').style.display = run && job.action === 'image' && job.engine === 'deep' && !job.stopping && !job.finishing ? 'flex' : 'none';
   // status
   const p = s.progress, txt = p ? p.text : '';
   const [step, sp] = stepOf(run || (p && /^finished|^files copied/i.test(txt)) ? txt : '', job);
@@ -791,6 +793,7 @@ function render(s) {
     const mm = txt.match(/^(.*?), pass (\d) of (\d) (\d+)%/);
     if (!mm && /^data track, reading/i.test(txt)) { sub = txt; }
     else sub = mm ? `Reading the ${mm[1].toLowerCase()} · pass ${mm[2]} of ${mm[3]} · ${mm[4]}%` : (txt || 'Starting…');
+    if (job.finishing && !job.stopping) { title = 'Finishing…'; sub = 'No more retries: ' + (txt || 'saving what is proven'); }
     if (job.stopping) { title = 'Stopping…'; sub = 'Waiting for the drive to finish its last read. On a scratched disc this can take up to a minute.'; }
   } else if (job.cancelled && job.ended && Date.now() / 1000 - job.ended < 3600) {
     title = 'Stopped'; sub = job.action === 'identify' ? 'You stopped Identify. Type the title yourself, then press Read.' : 'You stopped it. Nothing was marked as saved; the next read of this disc starts clean.';
@@ -947,6 +950,7 @@ $('#b-image').onclick = () => { const f = form(); if (!f.title || !f.package) re
 $('#b-salv').onclick = () => { const f = form(); if (!f.title || !f.package) return toast('Enter the title first (or press Identify).'); run('salvage'); };
 $('#b-eject').onclick = () => run('eject');
 $('#b-finish').onclick = () => { const f = form(); if (!f.package) return toast('Enter the folder name of the game to close.'); run('finish', {}); };
+$('#b-finishnow').onclick = async () => { if (!confirm('Stop retrying the damaged spots and save the image now? Everything proven so far is kept; the damaged sectors stay marked so Repair can fill them later.')) return; try { await api('/api/finish_now', {}); toast('Finishing: saving what is proven'); } catch (e) { toast(e.message); } };
 $('#b-cancel').onclick = async () => { if (!confirm('Stop the current task? Nothing is marked as saved.')) return; await api('/api/cancel', {}); toast('Stopping…'); try { S = await api('/api/state'); render(S); } catch (e) { } };
 $('#logbox').addEventListener('toggle', e => e.target.querySelector('summary').firstChild.textContent = e.target.open ? '▾ Activity log ' : '▸ Activity log ');
 

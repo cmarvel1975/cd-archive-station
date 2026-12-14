@@ -55,6 +55,17 @@ MAX_JUMP = 4096
 TRIM_SHARE = 3          # trimming may use a third of the repair time limit (at least TRIM_MIN s); the rest is for rounds
 TRIM_MIN = 600
 SCRAPE_FAILS = 3        # consecutive unreadable sectors that end the scrape of a stretch
+SCRAPE_WINDOW = 16      # ...or half of the last 16 (at least 8 tried): a weak band of mixed sectors
+FINISH_FILE = None      # set by the caller: when this file exists, the retries end early ("Finish now")
+
+
+def finish_requested():
+    return bool(FINISH_FILE) and os.path.exists(FINISH_FILE)
+
+
+def _past(deadline):
+    """True once the deadline has passed or the owner asked to finish now."""
+    return time.time() > deadline or finish_requested()
 AREA_MIN = 64                 # unallocated stretch (sectors) treated as a protection area
 AREA_CHUNK = 1                # sectors per read inside a protection area (see above)
 
@@ -433,6 +444,15 @@ class DataReader:
             self._settle(e)
             return None
 
+    def _tick(self, j, lba):
+        """Progress while trimming, every few seconds."""
+        if time.time() - getattr(self, "_tick_t", 0.0) < 3:
+            return
+        self._tick_t = time.time()
+        self.map.write()
+        self.say(f"Damaged spots: {j + 1} of {len(self.damaged)}, at sector {lba:,}, "
+                 f"{len(self.map.bad)} not readable so far")
+
     def trim_damage(self, deadline):
         """Come back to the stretches the first pass skipped: read forward from the start sector by sector up
         to the first failure, then backward from the end sector by sector up to the first failure (single
@@ -442,16 +462,19 @@ class DataReader:
         if not self.damaged:
             return
         self.map.phase = "Damaged spots: reading up to the scratch from both sides"
+        self._tick_t = 0.0
         left = 0
         for j, (a, b) in enumerate(self.damaged):
             pos, end = a, b
-            while pos < end and time.time() <= deadline:
+            while pos < end and time.time() <= deadline:   # stops at the first failure: cheap, kept on "Finish now"
+                self._tick(j, pos)
                 it = self._one(pos, 1)
                 self._classify(pos, it or [None])
                 pos += 1
                 if not it or self.status[pos - 1 - self.start] == BAD:
                     break
-            while end > pos and time.time() <= deadline:
+            while end > pos and time.time() <= deadline:   # same from the end
+                self._tick(j, end - 1)
                 it = self._one(end - 1, 1)
                 self._classify(end - 1, it or [None])
                 end -= 1
@@ -459,11 +482,16 @@ class DataReader:
                     break
             # scrape what is between, sector by sector: two scratches close together leave readable sectors
             # in the middle; several failures in a row mean a real scratched band, left to the repair rounds
-            fails = 0
-            while pos < end and fails < SCRAPE_FAILS and time.time() <= deadline:
+            fails, recent = 0, []
+            while pos < end and fails < SCRAPE_FAILS and not _past(deadline):
+                if len(recent) >= 8 and 2 * sum(recent[-SCRAPE_WINDOW:]) >= len(recent[-SCRAPE_WINDOW:]):
+                    break               # a weak band: mostly unreadable, left to the time-limited repair rounds
+                self._tick(j, pos)
                 it = self._one(pos, 1)
                 self._classify(pos, it or [None])
-                fails = fails + 1 if (not it or self.status[pos - self.start] == BAD) else 0
+                bad_now = not it or self.status[pos - self.start] == BAD
+                fails = fails + 1 if bad_now else 0
+                recent.append(1 if bad_now else 0)
                 pos += 1
             if end > pos:
                 self._classify(pos, [None] * (end - pos))
@@ -533,7 +561,7 @@ class DataReader:
             if x >= b:
                 hi = b
                 break
-            if time.time() > deadline:
+            if _past(deadline):
                 break
             if self._single(x):
                 hi = x
@@ -541,7 +569,7 @@ class DataReader:
             lo = x
         if hi is None:
             hi = min(lo + 1, b)
-        while hi - lo > 1 and time.time() <= deadline:
+        while hi - lo > 1 and not _past(deadline):
             mid = (lo + hi) // 2
             if self._single(mid):
                 hi = mid
@@ -591,7 +619,7 @@ class DataReader:
                 return
             pts, fit, cyc = [(0, s)], None, 0      # first run, or the pattern changed: measure again
 
-        while lba < b and time.time() <= deadline:
+        while lba < b and not _past(deadline):
             if st[lba - S] != TODO:
                 lba += 1
                 continue
@@ -624,7 +652,7 @@ class DataReader:
                 continue
             stop = min(nxt - jit, b)
             fail = None
-            while lba < stop and time.time() <= deadline:
+            while lba < stop and not _past(deadline):
                 n = min(AREA_CHUNK, stop - lba)
                 items = self._read(lba, n)
                 if items:
@@ -637,7 +665,7 @@ class DataReader:
                         break
                 lba = fail if fail is not None else lba + n
                 break
-            if time.time() > deadline:
+            if _past(deadline):
                 break
             if fail is not None:                # a run came earlier than predicted
                 if nxt - fail <= 3:
@@ -653,7 +681,7 @@ class DataReader:
             # skip the predicted run, then make sure the sector after it reads
             s0, e = stop, min(nxt + rmax + late, b)
             longer = 0
-            while e < b and time.time() <= deadline and st[e - S] == TODO and not self._single(e):
+            while e < b and not _past(deadline) and st[e - S] == TODO and not self._single(e):
                 e += 1
                 longer += 1
             if longer:
@@ -686,7 +714,7 @@ class DataReader:
                 x += 1
         misses = 0
         for a, b in reversed(runs):
-            if misses >= 3 or time.time() > deadline:
+            if misses >= 3 or _past(deadline):
                 break
             mid = (a + b) // 2
             st[mid - S] = TODO
@@ -696,7 +724,7 @@ class DataReader:
                 continue
             misses = 0
             for y in range(a, b):
-                if time.time() > deadline:
+                if _past(deadline):
                     break
                 if st[y - S] == SKIPPED:
                     st[y - S] = TODO
@@ -757,6 +785,11 @@ class DataReader:
             log("round", round=rnd, speed=lbl, tries=tries, sectors=len(todo))
             fixed = 0
             for j, lba in enumerate(todo):
+                if finish_requested():
+                    self.notes.append(f"finished early at your request: {len(todo) - j} sector(s) not retried")
+                    log("finish_now", left=len(todo) - j)
+                    self.d.set_speed(None)
+                    return
                 if self.budget and time.time() - t0 > self.budget:
                     self.notes.append(f"re-read time limit ({self.budget // 60} min) reached")
                     log("budget_reached")
@@ -908,6 +941,8 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
                            budget_s=budget_min * 60 if budget_min else None, areas=areas)
             r.first_pass()
             if r.damaged:
+                if finish_requested():
+                    res["notes"].append("finished early at your request: damaged spots only read up to the first failure from each side")
                 tt = time.time()
                 share = max((r.budget or 90 * 60) / TRIM_SHARE, TRIM_MIN)
                 r.trim_damage(tt + share)

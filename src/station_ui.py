@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.7.14"
+APP_VERSION = "0.7.15"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -240,7 +240,8 @@ class Job:
                                          encoding="utf-8", errors="replace", bufsize=1)
             keep_ident = self.info.get("identify") if action != "identify" else None
             self.info = {"action": action, "running": True, "started": time.time(), "ended": None,
-                         "exit": None, "result": None, "identify": keep_ident, "meta": meta or {}}
+                         "exit": None, "result": None, "identify": keep_ident, "meta": meta or {},
+                         "engine": args[0] if args else ""}
             threading.Thread(target=self._pump, args=(self.proc, action), daemon=True).start()
             return True, "started"
 
@@ -267,6 +268,18 @@ class Job:
         stopped = bool(self.info.get("stopping"))
         self.info.update(running=False, ended=time.time(), exit=p.returncode, stopping=False, cancelled=stopped)
         self.log.append("< stopped by the user" if stopped else f"< finished with exit code {p.returncode}")
+
+    def finish_now(self):
+        """Ask a running disc read to stop retrying and save what is proven (it checks for this file)."""
+        if not self.running() or self.info.get("action") != "image" or self.info.get("engine", "deep") != "deep":
+            return False
+        try:
+            open(os.path.join(library_root(), ".finish_now"), "w").close()
+        except OSError:
+            return False
+        self.info["finishing"] = True
+        self.log.append("< finish now: the retries end early, then the image is saved")
+        return True
 
     def cancel(self):
         """Stop the running task. Windows ends the program only once the drive answers its last command
@@ -1370,6 +1383,8 @@ class H(BaseHTTPRequestHandler):
             return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
         if p == "/api/cancel":
             return self._send(200, {"ok": JOB.cancel()})
+        if p == "/api/finish_now":
+            return self._send(200, {"ok": JOB.finish_now()})
         if p == "/api/token":
             tok = str(d.get("github_token", "")).strip()
             if tok and not TOKEN_RE.fullmatch(tok):
