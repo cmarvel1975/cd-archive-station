@@ -244,7 +244,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
   <aside class="side">
     <div class="brand">
       <div class="logo" aria-hidden="true"></div>
-      <div><b>CD Archive Station</b><small id="ver">v0.6.5</small></div>
+      <div><b>CD Archive Station</b><small id="ver">v0.6.6</small></div>
     </div>
     <button class="nav on" data-view="station"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>Station</button>
     <button class="nav" data-view="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="12" y="4" width="4" height="16" rx="1"/><path d="M18 5l3 .6-2.6 14.6-3-.6"/></svg>Library</button>
@@ -357,13 +357,13 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
     <!-- LIBRARY -->
     <section class="view" id="v-library">
       <div class="top"><div><h1>Library</h1><p id="libsum">Everything archived so far.</p></div>
-        <div class="row" style="gap:10px"><button class="btn" id="imp-pick">Add a downloaded game</button>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class="btn" id="imp-pick">Add a downloaded game</button>
         <input class="in" id="libq" placeholder="Search…" style="width:280px"></div></div>
       <div class="card glass" id="imp" style="display:none;margin-bottom:18px"><h2>Add a downloaded game</h2>
         <p class="muted" id="imp-src" style="margin:4px 0 12px"></p>
-        <div class="row" style="gap:12px;align-items:end;flex-wrap:wrap">
-          <label style="flex:1;min-width:240px">Title<input class="in" id="imp-title" style="width:100%"></label>
-          <label style="width:110px">Disc<input class="in" id="imp-disc" type="number" min="1" max="99" style="width:100%"></label>
+        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+          <div style="flex:1;min-width:240px"><label class="f" for="imp-title">Title</label><input class="in" id="imp-title" style="width:100%"></div>
+          <div style="width:110px"><label class="f" for="imp-disc">Disc</label><input class="in" id="imp-disc" type="number" min="1" max="99" style="width:100%"></div>
           <button class="btn primary" id="imp-go">Add to library</button><button class="btn" id="imp-cancel">Cancel</button></div>
         <div id="imp-files" class="muted" style="margin-top:12px;font-size:13px"></div>
         <div id="imp-msg" style="margin-top:10px"></div></div>
@@ -940,7 +940,7 @@ function drawTools(t, _) {
     row(t.wincdemu, 'WinCDEmu', 'Mounts BIN/CUE discs with their music tracks as a real CD drive in Windows.', '') +
     row(t.directx, 'DirectX 9 runtime', 'Microsoft\'s June 2010 package. Many 1998 to 2010 Windows games need it to start.', '') +
     row(t.directplay, 'DirectPlay', 'A Windows feature late-90s games use, mostly for multiplayer.', '') +
-    (t.wincdemu && t.directx && t.directplay ? '' : '<div class="row" style="margin-top:10px"><button class="btn primary" onclick="playOp(\'install_helpers\')">Install the missing ones</button><span class="muted" style="font-size:12.5px">Official downloads, signature-checked. Windows asks for permission once.</span></div>');
+    (t.wincdemu && t.directx && t.directplay ? '' : '<div style="margin-top:14px"><button class="btn primary" style="width:100%" onclick="playOp(\'install_helpers\')">Install the missing ones</button><div class="muted" style="font-size:12.5px;margin-top:8px;line-height:1.45">Official downloads, signature-checked. Windows asks for permission once.</div></div>');
   const ts = S && S.tools; $('#p-toolmsg').textContent = ts && ts.message ? ts.message : '';
 }
 async function playOp(op) {
