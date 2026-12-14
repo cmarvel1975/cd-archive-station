@@ -716,6 +716,13 @@ def movie_op(d):
         # Original disc files are mandatory archive data; never trust a client toggle to delete them.
         keep = True
         quality = d.get("quality") if d.get("quality") in ("best", "high", "good", "small") else "best"
+        encoder = d.get("encoder") if d.get("encoder") in ("auto", "gpu", "cpu") else "auto"
+        try:
+            split_mb = int(d.get("split_mb") or 0)
+        except (TypeError, ValueError):
+            split_mb = 0
+        if split_mb not in (0, 680, 1024, 2048, 4300):
+            return False, "Choose one of the supported split sizes."
         MOVIE_STATE.update(stage="working", message="Starting…", fraction=0, title=title)
 
         def run():
@@ -724,7 +731,7 @@ def movie_op(d):
                 meta = movies.backup(r, ids, movies_root(), title, disc, keep, quality,
                                      log=lambda m: None,
                                      status=lambda m, f: MOVIE_STATE.update(message=m, fraction=f),
-                                     app_version=APP_VERSION)
+                                     app_version=APP_VERSION, encoder=encoder, split_mb=split_mb)
                 n = len(meta["movies"])
                 MOVIE_STATE.update(stage="done", fraction=1, package=meta["package"],
                                    message=f"{meta['title']} disc {meta['disc']} saved: {n} movie{'s' if n != 1 else ''}"
