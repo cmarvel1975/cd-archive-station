@@ -73,11 +73,11 @@ UI_XML = f"""    <UI Id="CDASUI">
       <Dialog Id="BrowseAppDlg" Width="370" Height="270" Title="[ProductName] Setup">
         <Control Id="Text" Type="Text" X="20" Y="14" Width="330" Height="15" NoPrefix="yes" Text="{{\\WixUI_Font_Title}}Pick a folder" />
         <Control Id="ComboLabel" Type="Text" X="20" Y="40" Width="44" Height="14" TabSkip="no" Text="Look in:" />
-        <Control Id="DirectoryCombo" Type="DirectoryCombo" X="66" Y="37" Width="224" Height="80" Property="INSTALLDIR" Fixed="yes" Remote="yes" />
-        <Control Id="Up" Type="PushButton" X="298" Y="37" Width="19" Height="19" ToolTip="Up one level" Icon="yes" FixedSize="yes" IconSize="16" Text="WixUI_Bmp_Up">
+        <Control Id="DirectoryCombo" Type="DirectoryCombo" X="66" Y="37" Width="166" Height="80" Property="INSTALLDIR" Fixed="yes" Remote="yes" />
+        <Control Id="Up" Type="PushButton" X="238" Y="37" Width="44" Height="17" ToolTip="Up one level" Text="Up">
           <Publish Event="DirectoryListUp" Value="0">1</Publish>
         </Control>
-        <Control Id="NewFolder" Type="PushButton" X="325" Y="37" Width="19" Height="19" ToolTip="New folder" Icon="yes" FixedSize="yes" IconSize="16" Text="WixUI_Bmp_New">
+        <Control Id="NewFolder" Type="PushButton" X="286" Y="37" Width="58" Height="17" ToolTip="New folder" Text="New folder">
           <Publish Event="DirectoryListNew" Value="0">1</Publish>
         </Control>
         <Control Id="DirectoryList" Type="DirectoryList" X="20" Y="62" Width="324" Height="118" Property="INSTALLDIR" Sunken="yes" TabSkip="no" />
@@ -96,11 +96,11 @@ UI_XML = f"""    <UI Id="CDASUI">
       <Dialog Id="BrowseLibDlg" Width="370" Height="270" Title="[ProductName] Setup">
         <Control Id="Text" Type="Text" X="20" Y="14" Width="330" Height="15" NoPrefix="yes" Text="{{\\WixUI_Font_Title}}Pick a folder" />
         <Control Id="ComboLabel" Type="Text" X="20" Y="40" Width="44" Height="14" TabSkip="no" Text="Look in:" />
-        <Control Id="DirectoryCombo" Type="DirectoryCombo" X="66" Y="37" Width="224" Height="80" Property="LIBRARYDIR" Fixed="yes" Remote="yes" />
-        <Control Id="Up" Type="PushButton" X="298" Y="37" Width="19" Height="19" ToolTip="Up one level" Icon="yes" FixedSize="yes" IconSize="16" Text="WixUI_Bmp_Up">
+        <Control Id="DirectoryCombo" Type="DirectoryCombo" X="66" Y="37" Width="166" Height="80" Property="LIBRARYDIR" Fixed="yes" Remote="yes" />
+        <Control Id="Up" Type="PushButton" X="238" Y="37" Width="44" Height="17" ToolTip="Up one level" Text="Up">
           <Publish Event="DirectoryListUp" Value="0">1</Publish>
         </Control>
-        <Control Id="NewFolder" Type="PushButton" X="325" Y="37" Width="19" Height="19" ToolTip="New folder" Icon="yes" FixedSize="yes" IconSize="16" Text="WixUI_Bmp_New">
+        <Control Id="NewFolder" Type="PushButton" X="286" Y="37" Width="58" Height="17" ToolTip="New folder" Text="New folder">
           <Publish Event="DirectoryListNew" Value="0">1</Publish>
         </Control>
         <Control Id="DirectoryList" Type="DirectoryList" X="20" Y="62" Width="324" Height="118" Property="LIBRARYDIR" Sunken="yes" TabSkip="no" />

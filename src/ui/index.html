@@ -244,7 +244,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
   <aside class="side">
     <div class="brand">
       <div class="logo" aria-hidden="true"></div>
-      <div><b>CD Archive Station</b><small id="ver">v0.6.4</small></div>
+      <div><b>CD Archive Station</b><small id="ver">v0.6.5</small></div>
     </div>
     <button class="nav on" data-view="station"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>Station</button>
     <button class="nav" data-view="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="12" y="4" width="4" height="16" rx="1"/><path d="M18 5l3 .6-2.6 14.6-3-.6"/></svg>Library</button>
@@ -261,6 +261,11 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
   </aside>
 
   <main>
+    <div class="card glass" id="helperbar" style="display:none;margin-bottom:16px;align-items:center;gap:14px;border:1px solid var(--warn)">
+      <span class="dot warn"></span>
+      <div style="flex:1"><b id="hb-title">Game helpers missing</b><div class="muted" id="hb-sub" style="font-size:13px">Old games need these to mount and run. Official downloads, signature-checked; Windows asks for permission once.</div></div>
+      <button class="btn primary" id="hb-install">Install</button><button class="btn" id="hb-later">Not now</button>
+    </div>
     <!-- STATION -->
     <section class="view on" id="v-station">
       <div class="top">
@@ -700,6 +705,13 @@ function render(s) {
   renderResult(job);
   if (prevRunning && !run) { toast(job.exit === 0 ? 'Task finished' : 'Task ended with a problem. See the activity log.'); }
   prevRunning = run;
+  const hb = s.helpers || {}, tsx = s.tools || {}, hbOn = (hb.missing || []).length && (!hb.dismissed || tsx.stage === 'working' || HB.asked);
+  $('#helperbar').style.display = hbOn ? 'flex' : 'none';
+  if (hbOn) {
+    $('#hb-title').textContent = 'Game helpers missing: ' + hb.missing.join(', ');
+    const busy = tsx.stage === 'working'; $('#hb-install').disabled = busy; $('#hb-later').style.display = busy ? 'none' : '';
+    $('#hb-sub').textContent = busy || (HB.asked && tsx.message) ? tsx.message : 'Old games need these to mount and run. Official downloads, signature-checked; Windows asks for permission once.';
+  } else if (HB.asked && tsx.stage === 'done') { HB.asked = false; toast('Game helpers installed'); }
   const im = s.import || {};
   if (IMP.watch && im.stage) {
     $('#imp-msg').innerHTML = im.stage === 'done' ? `<div class="verdict ${im.status === 'ERRORS' ? 'warn' : 'ok'}">${esc(im.message)}</div>` : im.stage === 'error' ? `<div class="verdict warn">${esc(im.message)}</div>` : esc(im.message || '');
@@ -789,7 +801,9 @@ function drawLib() {
   document.querySelectorAll('.pkg').forEach(el => el.onclick = () => openPkg(el.dataset.p));
 }
 $('#libq').oninput = drawLib;
-const IMP = {};
+const IMP = {}, HB = {};
+$('#hb-install').onclick = async () => { try { HB.asked = true; toast((await api('/api/helpers', {op:'install'})).message); } catch (e) { toast(e.message); } };
+$('#hb-later').onclick = async () => { HB.asked = false; $('#helperbar').style.display = 'none'; try { await api('/api/helpers', {op:'dismiss'}); } catch (e) {} };
 $('#imp-pick').onclick = async () => {
   try {
     const r = (await api('/api/import', {op:'pick'})).result || {};
