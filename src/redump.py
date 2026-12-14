@@ -3,9 +3,10 @@
 - match(files): exact size+SHA-1 match of image tracks against the redump.org IBM PC datfile
 - candidates(sizes): redump entries whose track layout (sizes) equals ours
 - probe_shift(bins, game): find the audio sample shift that makes our audio tracks equal redump's
-- update(): download the latest IBM PC datfile from redump.org
+- update(): download the latest IBM PC datfile (redump.info, where redump moved in June 2026;
+  redump.org's copy stopped at 2026-06-15 and is only a fallback)
 """
-import glob, hashlib, io, os, re, urllib.request, zipfile, zlib
+import glob, hashlib, io, os, re, time, urllib.request, zipfile, zlib
 
 DB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "redump")
 _DB = None
@@ -16,15 +17,47 @@ def _datfile():
     return dats[-1] if dats else None
 
 
+SOURCES = ("https://redump.info/datfile/PC", "http://redump.org/datfile/pc/")
+MAX_AGE_DAYS = 7
+
+
+def age_days():
+    """Days since the local datfile was downloaded (None if there is none)."""
+    dat = _datfile()
+    return (time.time() - os.path.getmtime(dat)) / 86400 if dat else None
+
+
+def needs_update():
+    a = age_days()
+    return a is None or a > MAX_AGE_DAYS
+
+
+def _fetch():
+    err = None
+    for url in SOURCES:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "CDArchiveStation (disc archiving app)"})
+            data = urllib.request.urlopen(req, timeout=90).read()
+            if data[:2] == b"PK":
+                return data
+            err = RuntimeError(f"{url} did not return a zip file")
+        except Exception as e:      # noqa: BLE001  try the next source
+            err = e
+    raise err
+
+
 def update():
+    global _DB
     os.makedirs(DB_DIR, exist_ok=True)
-    data = urllib.request.urlopen("http://redump.org/datfile/pc/", timeout=60).read()
+    data = _fetch()
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         for n in z.namelist():
             if n.endswith(".dat"):
                 for old in glob.glob(os.path.join(DB_DIR, "*.dat")):
                     os.remove(old)
                 z.extract(n, DB_DIR)
+                os.utime(os.path.join(DB_DIR, n))      # age counts from the download, not the zip's date
+                _DB = None
                 return n
 
 

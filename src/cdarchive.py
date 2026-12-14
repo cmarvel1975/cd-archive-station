@@ -23,7 +23,7 @@ _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) e
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.7.4"
+APP_VERSION = "0.7.5"
 
 
 def library_root(c):
@@ -593,10 +593,20 @@ def cmd_standard(a):
     print("RESULT", json.dumps({**row, "dir": ddir, "redump_tracks": per, "mount": mt["summary"]}, default=str), flush=True)
 
 # ---------------------------------------------------------------- deep read (0.6)
+def _protected_verdict(p):
+    return (f"Every file on the disc is proven by its own checksum. The disc carries {p['name']} copy protection: "
+            f"{p['unreadable'] + p['not_read']:,} sector(s) in its protection area are unreadable on purpose and are "
+            "kept as blanks, so this copy will not match redump.org bit for bit. Installing from the image works; "
+            "the game's own disc check may still ask for the original disc.")
+
+
 def _verdict(r, imp):
     bad = r["bad_sectors"]
     if r.get("redump_exact"):
         return "Exact copy: every track matches the redump.org reference dump bit for bit."
+    p = r.get("protection") or {}
+    if not bad and (p.get("unreadable") or p.get("not_read")):
+        return _protected_verdict(p)
     if not bad:
         rec = sum(t.get("recovered", 0) for t in r["tracks"])
         return ("Every sector is proven by its own checksum (EDC)"
@@ -614,7 +624,8 @@ def _verdict(r, imp):
 
 def write_read_report(ddir, base, title, r, imp, status, verdict):
     L = [f"# Read report: {title} ({base})", "", f"_CD Archive Station {APP_VERSION}, {now()}_", "",
-         f"> [!{'TIP' if status == 'VERIFIED' else 'WARNING'}]", f"> **{status}**: {verdict}", "",
+         f"> [!{'TIP' if status == 'VERIFIED' else 'NOTE' if status == 'PROTECTED' else 'WARNING'}]",
+         f"> **{status}**: {verdict}", "",
          "## Drive and disc", "", "| Item | Value |", "|---|---|"]
     dv = r.get("drive", {})
     L += [f"| Drive | {dv.get('vendor', '')} {dv.get('product', '')} (firmware {dv.get('firmware', '')}) |",
@@ -639,6 +650,24 @@ def write_read_report(ddir, base, title, r, imp, status, verdict):
             L += [f"- `{f['path']}`: {f['sectors']} sector(s)" for f in imp["files"]]
         if imp.get("outside"):
             L.append(f"- {imp['outside']} sector(s) outside every file ({imp.get('past_end', 0)} after the end of the file system)")
+    p = r.get("protection")
+    if p:
+        L += ["", "## Copy protection", "", f"- Found: **{p['name']}** (files: {', '.join(p.get('markers', [])[:8])})"]
+        if p.get("areas"):
+            L += [f"- Protection area(s), outside every file: {', '.join(f'{a:,}-{b - 1:,}' for a, b in p['areas'])} "
+                  f"({p.get('sectors', 0):,} sectors)",
+                  f"- Read and proven there: {p.get('read', 0):,}; unreadable on purpose: {p.get('unreadable', 0):,}; "
+                  f"skipped as predicted unreadable: {p.get('not_read', 0):,}; time spent: {int(p.get('seconds', 0))} s",
+                  "- Unreadable protection sectors are never re-read in repair rounds: each failed read costs the "
+                  "drive about 10 seconds and they are made that way on the pressed disc. They are stored the way "
+                  "redump.info stores them (sync, address, then 0x55 bytes).",
+                  "- The image matches redump only if every readable sector of the area was read; the \"Max\" read "
+                  "plan gives the area up to 2 hours for that."]
+        if "SecuROM" in p["name"]:
+            L.append("- SecuROM marks discs in ways a BIN/CUE copy cannot hold (subchannel and physical position "
+                     "checks): the data is preserved, the physical protection layout is not captured.")
+        if "LaserLock" in p["name"]:
+            L.append("- LaserLock: check the disc for a physical ring; that mark cannot be captured in an image.")
     for t in r["tracks"][1:]:
         L += ["", "## Music tracks", "", f"- Passes: {t['passes_read']}, identical: {'yes' if t['passes_agree'] else 'NO'}",
               f"- Proven by redump.org: {'yes' if t.get('proven_by_redump') else 'no'}",
@@ -716,7 +745,14 @@ def cmd_deep(a):
     stage(base, "Mount test: comparing the ISO's files with the disc")
     mt = mount_test(iso) if iso else {"ok": True, "summary": "no data track"}
     r["mount_test"] = mt["summary"]
-    status = "VERIFIED" if r["verified"] and (mt["ok"] or "could not run" in mt["summary"]) else "COMPLETED_WITH_ERRORS"
+    mt_ok = mt["ok"] or "could not run" in mt["summary"]
+    prot = r.get("protection") or {}
+    if r["verified"] and mt_ok:
+        status = "VERIFIED"
+    elif mt_ok and not r["bad_sectors"] and (prot.get("unreadable") or prot.get("not_read")):
+        status = "PROTECTED"      # every file proven; only the protection area's made-unreadable sectors are blank
+    else:
+        status = "COMPLETED_WITH_ERRORS"
     verdict = _verdict(r, imp)
     rec = sum(t.get("recovered", 0) for t in r["tracks"])
     notes = [verdict, mt["summary"]] + r.get("notes", []) + ([a.notes] if a.notes else [])
@@ -1214,7 +1250,8 @@ def rows():
         return list(csv.DictReader(f))
 
 
-BADGE = {"VERIFIED": "✅ VERIFIED", "REPAIRED": "🛠️ REPAIRED", "COMPLETED_WITH_ERRORS": "⚠️ COMPLETED_WITH_ERRORS",
+BADGE = {"VERIFIED": "✅ VERIFIED", "REPAIRED": "🛠️ REPAIRED", "PROTECTED": "🔒 PROTECTED",
+         "COMPLETED_WITH_ERRORS": "⚠️ COMPLETED_WITH_ERRORS",
          "PARTIAL": "🟧 PARTIAL", "FAILED": "❌ FAILED", "FILES_ONLY": "🗂️ FILES ONLY"}
 
 
@@ -1273,7 +1310,8 @@ def cmd_report(a):
     cnt = {s: sum(1 for r in rs if r["verification_status"] == s) for s in BADGE}
     L = ["# Archival Report", "", f"_Updated {now()}_", "",
          "> [!IMPORTANT]",
-         f"> **{len(pk)}** packages · **{len(rs)}** disc images · **{cnt['VERIFIED']}** verified · "
+         f"> **{len(pk)}** packages · **{len(rs)}** disc images · **{cnt['VERIFIED'] + cnt['PROTECTED']}** verified"
+         + (f" ({cnt['PROTECTED']} copy-protected)" if cnt['PROTECTED'] else "") + " · "
          f"**{cnt['COMPLETED_WITH_ERRORS']}** with errors · **{cnt['PARTIAL'] + cnt['FAILED']}** partial/failed",
          "", "## System", "", "| Item | Value |", "|---|---|",
          f"| Computer | {os.environ.get('COMPUTERNAME')} |", f"| Windows | {osv} |",
@@ -1289,7 +1327,7 @@ def cmd_report(a):
         L.append(f"| [{p}](original/{p}/SOFTWARE_METADATA.md) | {len(prs)} | "
                  f"{', '.join(sorted({r['image_format'] for r in prs}))} | "
                  f"{', '.join(BADGE.get(r['verification_status'], '') for r in prs)} | {state} |")
-    bad = [r for r in rs if r["verification_status"] != "VERIFIED"]
+    bad = [r for r in rs if r["verification_status"] not in ("VERIFIED", "PROTECTED")]
     L += ["", "## Damaged, failed or partial discs", ""]
     L += [f"- **{r['software_package']}** disc {r['disc_number']}: {r['verification_status']} ({r['read_errors']}) {r['notes']}"
           for r in bad] or ["_None so far._"]

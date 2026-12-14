@@ -126,7 +126,7 @@ function New-Btn($parent, $text, $x, $y, $w, $h, $color, $primary = $false) {
 
 # --- form -----------------------------------------------------------------------
 $form = New-Object Windows.Forms.Form
-$AppVersion = '0.7.4'
+$AppVersion = '0.7.5'
 $form.Text = "CD Archive Station  v$AppVersion"; $form.Size = New-Object Drawing.Size(1400, 900); $form.MinimumSize = New-Object Drawing.Size(1400, 900)
 $form.StartPosition = 'CenterScreen'; $form.BackColor = $T.Bg; $form.ForeColor = $T.Text; $form.Font = $F.Base
 $icoPath = Join-Path $AppDir 'cdarchive.ico'; if (Test-Path $icoPath) { $form.Icon = New-Object Drawing.Icon $icoPath }
@@ -218,7 +218,7 @@ $lv.Add_DrawSubItem({ param($s, $e)
     $bg = if ($e.ItemIndex % 2) { $T.Input } else { $T.Panel }
     $e.Graphics.FillRectangle((New-Object Drawing.SolidBrush($bg)), $e.Bounds)
     $col = $T.Text; $txt = $e.SubItem.Text
-    if ($e.ColumnIndex -eq 2) { $col = if ($txt -eq 'VERIFIED') { $T.Good } elseif ($txt -match 'ERRORS|PARTIAL') { $T.Warn } elseif ($txt -eq 'FAILED') { $T.Bad } else { $T.Dim } }
+    if ($e.ColumnIndex -eq 2) { $col = if ($txt -match '^(VERIFIED|PROTECTED)$') { $T.Good } elseif ($txt -match 'ERRORS|PARTIAL') { $T.Warn } elseif ($txt -eq 'FAILED') { $T.Bad } else { $T.Dim } }
     if ($e.ColumnIndex -eq 3) { $col = if ($txt -eq 'MATCH') { $T.Good } elseif ($txt -match 'PARTIAL') { $T.Warn } else { $T.Dim } }
     $e.Graphics.DrawString($txt, $F.Base, (New-Object Drawing.SolidBrush($col)), $e.Bounds.X + 4, $e.Bounds.Y + 3)
 })
@@ -415,7 +415,7 @@ function Job-Finished {
     $lblStage.Text = "Finished: $status"; $lblSub.Text = ''
     if ($status -ne 'UNKNOWN') {
         Log 'Ejecting...'; $e = Run-Py @('eject'); Log $e.Trim()
-        $color = if ($status -eq 'VERIFIED') { $T.Good } else { $T.Warn }
+        $color = if ($status -match '^(VERIFIED|PROTECTED)$') { $T.Good } else { $T.Warn }
         if ($status -eq 'FILES_ONLY') { $color = $T.Warn }
         Set-Banner "Disc $($script:jobDisc) of $($script:jobPkg): $status. $($script:salvageMsg)  Insert the next CD, or FINISH PKG." $color
         $numDisc.Value = [Math]::Min(20, $script:jobDisc + 1)

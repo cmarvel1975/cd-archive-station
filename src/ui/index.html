@@ -9,7 +9,7 @@
 :root{
   --bg:#07090e; --bg2:#0d1118; --panel:rgba(22,27,38,.72); --panel-solid:#161b26; --panel2:rgba(255,255,255,.035); --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.14);
   --text:#f4f6fb; --text2:#c6cddb; --muted:#8a94a9;
-  --accent:#4fd1ff; --accent2:#9b7bff; --accent3:#ff7ad9; --ok:#34e3a0; --warn:#ffc552; --bad:#ff6478; --info:#7aa7ff;
+  --accent:#4fd1ff; --accent2:#9b7bff; --accent3:#ff7ad9; --ok:#34e3a0; --warn:#ffc552; --bad:#ff6478; --info:#7aa7ff; --prot:#9b7bff;
   --ok-bg:rgba(52,227,160,.13); --warn-bg:rgba(255,197,82,.14); --bad-bg:rgba(255,100,120,.15); --info-bg:rgba(79,209,255,.12);
   --todo:rgba(255,255,255,.075);
   --radius:20px; --shadow:0 20px 50px -20px rgba(0,0,0,.65);
@@ -21,7 +21,7 @@
 :root[data-theme=light]{
   --bg:#eef2f8; --bg2:#f7f9fc; --panel:rgba(255,255,255,.78); --panel-solid:#fff; --panel2:rgba(15,30,70,.035); --line:rgba(15,30,70,.09); --line2:rgba(15,30,70,.16);
   --text:#0f1522; --text2:#2f394c; --muted:#5b667b;
-  --accent:#0a84d6; --accent2:#6a4ce6; --accent3:#d63aa8; --ok:#0c8f5c; --warn:#a96300; --bad:#cc2a40; --info:#2557c7;
+  --accent:#0a84d6; --accent2:#6a4ce6; --accent3:#d63aa8; --ok:#0c8f5c; --warn:#a96300; --bad:#cc2a40; --info:#2557c7; --prot:#6a4ce6;
   --ok-bg:#e2f6ed; --warn-bg:#fff1d9; --bad-bg:#fde6ea; --info-bg:#e4f1fc; --todo:rgba(15,30,70,.08);
   --shadow:0 18px 40px -22px rgba(20,40,90,.35);
   --edge:linear-gradient(140deg,rgba(255,255,255,.95),rgba(15,30,70,.06) 45%,rgba(106,76,230,.18));
@@ -308,7 +308,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
                   </svg>
                   <div class="hub"><div><b id="pct">–</b><span id="pctlbl">ready</span></div></div>
                 </div>
-                <div class="legend"><span><i style="background:var(--ok)"></i>proven</span><span><i style="background:var(--warn)"></i>repaired</span><span><i style="background:var(--bad)"></i>not proven yet</span><span><i style="background:var(--accent)"></i>laser</span><span><i style="background:var(--todo);outline:1px solid var(--line2)"></i>to do</span></div>
+                <div class="legend"><span><i style="background:var(--ok)"></i>proven</span><span><i style="background:var(--warn)"></i>repaired</span><span><i style="background:var(--bad)"></i>not proven yet</span><span><i style="background:var(--prot)"></i>copy protection</span><span><i style="background:var(--accent)"></i>laser</span><span><i style="background:var(--todo);outline:1px solid var(--line2)"></i>to do</span></div>
               </div>
               <div style="min-width:0">
                 <div class="eyebrow" id="maplbl">Sector map · no read running</div>
@@ -529,7 +529,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
         </div>
         <div class="frow" style="grid-template-columns:1fr 1fr">
           <div><label class="f" for="c-plan">How hard to try on damage</label>
-            <select class="in" id="c-plan"><option value="quick">Quick: 3 re-reads per bad sector</option><option value="deep">Deep: up to 24 re-reads at 4 speeds</option><option value="max">Maximum: up to 62 re-reads at 6 speeds</option></select></div>
+            <select class="in" id="c-plan"><option value="quick" title="3 re-reads per bad sector; 1 minute on a copy-protection area">Quick</option><option value="deep" title="Up to 24 re-reads at 4 speeds; 5 minutes on a copy-protection area">Deep (recommended)</option><option value="max" title="Up to 62 re-reads at 6 speeds; up to 2 hours on a copy-protection area (a full read there may match redump)">Maximum (slow)</option></select></div>
           <div><label class="f" for="c-min">Time limit for re-reads (minutes)</label><input class="in" id="c-min" type="number" min="5" max="1440"></div>
         </div>
         <label class="check" style="margin-bottom:14px"><input type="checkbox" id="c-eject"> Eject the disc when the read is finished</label>
@@ -679,8 +679,8 @@ function drawMap(m) {
   cv.width = S * dpr; cv.height = S * dpr; const g = cv.getContext('2d'); g.scale(dpr, dpr);
   const cs = getComputedStyle(document.documentElement), col = v => cs.getPropertyValue(v).trim();
   const G = geo(S), {c, rings, N} = G, ok = col('--ok'), bad = col('--bad'), todo = col('--todo'), acc = col('--accent');
-  const badSet = new Set(), recSet = new Set(); let done = 0; const warn = col('--warn');
-  if (m && m.count) { done = Math.floor(N * m.done / m.count); for (const x of m.rec || []) recSet.add(Math.min(N - 1, Math.floor(N * x / m.count))); for (const x of m.bad || []) badSet.add(Math.min(N - 1, Math.floor(N * x / m.count))); }
+  const badSet = new Set(), recSet = new Set(), protSet = new Set(); let done = 0; const warn = col('--warn'), prot = col('--prot');
+  if (m && m.count) { done = Math.floor(N * m.done / m.count); for (const [a, b] of m.prot || []) for (let i = Math.floor(N * a / m.count); i <= Math.min(N - 1, Math.floor(N * b / m.count)); i++) protSet.add(i); for (const x of m.rec || []) recSet.add(Math.min(N - 1, Math.floor(N * x / m.count))); for (const x of m.bad || []) badSet.add(Math.min(N - 1, Math.floor(N * x / m.count))); }
   // subtle platter
   const pg = g.createRadialGradient(c, c, S * .18, c, c, S * .46); pg.addColorStop(0, 'rgba(255,255,255,.02)'); pg.addColorStop(1, 'rgba(255,255,255,.05)');
   g.fillStyle = pg; g.beginPath(); g.arc(c, c, S * .455, 0, 7); g.fill();
@@ -690,6 +690,7 @@ function drawMap(m) {
     for (let j = 0; j < r.n; j++) {
       const i = r.start + j, a0 = -Math.PI / 2 + j * da + gap, a1 = a0 + da - 2 * gap;
       if (badSet.has(i)) { g.fillStyle = bad; g.globalAlpha = 1; }
+      else if (protSet.has(i)) { g.fillStyle = prot; g.globalAlpha = 1; }
       else if (recSet.has(i)) { g.fillStyle = warn; g.globalAlpha = 1; }
       else if (i < done) { g.fillStyle = ok; g.globalAlpha = .62 + .38 * (i / Math.max(1, done)); }
       else { g.fillStyle = todo; g.globalAlpha = 1; }
@@ -806,7 +807,8 @@ function render(s) {
     $('#s-speed').textContent = m.mbps ? m.mbps.toFixed(2) + ' MB/s' : '–';
     $('#s-eta').textContent = m.mbps ? fmtT((m.count - m.done) * unit / (m.mbps * 1048576)) : '–';
     $('#s-done').textContent = m.done.toLocaleString() + ' / ' + m.count.toLocaleString();
-    $('#s-bad').textContent = m.bad_total.toLocaleString() + ' · ' + (m.rec_total || 0).toLocaleString();
+    $('#s-bad').textContent = m.bad_total.toLocaleString() + ' · ' + (m.rec_total || 0).toLocaleString() + (m.prot_total ? ' · 🔒 ' + m.prot_total.toLocaleString() : '');
+    $('#s-bad').title = m.prot_total ? m.prot_total.toLocaleString() + ' sector(s) in the copy-protection area are unreadable on purpose and were skipped' : '';
     $('#s-bad').style.color = m.bad_total ? 'var(--bad)' : 'var(--ok)';
   } else { $('#maplbl').textContent = 'Sector map · ' + (run ? 'waiting for the first read…' : 'no read running'); SPD = []; drawSpark(); ['#s-speed','#s-eta','#s-done','#s-bad'].forEach(x => { $(x).textContent = '–'; $(x).style.color = ''; }); }
   // log
@@ -860,7 +862,7 @@ function showIdent(r) {
   document.querySelectorAll('.cand').forEach(c => c.onclick = () => { $('#f-title').value = c.textContent; });
 }
 function badge(st) {
-  const m = {VERIFIED:['b-ok','✓ Verified'], REPAIRED:['b-warn','🛠 Repaired'], COMPLETED_WITH_ERRORS:['b-warn','⚠ Saved with errors'], PARTIAL:['b-warn','◐ Partial'], FAILED:['b-bad','✕ Failed'], FILES_ONLY:['b-info','🗂 Files only']}[st] || ['b-info', esc(st || '–')];
+  const m = {VERIFIED:['b-ok','✓ Verified'], REPAIRED:['b-warn','🛠 Repaired'], PROTECTED:['b-ok','🔒 Verified, copy-protected'], COMPLETED_WITH_ERRORS:['b-warn','⚠ Saved with errors'], PARTIAL:['b-warn','◐ Partial'], FAILED:['b-bad','✕ Failed'], FILES_ONLY:['b-info','🗂 Files only']}[st] || ['b-info', esc(st || '–')];
   return `<span class="badge ${m[0]}">${m[1]}</span>`;
 }
 function renderResult(job) {
@@ -949,6 +951,7 @@ function pkgStatus(p) {
   const st = p.discs.map(d => d.verification_status);
   if (!st.length) return p.has_files ? 'FILES_ONLY' : '';
   if (st.every(x => x === 'VERIFIED') && (p.copies || []).includes('fixed')) return 'REPAIRED';
+  if (st.every(x => x === 'VERIFIED' || x === 'PROTECTED') && st.includes('PROTECTED')) return 'PROTECTED';
   return st.every(x => x === 'VERIFIED') ? 'VERIFIED' : st.includes('FAILED') ? 'FAILED' : 'COMPLETED_WITH_ERRORS';
 }
 function drawLib() {
