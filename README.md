@@ -4,7 +4,7 @@
 
 **Bit-perfect, verified archiving of PC game and software CDs, one package at a time.**
 
-![version](https://img.shields.io/badge/version-0.5.3-4F8CFF) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E)
+![version](https://img.shields.io/badge/version-0.6.0-4F8CFF) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-deep%20read%20%2B%20redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E)
 
 </div>
 
@@ -15,13 +15,16 @@
 
 | Area | What it does |
 |---|---|
-| 🎯 **Exact copies** | Raw reads with [redumper](https://github.com/superg/redumper): C2 error pointers, subchannel, scrambled data. |
+| 🔬 **Deep read** | Raw sectors + C2 error pointers straight from the drive. Every data sector proven by its EDC; damage repaired with the disc's own ECC, re-read rounds and byte voting. Works on drives without scrambled reads. |
+| 🎯 **Exact copies** | Raw reads with [redumper](https://github.com/superg/redumper) on drives that support scrambled reads. |
+| 🧩 **Repair & patch** | Fill damaged files from a patch, another copy or archive.org, only when every proven byte matches. Build a patched copy with an official patch. |
+| ▶️ **Mount & Play** | Mount in Windows, DOSBox Staging with the CD image as D:, WinCDEmu for BIN/CUE with music, image re-test. |
 | ✅ **Proof** | redump.org match, second independent read, ISO mount test, CRC32 / MD5 / SHA-1 / SHA-256 per file. |
 | 🩺 **Drive health check** | Test read before each dump; stops when the drive is crawling and names CPU hogs. |
-| 🛠️ **Deep recovery** | Up to 3 re-read passes at 8x → 4x → 1x for weak sectors. |
+| 🗺️ **Damage impact** | Names every file an unproven sector touches, in plain English. |
 | 📦 **Output choices** | Auto · ISO (+WAV) · BIN/CUE · ZIP |
 | 🖥️ **GUI** | Dark theme, live progress, speed, ETA, error tiles, disc map, inventory, archive browser. |
-| 🧾 **Records** | `INVENTORY.csv`, `ARCHIVAL_REPORT.md`, `SESSION_LOG.md`, per-package `SOFTWARE_METADATA.md`. |
+| 🧾 **Records** | `INVENTORY.csv`, `ARCHIVAL_REPORT.md`, `SESSION_LOG.md`, `READ_REPORT.md`, `read_log.jsonl`, daily app logs. |
 
 ## 🔄 How a disc is archived
 
@@ -53,22 +56,20 @@ flowchart LR
 
 ## 📁 Archive layout
 
+One library folder (Settings → Library folder). A clean disc gets **one** copy, in `original`. The other folders only appear when they are needed.
+
 ```text
-game_iso_old/
-├── INVENTORY.csv
-├── ARCHIVAL_REPORT.md
-├── SESSION_LOG.md
-└── <Package>/
-    ├── SOFTWARE_METADATA.md
-    └── Disc_01/
-        ├── <Package>_Disc_01.iso | .cue + .bin | .zip
-        ├── <Package>_Disc_01.hashes.txt
-        ├── <Package>_Disc_01.dat
-        ├── audio/            (ISO mode, music tracks as WAV)
-        ├── master_bincue/    (ISO mode on mixed discs)
-        ├── imaging.log
-        ├── metadata.txt
-        └── redumper/         (logs, TOC, subchannel)
+iso_and_files/
+├── INVENTORY.csv · ARCHIVAL_REPORT.md · SESSION_LOG.md
+├── logs/                     daily app logs
+├── original/<Package>/Disc_01/   the disc exactly as read (never changed)
+│   ├── <Package>_Disc_01.cue + (Track NN).bin   raw 2352-byte sectors
+│   ├── <Package>_Disc_01.iso                    data track, 2048-byte sectors
+│   ├── <Package>_Disc_01.hashes.txt · READ_REPORT.md · read_result.json · read_log.jsonl
+├── fixed/<Package>/Disc_01/      only if damage was repaired from another source (FIXES.md)
+├── patched/<Package>/Disc_01/    only if you build a patched copy (PATCHED.md)
+├── files/<Package>/              only if no image was possible
+└── play/<Package>/C/             DOSBox C: drive for installs (archive copies untouched)
 ```
 
 ## 🚀 Requirements

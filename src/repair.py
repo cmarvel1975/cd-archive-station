@@ -1,0 +1,360 @@
+"""Repair and patch: the "fixed" and "patched" copies of a game.
+
+fixed    A disc image whose unreadable sectors are filled from another copy of the same file: an
+         official patch that ships the file unchanged, another dump of the same disc, a backup, a
+         copy installed on a hard disk years ago... A candidate is accepted only when it matches
+         EVERY byte that was read from the disc (thousands to millions of bytes), so it is provably
+         the same file; the missing bytes are then copied in and the raw sectors rebuilt with their
+         own EDC/ECC. The original image is never touched: the fixed copy is a new image.
+
+patched  The game brought to a newer version with an official patch: the patch's files replace the
+         disc's files and a new ISO is built (isowrite.py). Patches that are programs (they change an
+         installed game) are run in DOSBox on the installed copy instead (mountplay.py).
+
+Candidate sources: a file, a folder (searched recursively), an archive of any format 7-Zip opens
+(patches are usually ZIP, LZH, ARJ or self-extracting EXE), a disc image (ISO, BIN/CUE), or an
+Internet Archive item (archive.org; files inside ZIPs are fetched one by one, not the whole ZIP).
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import tempfile
+import urllib.parse
+import urllib.request
+
+import iso9660
+import isowrite
+import rawgen
+import tools
+
+UA = {"User-Agent": "CDArchiveStation/0.6 (disc repair)"}
+IMAGE_EXT = (".iso", ".bin", ".img")
+
+
+# ---------------------------------------------------------------- what is damaged
+def damaged_files(bin_or_iso, bad_lbas):
+    """[{'path','lba','size','sectors','bad': [lba...]}] for files that hold unproven sectors."""
+    bad = set(bad_lbas)
+    with iso9660.Image(bin_or_iso) as img:
+        ents = iso9660.walk(img)
+    out = []
+    for e in ents:
+        if e["dir"]:
+            continue
+        hit = [l for l in range(e["lba"], e["lba"] + e["sectors"]) if l in bad]
+        if hit:
+            out.append({**e, "bad": hit})
+    return out
+
+
+def known_bytes(img, entry, bad):
+    """(data, known_mask_ranges): the file's bytes as read, and which byte ranges are proven."""
+    data = bytearray(img.read(entry["lba"], entry["size"]))
+    known = []
+    for i in range(entry["sectors"]):
+        lba = entry["lba"] + i
+        a, b = i * 2048, min((i + 1) * 2048, entry["size"])
+        if lba not in bad:
+            known.append((a, b))
+    return data, known
+
+
+def proves(candidate, data, known):
+    """True when the candidate has the same size and equals every proven byte."""
+    if len(candidate) != len(data):
+        return False, 0
+    n = 0
+    for a, b in known:
+        if candidate[a:b] != data[a:b]:
+            return False, n
+        n += b - a
+    return True, n
+
+
+# ---------------------------------------------------------------- candidate sources
+def _walk_files(folder):
+    for dp, _, fs in os.walk(folder):
+        for f in fs:
+            yield os.path.join(dp, f)
+
+
+def local_candidates(source, want_names, want_sizes, work):
+    """Yield (label, path) of files in source that could be one of the wanted files."""
+    names = {n.lower() for n in want_names}
+    src = source.strip().strip('"')
+    if os.path.isdir(src):
+        pool = list(_walk_files(src))
+    elif src.lower().endswith(IMAGE_EXT) or src.lower().endswith(".cue"):
+        img_path = src
+        if src.lower().endswith(".cue"):
+            m = re.search(r'FILE\s+"([^"]+)"', open(src, encoding="utf-8", errors="replace").read())
+            img_path = os.path.join(os.path.dirname(src), m.group(1)) if m else src
+        out = os.path.join(work, "img_" + hashlib.md5(img_path.encode()).hexdigest()[:8])
+        with iso9660.Image(img_path) as img:
+            ents = [e for e in iso9660.walk(img) if not e["dir"] and
+                    (os.path.basename(e["path"]).lower() in names or e["size"] in want_sizes)]
+        iso9660.extract(img_path, out, only={e["path"] for e in ents})
+        pool = list(_walk_files(out))
+    elif os.path.isfile(src):
+        pool = [src]
+        low = src.lower()
+        if low.endswith((".zip", ".7z", ".rar", ".lzh", ".lha", ".arj", ".cab", ".exe", ".msi", ".gz", ".tar")):
+            try:
+                out = tools.extract_archive(src, os.path.join(work, "arc_" + hashlib.md5(src.encode()).hexdigest()[:8]))
+                pool += list(_walk_files(out))
+            except Exception:
+                pass
+    else:
+        return
+    for p in pool:
+        try:
+            sz = os.path.getsize(p)
+        except OSError:
+            continue
+        if os.path.basename(p).lower() in names or sz in want_sizes:
+            yield (os.path.relpath(p, src) if os.path.isdir(src) else p), p
+        # nested archives inside a patch folder
+        if p.lower().endswith((".zip", ".lzh", ".arj", ".exe", ".cab")) and p != src and sz < 300 << 20:
+            try:
+                sub = tools.extract_archive(p, p + "_x")
+                for q in _walk_files(sub):
+                    if os.path.basename(q).lower() in names or os.path.getsize(q) in want_sizes:
+                        yield os.path.relpath(q, os.path.dirname(p)), q
+            except Exception:
+                pass
+
+
+def ia_search(query, rows=40):
+    """Internet Archive items for a game: [{'id','title','year','downloads'}]."""
+    q = urllib.parse.urlencode({"q": query, "fl[]": ["identifier", "title", "year", "downloads", "mediatype"],
+                                "rows": rows, "output": "json", "sort[]": "downloads desc"}, doseq=True)
+    d = json.loads(urllib.request.urlopen(urllib.request.Request(
+        "https://archive.org/advancedsearch.php?" + q, headers=UA), timeout=30).read())
+    return [{"id": x.get("identifier"), "title": x.get("title"), "year": x.get("year"),
+             "downloads": x.get("downloads"), "type": x.get("mediatype")} for x in d.get("response", {}).get("docs", [])]
+
+
+def ia_files(identifier):
+    """Files of an Internet Archive item: [{'name','size','md5','sha1','crc32'}]."""
+    d = json.loads(urllib.request.urlopen(urllib.request.Request(
+        f"https://archive.org/metadata/{urllib.parse.quote(identifier)}", headers=UA), timeout=30).read())
+    return [{"name": f.get("name"), "size": int(f.get("size") or 0), "md5": f.get("md5"), "sha1": f.get("sha1"),
+             "crc32": f.get("crc32"), "format": f.get("format")} for f in d.get("files", [])]
+
+
+def ia_zip_listing(identifier, zip_name):
+    """Members of a ZIP inside an Internet Archive item, without downloading it: [(member, size)]."""
+    url = f"https://archive.org/download/{urllib.parse.quote(identifier)}/{urllib.parse.quote(zip_name)}/"
+    html = urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60).read().decode("utf-8", "replace")
+    out = []
+    for m in re.finditer(r'<a href="[^"]*?/([^"/]+(?:/[^"/]+)*)">([^<]+)</a>.*?<td[^>]*>[^<]*</td>\s*<td[^>]*>(\d+)</td>', html, re.S):
+        out.append((urllib.parse.unquote(m.group(2)), int(m.group(3))))
+    if not out:   # simpler layout
+        for m in re.finditer(r'href="//archive\.org/download/[^"]+?\.zip/([^"]+)"', html, re.I):
+            out.append((urllib.parse.unquote(m.group(1)), -1))
+    return out
+
+
+def ia_fetch(identifier, path, dest_dir, max_bytes=800 << 20):
+    url = f"https://archive.org/download/{urllib.parse.quote(identifier)}/{urllib.parse.quote(path)}"
+    os.makedirs(dest_dir, exist_ok=True)
+    out = os.path.join(dest_dir, re.sub(r"[^\w.\-]+", "_", path)[-120:])
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r, open(out, "wb") as fo:
+        got = 0
+        while True:
+            b = r.read(1 << 20)
+            if not b:
+                break
+            got += len(b)
+            if got > max_bytes:
+                raise RuntimeError("download larger than the limit")
+            fo.write(b)
+    return out
+
+
+def ia_candidates(identifier, want_names, want_sizes, work, say=lambda m: None, max_bytes=800 << 20):
+    """Look inside an archive.org item for the wanted files: loose files of the right name/size, members of
+    ZIPs (fetched individually), and disc images (fetched whole only if under max_bytes)."""
+    names = {n.lower() for n in want_names}
+    files = ia_files(identifier)
+    dl = os.path.join(work, "ia_" + re.sub(r"\W+", "_", identifier)[:40])
+    for f in files:
+        n = f["name"]
+        base = os.path.basename(n).lower()
+        if base in names or f["size"] in want_sizes:
+            say(f"archive.org: fetching {n}")
+            yield f"archive.org/{identifier}/{n}", ia_fetch(identifier, n, dl, max_bytes)
+        elif n.lower().endswith(".zip"):
+            try:
+                members = ia_zip_listing(identifier, n)
+            except Exception:
+                members = []
+            for m, sz in members:
+                if os.path.basename(m).lower() in names or sz in want_sizes:
+                    say(f"archive.org: fetching {m} from inside {n}")
+                    yield f"archive.org/{identifier}/{n}/{m}", ia_fetch(identifier, f"{n}/{m}", dl, max_bytes)
+        elif n.lower().endswith((".iso", ".bin")) and f["size"] <= max_bytes:
+            say(f"archive.org: fetching disc image {n} ({f['size'] >> 20} MB)")
+            p = ia_fetch(identifier, n, dl, max_bytes)
+            for lbl, q in local_candidates(p, want_names, want_sizes, work):
+                yield f"archive.org/{identifier}/{n}:{lbl}", q
+
+
+# ---------------------------------------------------------------- build the fixed copy
+def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None, ia_items=()):
+    """Try every source for every damaged file; write the fixed image if anything was repaired.
+    Returns a report dict (also written to FIXES.json / FIXES.md in fixed_dir)."""
+    bins = sorted(f for f in os.listdir(orig_dir) if f.endswith(".bin"))
+    iso = os.path.join(orig_dir, base + ".iso")
+    src_img = os.path.join(orig_dir, bins[0]) if bins else iso
+    bad = set(bad_lbas)
+    dmg = damaged_files(src_img, bad)
+    report = {"damaged": [{"path": d["path"], "size": d["size"], "bad_sectors": len(d["bad"])} for d in dmg],
+              "repaired": [], "rejected": [], "sources": list(sources) + [f"archive.org/{i}" for i in ia_items]}
+    if not dmg:
+        report["message"] = "no file holds an unproven sector: nothing to repair"
+        return report
+    want_names = {os.path.basename(d["path"]) for d in dmg}
+    want_sizes = {d["size"] for d in dmg}
+    work = tempfile.mkdtemp(prefix="cdas_repair_")
+    fills = {}     # lba -> 2048 bytes
+    try:
+        with iso9660.Image(src_img) as img:
+            known = {d["path"]: known_bytes(img, d, bad) for d in dmg}
+        todo = {d["path"]: d for d in dmg}
+
+        def consider(label, path):
+            try:
+                cand = open(path, "rb").read()
+            except OSError:
+                return
+            for p, d in list(todo.items()):
+                data, kn = known[p]
+                if len(cand) != d["size"]:
+                    continue
+                ok, nproven = proves(cand, data, kn)
+                if ok:
+                    for lba in d["bad"]:
+                        i = lba - d["lba"]
+                        fills[lba] = cand[i * 2048:(i + 1) * 2048].ljust(2048, b"\0")
+                    report["repaired"].append({"path": p, "source": label, "sha256": hashlib.sha256(cand).hexdigest(),
+                                               "proven_bytes": nproven, "filled_sectors": len(d["bad"])})
+                    say(f"Repaired {p} from {label} ({nproven:,} known bytes all match)")
+                    del todo[p]
+                else:
+                    report["rejected"].append({"path": p, "source": label, "reason":
+                                               f"same size but differs from the disc after {nproven:,} matching bytes "
+                                               "(a different version: usable for the patched copy, not the fixed one)"})
+
+        for s in sources:
+            if not todo:
+                break
+            say(f"Looking for the damaged files in {s}")
+            for label, path in local_candidates(s, want_names, want_sizes, work):
+                consider(label, path)
+                if not todo:
+                    break
+        for item in ia_items:
+            if not todo:
+                break
+            say(f"Looking inside archive.org item {item}")
+            try:
+                for label, path in ia_candidates(item, want_names, want_sizes, work, say):
+                    consider(label, path)
+                    if not todo:
+                        break
+            except Exception as e:
+                report["rejected"].append({"path": "*", "source": f"archive.org/{item}", "reason": str(e)})
+        report["still_damaged"] = sorted(todo)
+        if not fills:
+            report["message"] = "no source held a provably identical copy of a damaged file"
+            return report
+        # write the fixed copy: original files copied, filled sectors replaced, raw sectors rebuilt
+        os.makedirs(fixed_dir, exist_ok=True)
+        for f in os.listdir(orig_dir):
+            if f.endswith((".bin", ".cue", ".iso")):
+                shutil.copy2(os.path.join(orig_dir, f), os.path.join(fixed_dir, f))
+        if bins:
+            with open(os.path.join(fixed_dir, bins[0]), "r+b") as fo:
+                for lba, data in fills.items():
+                    fo.seek(lba * 2352)
+                    fo.write(rawgen.sector_ref(lba, data))
+        fiso = os.path.join(fixed_dir, base + ".iso")
+        if os.path.exists(fiso):
+            with open(fiso, "r+b") as fo:
+                size = os.path.getsize(fiso) // 2048
+                for lba, data in fills.items():
+                    if lba < size:
+                        fo.seek(lba * 2048)
+                        fo.write(data)
+        report["fixed_dir"] = fixed_dir
+        report["filled_sectors"] = len(fills)
+        with open(os.path.join(fixed_dir, "FIXES.json"), "w", encoding="utf-8") as f:
+            json.dump(report, f, indent=1)
+        with open(os.path.join(fixed_dir, "FIXES.md"), "w", encoding="utf-8") as f:
+            f.write(f"# Fixed copy of {base}\n\nThe original image is in the `original` folder and was not changed.\n\n"
+                    "Every repair below copies bytes from a source file that equals the disc's file in **every byte "
+                    "that could be read**; only the unreadable sectors were filled in.\n\n| File | Source | Proven bytes | Sectors filled |\n|---|---|---|---|\n")
+            for r in report["repaired"]:
+                f.write(f"| `{r['path']}` | {r['source']} | {r['proven_bytes']:,} | {r['filled_sectors']} |\n")
+            if report["still_damaged"]:
+                f.write("\n## Still damaged\n\n" + "\n".join(f"- `{p}`" for p in report["still_damaged"]) + "\n")
+        return report
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- build the patched copy
+def make_patched(image_path, patch_source, patched_dir, base, volume_id, say=lambda m: None):
+    """New ISO = disc files with the patch's files replacing same-named files (anywhere on the disc),
+    new files added under PATCH\\. Returns a report."""
+    work = tempfile.mkdtemp(prefix="cdas_patch_")
+    try:
+        tree = os.path.join(work, "disc")
+        say("Copying the disc's files out of the image")
+        iso9660.extract(image_path, tree)
+        src = patch_source.strip().strip('"')
+        if os.path.isfile(src) and not src.lower().endswith((".txt", ".doc")):
+            say("Unpacking the patch")
+            pdir = tools.extract_archive(src, os.path.join(work, "patch"))
+        else:
+            pdir = src
+        index = {}
+        for dp, _, fs in os.walk(tree):
+            for f in fs:
+                index.setdefault(f.lower(), []).append(os.path.join(dp, f))
+        replaced, added = [], []
+        for dp, _, fs in os.walk(pdir):
+            for f in fs:
+                p = os.path.join(dp, f)
+                hits = index.get(f.lower(), [])
+                if hits:
+                    for h in hits:
+                        shutil.copy2(p, h)
+                        replaced.append(os.path.relpath(h, tree))
+                else:
+                    dst = os.path.join(tree, "PATCH", os.path.relpath(p, pdir))
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(p, dst)
+                    added.append(os.path.relpath(dst, tree))
+        os.makedirs(patched_dir, exist_ok=True)
+        out = os.path.join(patched_dir, base + ".iso")
+        if os.path.exists(out):
+            os.remove(out)
+        say("Building the patched ISO")
+        isowrite.build(tree, out, volume_id)
+        rep = {"iso": out, "replaced": replaced, "added": added, "patch": src}
+        with open(os.path.join(patched_dir, "PATCHED.json"), "w", encoding="utf-8") as f:
+            json.dump(rep, f, indent=1)
+        with open(os.path.join(patched_dir, "PATCHED.md"), "w", encoding="utf-8") as f:
+            f.write(f"# Patched copy of {base}\n\nPatch: `{src}`\n\n## Replaced ({len(replaced)})\n\n"
+                    + "\n".join(f"- `{x}`" for x in replaced) + f"\n\n## Added under PATCH ({len(added)})\n\n"
+                    + "\n".join(f"- `{x}`" for x in added) + "\n\nPatches that are programs (for example an "
+                    "UPDATE.EXE that edits an installed game) are not applied here: use Mount & Play -> "
+                    "Install in DOSBox, then run the patch there.\n")
+        return rep
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
