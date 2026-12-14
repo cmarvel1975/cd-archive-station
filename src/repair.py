@@ -127,7 +127,13 @@ def local_candidates(source, want_names, want_sizes, work):
 
 
 def ia_search(query, rows=40):
-    """Internet Archive items for a game: [{'id','title','year','downloads'}]."""
+    """Internet Archive items for a game: [{'id','title','year','downloads'}].
+
+    A plain title is searched in item titles among software items (a bare full-text query returns
+    web crawls first); a query with a field (``title:``, ``mediatype:``) is passed as it is."""
+    if ":" not in query:
+        words = re.sub(r"[^\w\s.'-]", " ", query).strip()
+        query = f"title:({words}) AND mediatype:software" if words else "mediatype:software"
     q = urllib.parse.urlencode({"q": query, "fl[]": ["identifier", "title", "year", "downloads", "mediatype"],
                                 "rows": rows, "output": "json", "sort[]": "downloads desc"}, doseq=True)
     d = json.loads(urllib.request.urlopen(urllib.request.Request(
