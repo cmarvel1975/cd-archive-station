@@ -33,14 +33,45 @@ if (-not (Test-Path $Cfg.archive_root)) { New-Item -ItemType Directory -Force $C
 Save-Config $Cfg
 
 function Run-Py([string[]]$argv) {
+    $script:inPy = $true
+    try { Run-PyInner $argv } finally { $script:inPy = $false }
+}
+function Run-PyInner([string[]]$argv) {
     $psi = New-Object Diagnostics.ProcessStartInfo $Py
     $psi.Arguments = (@('-u', "`"$Script`"") + ($argv | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } })) -join ' '
     $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     $psi.CreateNoWindow = $true; $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
     $p = [Diagnostics.Process]::Start($psi)
-    $o = $p.StandardOutput.ReadToEnd() + $p.StandardError.ReadToEnd(); $p.WaitForExit()
-    $o
+    # read asynchronously and keep the window painting while we wait; a hung drive must never freeze the UI
+    $so = $p.StandardOutput.ReadToEndAsync(); $se = $p.StandardError.ReadToEndAsync()
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $p.WaitForExit(100)) {
+        [Windows.Forms.Application]::DoEvents()
+        if ($sw.Elapsed.TotalSeconds -gt $script:PyTimeout) {
+            try { $p.Kill() } catch {}
+            return "TIMEOUT: the drive did not answer within $($script:PyTimeout) seconds (drive hung or overheating?)"
+        }
+    }
+    $so.Result + $se.Result
 }
+$script:PyTimeout = 150
+
+# drive status is polled on a background thread: WMI blocks for a long time when the drive is hung
+$MediaState = [hashtable]::Synchronized(@{ Name = ''; Fw = ''; Loaded = $false; Label = ''; Updated = [datetime]::MinValue })
+$mediaRs = [runspacefactory]::CreateRunspace(); $mediaRs.Open(); $mediaRs.SessionStateProxy.SetVariable('MS', $MediaState)
+$mediaPs = [powershell]::Create(); $mediaPs.Runspace = $mediaRs
+[void]$mediaPs.AddScript({ param($drive)
+    while ($true) {
+        try {
+            $d = Get-CimInstance Win32_CDROMDrive -OperationTimeoutSec 10 -EA Stop | Where-Object Drive -eq $drive
+            $v = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$drive'" -OperationTimeoutSec 10 -EA Stop
+            $MS.Name = $d.Name; $MS.Fw = $d.MfrAssignedRevisionLevel; $MS.Loaded = [bool]$d.MediaLoaded; $MS.Label = $v.VolumeName
+            $MS.Updated = Get-Date
+        } catch {}
+        Start-Sleep -Milliseconds 1500
+    }
+}).AddArgument($Cfg.drive)
+[void]$mediaPs.BeginInvoke()
 
 # --- theme --------------------------------------------------------------------
 function C($hex) { [Drawing.ColorTranslator]::FromHtml($hex) }
@@ -274,9 +305,8 @@ $script:job = $null; $script:jobPkg = ''; $script:jobDisc = 0; $script:currentPk
 $script:samples = New-Object Collections.Queue
 
 function Media-Info {
-    $d = Get-CimInstance Win32_CDROMDrive -OperationTimeoutSec 3 | Where-Object Drive -eq $Cfg.drive
-    $v = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$($Cfg.drive)'" -OperationTimeoutSec 3
-    [pscustomobject]@{ Name = $d.Name; Fw = $d.MfrAssignedRevisionLevel; Loaded = [bool]$d.MediaLoaded; Label = $v.VolumeName }
+    [pscustomobject]@{ Name = $MediaState.Name; Fw = $MediaState.Fw; Loaded = $MediaState.Loaded; Label = $MediaState.Label
+                       Stale = (((Get-Date) - $MediaState.Updated).TotalSeconds -gt 25) }
 }
 function Set-Banner($text, $color = $T.Accent) { $banner.Text = $text; $banner.Tag = $color; $banner.BackColor = [Drawing.Color]::FromArgb(28, $color); $banner.Invalidate() }
 function Set-Badge($state, $text, $sub) {
@@ -287,6 +317,7 @@ function Set-Busy($busy) { foreach ($b in @($btnImage, $btnEject, $btnFinish, $b
 function Reset-Live { $script:lba = 0; $script:samples.Clear(); $script:prog_val = 0; $lblPct.Text = '0%'; foreach ($k in $tiles.Keys) { $tiles[$k].Text = '-'; $tiles[$k].ForeColor = $T.Text } }
 
 function Identify {
+    if ($script:inPy) { return }
     Log 'Identifying disc...'; $lblStage.Text = 'Identifying disc'; $lblSub.Text = 'Reading volume info, executables and redump.org candidates'; $form.Refresh()
     $out = Run-Py @('inspect')
     try { $j = $out | ConvertFrom-Json } catch { Log "Identify failed: $out"; $lblStage.Text = 'Identify failed'; return }
@@ -414,6 +445,7 @@ function Check-Command {
 
 $timer = New-Object Windows.Forms.Timer; $timer.Interval = 1500
 $timer.Add_Tick({
+    if ($script:inPy) { return }   # a helper call is running; DoEvents keeps painting, do not re-enter
     if (-not $script:job) { Check-Command }
     if ($script:job) {
         Update-Progress
@@ -421,10 +453,16 @@ $timer.Add_Tick({
         return
     }
     $m = Media-Info
+    if ($m.Stale) {
+        $pillDrive.Text = "$($Cfg.drive)   DRIVE NOT RESPONDING"; $pillDrive.ForeColor = $T.Bad
+        if (-not $script:staleShown) { $script:staleShown = $true; Log 'Drive is not answering status requests (hung or overheating?).'; Set-Banner 'The CD drive is not responding. Eject, let it cool 15-20 min (full shut down if it stays stuck).' $T.Bad }
+        return
+    }
+    if ($script:staleShown) { $script:staleShown = $false; Log 'Drive is answering again.' }
     $pillDrive.Text = "$($Cfg.drive)   $($m.Name)   fw $($m.Fw)      " + $(if ($m.Loaded) { "DISC:  $($m.Label)" } else { 'NO DISC' })
     $pillDrive.ForeColor = $(if ($m.Loaded) { $T.Good } else { $T.Dim })
     if ($m.Loaded -ne $script:lastMedia) {
-        if ($m.Loaded -and $chkAuto.Checked -and $null -ne $script:lastMedia) { Start-Sleep 2; Identify }
+        if ($m.Loaded -and $chkAuto.Checked -and $null -ne $script:lastMedia) { Identify }
         if (-not $m.Loaded) { Set-Banner $(if ($script:currentPkg) { "Insert the next CD for $($script:currentPkg), or press FINISH PACKAGE." } else { 'Insert the first CD of a software package.' }) $T.Accent }
     }
     $script:lastMedia = $m.Loaded
