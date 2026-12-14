@@ -244,6 +244,25 @@ def known_disc(label, serial):
     return (hit["title"], hit.get("package") or norm(hit["title"])) if hit else None
 
 
+_TITLE_FILLER = {"the", "and", "for", "disc", "disk", "edition", "version", "game", "games", "collection", "of"}
+
+
+def plausible_by_size(names, tracks, evidence):
+    """Size twins: a one-track data disc matched only by its length can be a home-made CD-R of the same size
+    (Games Disc 1 came up as a Russian farm game). Keep such a match only when the disc itself (label, folder and
+    file names, program names) contains a word of the game's title. Several tracks make the layout specific enough."""
+    if tracks != 1:
+        return list(names)
+    hay = " ".join(re.sub(r"[^a-z0-9]", "", e.lower()) for e in evidence if e)
+    keep = []
+    for n in names:
+        words = [w for w in re.findall(r"[a-z0-9]+", redump.clean_title(n).lower()) if w not in _TITLE_FILLER]
+        words = [w for w in words if len(w) >= 4] or [w for w in words if len(w) >= 3]
+        if any(w in hay for w in words):
+            keep.append(n)
+    return keep
+
+
 def choose_title(known, redump_names, program, label):
     """Real title, best source first; the CD label only when nothing else knows the game."""
     if known:
@@ -367,6 +386,13 @@ def cmd_inspect(a):
         by_size = redump.by_layout(*lay) if lay else []
     except Exception:
         by_size = []
+    if by_size and lay:
+        evidence = [vi["label"]] + top + list(docs) + list(docs.values()) + ver.splitlines() + [os.path.basename(x) for x in exes]
+        kept = plausible_by_size(by_size, lay[1], evidence)
+        if len(kept) < len(by_size):
+            applog("identify: same size as " + ", ".join(g for g in by_size if g not in kept)
+                   + " on redump, but nothing on the disc names that game: not used as the title")
+        by_size = kept
     sug, source = choose_title(known_disc(vi["label"], vi["serial"]), by_size, sug, vi["label"])
     title0 = sug
     sug, pkg = pick_package(sug, vi["label"], rows())

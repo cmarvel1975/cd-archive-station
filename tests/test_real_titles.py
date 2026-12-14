@@ -92,5 +92,24 @@ class TitleChoiceTests(unittest.TestCase):
         self.assertEqual((t, src), ("Al Cd V110", "CD label"))
 
 
+class SizeMatchNeedsTheDiscToAgree(unittest.TestCase):
+    """A one-track data disc matched only by its size can be a home-made CD-R of the same length (Games Disc 1
+    came up as a Russian farm game). Trust the size match only when something on the disc names the game."""
+
+    def test_unrelated_compilation_is_not_named_after_a_size_twin(self):
+        ev = ["games disk 1", "AOE2AOK/", "battle/"]
+        self.assertEqual(cdarchive.plausible_by_size(["Veselaya ferma - Drevnij Rim (Russia)"], 1, ev), [])
+
+    def test_label_that_names_the_game_keeps_it(self):
+        ev = ["MAFIA_CD_1", "Setup.exe (12345)", "Mafia | Illusion Softworks | Setup"]
+        self.assertEqual(cdarchive.plausible_by_size(["Mafia (USA) (Disc 1)"], 1, ev), ["Mafia (USA) (Disc 1)"])
+
+    def test_words_run_together_on_the_disc_still_count(self):
+        self.assertEqual(cdarchive.plausible_by_size(["Half-Life (USA)"], 1, ["HALFLIFE"]), ["Half-Life (USA)"])
+
+    def test_multi_track_layouts_are_specific_enough(self):
+        self.assertEqual(cdarchive.plausible_by_size(["Malkari (USA)"], 11, ["MK_CD"]), ["Malkari (USA)"])
+
+
 if __name__ == "__main__":
     unittest.main()
