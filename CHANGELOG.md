@@ -5,6 +5,11 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.11] - 2026-12-14
+
+### Changed
+- **Identify suggests the game's real title, not the CD label.** Best source first: an earlier read of the same disc (remembered outside the library, so it survives emptying the library; a rename in the Library updates it), redump.org by the disc's exact track layout ("Mafia (USA) (Disc 1)" becomes "Mafia"), the game's own setup files or program, and only then the label, with a "Check the title" note. The panel says where the title came from.
+
 ## [0.7.10] - 2026-12-14
 
 ### Fixed

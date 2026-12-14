@@ -23,7 +23,7 @@ _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) e
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.7.10"
+APP_VERSION = "0.7.11"
 
 
 def library_root(c):
@@ -188,6 +188,69 @@ def already_saved_text(pkg, disc, status):
             f"delete that disc in the Library first; to save this disc as another number, change Disc #.")
 
 
+KNOWN_FILE = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "CDArchiveStation", "known_discs.json")
+
+
+def _known():
+    try:
+        return json.load(open(KNOWN_FILE, encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def remember_disc(label, serial, title, pkg):
+    """Discs read before keep their title, even after the library is emptied or moved (kept outside it)."""
+    if not label or not title:
+        return
+    k = _known()
+    k[f"{label}|{serial}"] = {"title": title, "package": pkg, "label": label, "serial": serial, "when": now()}
+    try:
+        os.makedirs(os.path.dirname(KNOWN_FILE), exist_ok=True)
+        json.dump(k, open(KNOWN_FILE, "w", encoding="utf-8"), indent=1)
+    except OSError:
+        pass
+
+
+def _distinctive(label):
+    return len(label or "") >= 6 and not re.fullmatch(r"(?:CD|DIS[CK]|VOL|GAME|INSTALL|SETUP)?[ _-]*\d*", label, re.I)
+
+
+def known_disc(label, serial):
+    """(title, folder) of a disc read before: same label and serial, or a distinctive label alone."""
+    k = _known()
+    hit = k.get(f"{label}|{serial}")
+    if not hit and _distinctive(label):
+        same = [v for v in k.values() if (v.get("label") or "").lower() == label.lower()]
+        hit = max(same, key=lambda v: v.get("when", "")) if same else None
+    return (hit["title"], hit.get("package") or norm(hit["title"])) if hit else None
+
+
+def choose_title(known, redump_names, program, label):
+    """Real title, best source first; the CD label only when nothing else knows the game."""
+    if known:
+        return known[0], "earlier read"
+    names = {redump.clean_title(n) for n in (redump_names or [])}
+    if len(names) == 1:
+        return names.pop(), "redump.org"
+    if program:
+        return tidy_title(program), "game program"
+    return (label or "").replace("_", " ").title(), "CD label"
+
+
+def disc_layout():
+    """(first track size in bytes, number of tracks) from the drive's table of contents, or None."""
+    try:
+        import scsi
+        with scsi.Drive(DRIVE) as d:
+            toc = d.toc()
+        tr = [t for t in toc if t["n"] != 0xAA]
+        lead = next(t["lba"] for t in toc if t["n"] == 0xAA)
+        end = tr[1]["lba"] if len(tr) > 1 else lead
+        return (end - tr[0]["lba"]) * 2352, len(tr)
+    except Exception:
+        return None
+
+
 def tidy_title(t):
     """GAME.EXE often says MAFIA or HALF-LIFE: make all-capital names readable, keep short acronyms (GTA, III)."""
     t = t.strip()
@@ -247,7 +310,7 @@ def cmd_inspect(a):
         lst = ",".join("'" + x.replace("'", "''") + "'" for x in exes[:25])
         ver = ps(f"@({lst}) | % {{ $v=(Get-Item -LiteralPath $_).VersionInfo; "
                  "'{0} | {1} | {2} | {3} | {4}' -f $_,$v.ProductName,$v.CompanyName,$v.FileDescription,$v.ProductVersion }")
-    sug = ""
+    sug = ""                                         # from the game's own setup files or program
     for name, txt in docs.items():
         m = re.search(r"AppName\s*=\s*(.+)", txt) or re.search(r"header\s*=\s*(.+?)(?: Installation| Setup)?\s*$", txt, re.M | re.I)
         if m:
@@ -259,8 +322,16 @@ def cmd_inspect(a):
             if len(parts) > 1 and parts[1] and not re.search(r"InstallShield|Macromedia|Setup|Application|Microsoft", parts[1], re.I):
                 sug = parts[1]
                 break
-    sug = sug or vi["label"].replace("_", " ").title()
+    lay = disc_layout()
+    try:
+        by_size = redump.by_layout(*lay) if lay else []
+    except Exception:
+        by_size = []
+    sug, source = choose_title(known_disc(vi["label"], vi["serial"]), by_size, sug, vi["label"])
+    title0 = sug
     sug, pkg = pick_package(sug, vi["label"], rows())
+    if sug != title0:
+        source = "game already in the library"
     existing = [int(r["disc_number"]) for r in rows() if r["software_package"] == pkg and r["verification_status"] != "FAILED"]
     m = re.search(r"(?:DISC|CD)[ _-]?(\d)", vi["label"], re.I)
     try:
@@ -268,7 +339,8 @@ def cmd_inspect(a):
         red = [g for g in redump.load()[0] if all(w in g.lower() for w in words)][:8]
     except Exception:
         red = []
-    print(json.dumps({"suggested_title": sug, "suggested_package": pkg, "redump_candidates": red,
+    red = by_size[:4] + [g for g in red if g not in by_size]
+    print(json.dumps({"suggested_title": sug, "suggested_package": pkg, "title_source": source, "redump_candidates": red[:8],
                       "label_disc_hint": int(m.group(1)) if m else None,
                       "next_disc": (max(existing) + 1) if existing else 1,
                       "volume": vi, "top_level": top, "file_count": total_files,
@@ -1316,6 +1388,8 @@ def cmd_adopt(a):
 
 def append_inventory(row):
     """One row per disc: a new attempt replaces the earlier row (attempt history stays in imaging.log / SESSION_LOG.md)."""
+    if row.get("verification_status") != "FAILED":
+        remember_disc(row.get("volume_label"), row.get("volume_serial"), row.get("title"), row.get("software_package"))
     rs = [r for r in rows() if not (r["software_package"] == row["software_package"]
                                      and str(r["disc_number"]) == str(row["disc_number"]))]
     rs.append(row)
@@ -1420,6 +1494,9 @@ def cmd_move(a):
         applog(f"move refused: {e}", "WARN")
         print(f"MOVE FAILED: {e}")
         sys.exit(4)
+    for r in rows():
+        if r["software_package"] == dst and r.get("verification_status") != "FAILED":
+            remember_disc(r.get("volume_label"), r.get("volume_serial"), r.get("title"), dst)   # the new name sticks
     for pkg in {dst, src}:
         rs = [r for r in rows() if r["software_package"] == pkg]
         if os.path.isdir(os.path.join(ROOT, pkg)):

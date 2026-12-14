@@ -867,7 +867,9 @@ function showIdent(r) {
   if (r.error) { b.style.display = 'block'; b.innerHTML = `<span class="badge b-bad">Can't read</span> ${esc(r.error)}`; return; }
   b.style.display = 'block';
   b.innerHTML = `<b>${esc(r.volume?.label || 'No label')}</b> · ${(r.file_count || 0).toLocaleString()} files · ${fmtB(r.content_bytes)}<br>` +
-    `<span class="muted">Top level:</span> ${esc((r.top_level || []).slice(0, 10).join(', '))}`;
+    `<span class="muted">Top level:</span> ${esc((r.top_level || []).slice(0, 10).join(', '))}` +
+    (r.title_source === 'CD label' ? `<br><span class="badge b-warn">Check the title</span> Only the CD label was found: type the game's real title.`
+      : r.title_source ? `<br><span class="muted">Title from: ${esc(r.title_source)}</span>` : '');
   // a fresh identify always replaces the previous disc's title and folder
   $('#f-title').value = r.suggested_title || ''; $('#f-pkg').value = r.suggested_package || ''; delete $('#f-pkg').dataset.touched;
   $('#f-disc').value = r.label_disc_hint || r.next_disc || 1; $('#f-count').value = 1;
