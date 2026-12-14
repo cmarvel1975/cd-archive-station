@@ -30,7 +30,7 @@ The authoring software is not the classification. The physical/logical format, t
 7. **Uncertainty is visible:** Ask the user when disc identity, package grouping, title selection, or recovery decisions are uncertain. Suggested names remain editable.
 8. **Multi-disc continuity:** Keep all discs belonging to one product, movie set, or personal package together. Eject and request the next disc before beginning another package.
 9. **Recover what is reasonably recoverable:** Retry and salvage readable content, retain partial results and diagnostics when safe, and clearly report what could not be recovered.
-10. **Protection boundary:** Detect and report access restrictions where possible. Do not add unauthorized circumvention or decrypt protected commercial content. Do not modify a source image in place.
+10. **Source integrity:** Keep the inserted source read-only. Never modify a preservation master in place; perform recovery and transformation work on separate copies.
 
 ## 4. Preservation formats and access copies
 
