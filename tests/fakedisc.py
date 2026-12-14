@@ -79,10 +79,11 @@ class FakeDrive:
     BAD_COST = 10.0       # s per unreadable sector (the drive's own retries)
     TIMEOUT = 60.0        # SPTD timeout of a READ CD
 
-    def __init__(self, count, files, bad=(), clock=None, content=None):
+    def __init__(self, count, files, bad=(), clock=None, content=None, weak=None):
         self.count = count
         self.user = build_iso(count, files, content)
         self.bad = set(bad)
+        self.weak = dict(weak or {})   # lba -> how many more reads fail before it reads (a weak, not dead, spot)
         self.clock = clock or Clock()
         self.use_c2, self.c2_checked = True, True
         self.reads = 0
@@ -125,7 +126,10 @@ class FakeDrive:
         return rawgen.sector_ref(lba, self.user.get(lba, bytes(2048)))
 
     def _cost(self, lba, count):
-        bad = [x for x in range(lba, lba + count) if x in self.bad]
+        bad = [x for x in range(lba, lba + count) if x in self.bad or self.weak.get(x, 0) > 0]
+        for x in bad:
+            if x in self.weak:
+                self.weak[x] -= 1
         self.reads += 1
         self.bad_reads += len(bad)
         cost = len(bad) * self.BAD_COST + (count - len(bad)) * self.GOOD_COST

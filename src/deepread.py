@@ -79,6 +79,38 @@ def lba_runs(lbas):
     return out
 
 
+ZONE_GIVEUP = 12        # sectors in a row in one damaged zone that fail every try (about 50 reads), with nothing
+                        # recovered there this round, before the zone is given up (libfreemkv stops after 50 reads)
+DEAD_SAMPLE = 64        # a given-up zone is only sampled once per this many sectors in later rounds
+DEAD_SAMPLES_TRIED = 4  # ... and the sampling of it ends for the round after this many fail
+
+
+def bad_zones(status, start):
+    """[(first, end)] of contiguous BAD sectors (absolute LBAs, end exclusive)."""
+    out, i = [], 0
+    while i < len(status):
+        if status[i] == BAD:
+            j = i
+            while j < len(status) and status[j] == BAD:
+                j += 1
+            out.append((start + i, start + j))
+            i = j
+        else:
+            i += 1
+    return out
+
+
+def retry_order(status, start, has_data=()):
+    """BAD sectors in the order the repair rounds try them: sectors that already gave some data first (more
+    reads let ECC finish them), then by distance from the edge of their damaged zone (edges come back far
+    more often than the middle of a scratch)."""
+    order = []
+    for a, b in bad_zones(status, start):
+        for lba in range(a, b):
+            order.append((0 if lba in has_data else 1, min(lba - a, b - 1 - lba), lba))
+    return [lba for _, _, lba in sorted(order)]
+
+
 def mapfile_text(status, start):
     """The read as a GNU ddrescue mapfile in 2048-byte ISO sectors: '+' proven, '-' tried and unreadable,
     '?' never tried. ddrescue (or a second drive) can then finish just the missing sectors."""
@@ -866,8 +898,18 @@ class DataReader:
 
     def recover(self):
         t0 = time.time()
+        dead = set()          # LBAs of zones given up: only sampled from now on
+        idle_rounds = 0
         for rnd, (speed, tries) in enumerate(self.plan, 1):
-            todo = [self.start + i for i, st in enumerate(self.status) if st == BAD]
+            has = {l for l, s in self.sec.items() if s.reads}
+            zones = bad_zones(self.status, self.start)
+            zone_of = {}
+            for z, (a, b) in enumerate(zones):
+                for l in range(a, b):
+                    zone_of[l] = z
+            order = retry_order(self.status, self.start, has)
+            # a given-up zone gets one sample per DEAD_SAMPLE sectors (does a slower speed bring it back?)
+            todo = [l for l in order if l not in dead or (l - zones[zone_of[l]][0]) % DEAD_SAMPLE == DEAD_SAMPLE // 2]
             if not todo:
                 break
             lbl = f"{speed}x" if speed else "max speed"
@@ -875,19 +917,23 @@ class DataReader:
             self.map.speed_label = lbl
             self.map.phase = f"Re-reading {len(todo)} sector(s): round {rnd} of {len(self.plan)} at {lbl}"
             self.map.deadline = t0 + self.budget if self.budget else None
-            log("round", round=rnd, speed=lbl, tries=tries, sectors=len(todo))
+            log("round", round=rnd, speed=lbl, tries=tries, sectors=len(todo), sampled_dead=len(dead))
             fixed = 0
+            fails = [0] * len(zones)        # failures in a row per zone
+            got = [0] * len(zones)          # recovered per zone this round
+            gave_up = set()
             for j, lba in enumerate(todo):
                 if finish_requested():
                     self.notes.append(f"finished early at your request: {len(todo) - j} sector(s) not retried")
                     log("finish_now", left=len(todo) - j)
-                    self.d.set_speed(None)
-                    return
+                    return self._end_recover(dead)
                 if self.budget and time.time() - t0 > self.budget:
                     self.notes.append(f"re-read time limit ({self.budget // 60} min) reached")
                     log("budget_reached")
-                    self.d.set_speed(None)
-                    return
+                    return self._end_recover(dead)
+                z = zone_of[lba]
+                if z in gave_up:
+                    continue
                 for a in range(tries):
                     if self._try(lba, a, lbl):
                         s = self.sec[lba]
@@ -896,16 +942,39 @@ class DataReader:
                         self.map.rec.add(lba)
                         self._write(lba, s.best)
                         fixed += 1
+                        got[z] += 1
+                        fails[z] = 0
+                        if lba in dead:              # a sample came back: the zone is worth a full try again
+                            dead.difference_update(range(*zones[z]))
                         log("recovered", lba=lba, how=s.how, reads=len(s.reads), round=rnd, speed=lbl)
                         break
                 else:
                     s = self.sec[lba]
                     if s.best:
                         self._write(lba, s.best)
+                    fails[z] += 1
+                    if not got[z] and fails[z] >= (DEAD_SAMPLES_TRIED if lba in dead else ZONE_GIVEUP):
+                        gave_up.add(z)              # no more of this zone in this round
+                        if lba not in dead:
+                            a_, b_ = zones[z]
+                            dead.update(range(a_, b_))
+                            log("zone_given_up", first=a_, end=b_, round=rnd)
                 self.map.write()
                 self.say(f"Re-reading damaged sectors, round {rnd} of {len(self.plan)} at {lbl}: "
                          f"{j + 1} of {len(todo)}, {fixed} repaired this round")
-            log("round_done", round=rnd, fixed=fixed, left=len(todo) - fixed)
+            log("round_done", round=rnd, fixed=fixed, left=len(todo) - fixed, gave_up=len(gave_up))
+            idle_rounds = idle_rounds + 1 if not fixed else 0
+            if idle_rounds >= 2 and rnd < len(self.plan):
+                self.notes.append(f"repair rounds stopped after round {rnd}: the last two rounds brought nothing back")
+                log("rounds_stopped_no_yield", round=rnd)
+                break
+        self._end_recover(dead)
+
+    def _end_recover(self, dead):
+        left = sum(1 for l in dead if self.status[l - self.start] == BAD)
+        if left:
+            self.notes.append(f"gave up on {left} sector(s) in damaged zones where nothing came back "
+                              f"(tried from both edges, then sampled); another drive may read them")
         self.d.set_speed(None)
         self.map.write(force=True)
 

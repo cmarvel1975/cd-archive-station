@@ -86,8 +86,8 @@ main{overflow:auto;padding:22px 28px 26px;min-width:0}
 .card h2 .sub{font-weight:400;font-size:13px;color:var(--muted);margin-left:auto}
 .stack{display:flex;flex-direction:column;gap:18px;min-width:0}
 /* hero */
-.hero{display:grid;grid-template-columns:300px minmax(0,1fr);gap:26px;align-items:center}
-.disc{width:300px;height:300px;position:relative}
+.hero{display:grid;grid-template-columns:256px minmax(0,1fr);gap:26px;align-items:center}
+.disc{width:256px;height:256px;position:relative}
 .disc canvas{position:absolute;inset:0;width:100%;height:100%}
 .disc svg.ringsvg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .sheen{position:absolute;inset:8%;border-radius:50%;pointer-events:none;opacity:.22;mix-blend-mode:screen;
@@ -104,19 +104,27 @@ main{overflow:auto;padding:22px 28px 26px;min-width:0}
 .hub span{display:block;font-size:11.5px;color:var(--muted);margin-top:5px;text-transform:uppercase;letter-spacing:.09em}
 .legend{display:flex;justify-content:center;gap:14px;margin-top:10px;font-size:12.5px;color:var(--muted);flex-wrap:wrap}
 .legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:6px;vertical-align:0}
-.eyebrow{font-size:12px;text-transform:uppercase;letter-spacing:.12em;color:var(--accent);font-weight:700;display:flex;align-items:center;gap:8px}
-.eyebrow::before{content:"";width:18px;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--accent),var(--accent2))}
-.status-title{font:700 28px/1.15 var(--disp);letter-spacing:-.02em;margin-top:8px}
-.status-sub{color:var(--text2);font-size:15px;margin-top:6px;min-height:22px;word-break:break-word}
-.chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
+.eyebrow{font-size:12px;text-transform:uppercase;letter-spacing:.12em;color:var(--accent);font-weight:700;display:flex;align-items:center;gap:8px;
+  height:18px;min-width:0}
+.eyebrow::before{content:"";width:18px;height:2px;border-radius:2px;flex:none;background:linear-gradient(90deg,var(--accent),var(--accent2))}
+.eyebrow span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+/* every live line has a fixed height: changing text never moves or rescales the page */
+.status-title{font:700 28px/1.2 var(--disp);letter-spacing:-.02em;margin-top:8px;height:34px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status-sub{color:var(--text2);font-size:15px;line-height:22px;margin-top:6px;height:44px;overflow:hidden;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
+.chips{display:flex;flex-wrap:nowrap;gap:7px;margin-top:12px;height:30px;overflow:hidden}
+.chips .chip{flex:none}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:var(--panel2);
   border:1px solid var(--line);font-size:13px;color:var(--text2);max-width:100%}
 .chip b{color:var(--text);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
 .stat{background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:11px 13px;position:relative;overflow:hidden}
-.stat small{display:block;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.07em}
-.stat b{display:block;font:700 21px/1.25 var(--disp);white-space:nowrap;font-variant-numeric:tabular-nums;margin-top:2px}
-.stat canvas{position:absolute;right:8px;bottom:8px;width:44%;height:30px;opacity:.95}
+.stat small{display:block;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.07em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat .of{display:block;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:16px}
+.stat .bar{height:4px;border-radius:4px;background:var(--todo);margin-top:6px;overflow:hidden}
+.stat .bar i{display:block;height:100%;width:0;border-radius:4px;background:linear-gradient(90deg,var(--ok),var(--accent));transition:width .8s ease}
+.stat b{display:block;font:700 21px/1.25 var(--disp);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;margin-top:2px;position:relative}
+.stat canvas{display:block;width:100%;height:20px;margin-top:6px;opacity:.95}
 /* timeline */
 .tl{position:relative;display:grid;grid-template-columns:repeat(6,1fr);margin-top:20px;padding-top:2px}
 .tl-line{position:absolute;left:calc(100%/12);right:calc(100%/12);top:18px;height:3px;border-radius:3px;background:var(--todo)}
@@ -128,9 +136,10 @@ main{overflow:auto;padding:22px 28px 26px;min-width:0}
 .node.done .c{background:var(--ok);border-color:var(--ok);color:#06231a;box-shadow:0 0 16px color-mix(in srgb,var(--ok) 55%,transparent)}
 .node.done b{color:var(--ok)}
 .node.now .c{border-color:var(--accent);color:var(--text);box-shadow:0 0 0 5px var(--info-bg),0 0 22px var(--accent)}
-.node.now .c::after{content:"";position:absolute;inset:-8px;border-radius:50%;border:2px solid var(--accent);opacity:.6;animation:ping 1.6s ease-out infinite}
+.node.now .c{animation:ping 1.6s ease-out infinite}
 .node.now b{color:var(--text)}
-@keyframes ping{from{transform:scale(.8);opacity:.7}to{transform:scale(1.35);opacity:0}}
+@keyframes ping{0%{box-shadow:0 0 0 5px var(--info-bg),0 0 22px var(--accent),0 0 0 0 color-mix(in srgb,var(--accent) 60%,transparent)}
+  100%{box-shadow:0 0 0 5px var(--info-bg),0 0 22px var(--accent),0 0 0 12px transparent}}
 /* form */
 label.f{display:block;font-size:12.5px;color:var(--muted);margin:0 0 5px;font-weight:650;text-transform:uppercase;letter-spacing:.06em}
 .in{width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--line2);background:color-mix(in srgb,var(--bg) 55%,transparent);outline:none;font-size:15px;transition:.15s}
@@ -175,7 +184,24 @@ select.in option{background:var(--panel-solid)}
 details.log summary{cursor:pointer;color:var(--text2);font-weight:600;list-style:none;display:flex;align-items:center;gap:8px;font-size:14px}
 details.log summary::-webkit-details-marker{display:none}
 pre#log{font:12.5px/1.55 var(--mono);background:color-mix(in srgb,var(--bg) 70%,transparent);border:1px solid var(--line);border-radius:12px;padding:12px;
-  max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:10px 0 0;color:var(--text2)}
+  overflow:auto;white-space:pre-wrap;word-break:break-all;margin:0;color:var(--text2);flex:1;min-height:0}
+pre#log .e{color:var(--bad)} pre#log .w{color:var(--warn)} pre#log .k{color:var(--accent)} pre#log .g{color:var(--ok)}
+/* the Station page fills the window: the activity card takes the height left over */
+main{display:flex;flex-direction:column}
+main > .view.on{flex:none}
+#v-station.on{display:flex;flex-direction:column;flex:1 1 0;min-height:0}
+#v-station .grid{flex:1 1 0;min-height:0;align-items:stretch;grid-template-rows:minmax(0,1fr)}
+#v-station .stack{min-height:0}
+.actcard{flex:1 1 0;min-height:150px;display:flex;flex-direction:column;padding:16px 20px}
+.actcard h2{margin-bottom:10px}
+.acthead{display:flex;align-items:center;gap:10px}
+.acthead .live{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.running .acthead .live{background:var(--accent);box-shadow:0 0 10px var(--accent);animation:pulse 1.4s infinite}
+details.how summary{cursor:pointer;list-style:none;overflow:hidden;padding:2px 4px 2px 0;display:flex;align-items:center;gap:8px;font:650 16px var(--disp);color:var(--text)}
+details.how summary::-webkit-details-marker{display:none}
+details.how summary::after{content:"";margin-left:auto;width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg) translateY(-3px);transition:transform .2s}
+details.how[open] summary::after{transform:rotate(225deg) translate(-2px,-2px)}
+details.how ul{margin-top:12px}
 /* library */
 .libgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
 .pkg{cursor:pointer;transition:transform .15s,box-shadow .15s;display:grid;grid-template-columns:64px 1fr;gap:14px;align-items:center}
@@ -315,16 +341,16 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
                 <div class="legend"><span><i style="background:var(--ok)"></i>proven</span><span><i style="background:var(--warn)"></i>repaired</span><span><i style="background:var(--bad)"></i>not proven yet</span><span><i style="background:var(--prot)"></i>copy protection</span><span><i style="background:var(--accent)"></i>laser</span><span><i style="background:var(--todo);outline:1px solid var(--line2)"></i>to do</span></div>
               </div>
               <div style="min-width:0">
-                <div class="eyebrow" id="maplbl">Sector map · no read running</div>
+                <div class="eyebrow"><span id="maplbl">Sector map · no read running</span></div>
                 <div class="status-title" id="stitle">Waiting for a disc</div>
                 <div class="status-sub" id="ssub">Put a CD in the drive.</div>
                 <div class="chips" id="chips"></div>
-                <div class="stats">
-                  <div class="stat"><small>Speed</small><b id="s-speed">–</b><canvas id="spark"></canvas></div>
-                  <div class="stat"><small>Time left</small><b id="s-eta">–</b></div>
-                  <div class="stat"><small>Sectors read</small><b id="s-done">–</b></div>
-                  <div class="stat"><small>Not proven · repaired</small><b id="s-bad">–</b></div>
-                </div>
+            <div class="stats" role="group" aria-label="Read figures">
+              <div class="stat"><small>Speed</small><b id="s-speed">–</b><canvas id="spark" aria-hidden="true"></canvas></div>
+              <div class="stat"><small>Time left</small><b id="s-eta">–</b><span class="of" id="s-etaof"></span></div>
+              <div class="stat"><small>Sectors read</small><b id="s-done">–</b><div class="bar" aria-hidden="true"><i id="s-donebar"></i></div><span class="of" id="s-doneof"></span></div>
+              <div class="stat"><small>Damaged · fixed</small><b id="s-bad">–</b><span class="of" id="s-badof"></span></div>
+            </div>
               </div>
             </div>
             <div class="tl" id="steps"><div class="tl-line"><i id="tlfill"></i></div></div>
@@ -335,8 +361,9 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
             <div id="r-body"></div>
           </div>
 
-          <div class="card glass" style="padding:14px 20px">
-            <details class="log" id="logbox"><summary>▸ Activity log <span class="muted" id="logcount" style="font-weight:400"></span></summary><pre id="log"></pre></details>
+          <div class="card glass actcard" id="logbox">
+            <h2 class="acthead"><i class="live" aria-hidden="true"></i>Activity <span class="sub" id="logcount"></span></h2>
+            <pre id="log" aria-live="off"></pre>
           </div>
         </div>
 
@@ -367,15 +394,15 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
             <button class="btn" id="b-finishnow" style="width:100%;margin-top:8px;display:none" title="Stop retrying damaged sectors and save what is proven now" aria-label="Stop retrying damaged sectors and save what is proven now">Finish now and save</button>
             <button class="btn danger" id="b-cancel" style="width:100%;margin-top:8px;display:none">Stop current task</button>
           </div>
-          <div class="card glass how">
-            <h2 style="color:var(--text)">How it works</h2>
+          <details class="card glass how" id="howbox">
+            <summary>How it works</summary>
             <ul>
               <li><span>1</span><div>The drive is asked for <b>raw sectors with C2 error flags</b>. Every data sector is <b>proven</b> by its own EDC checksum, so one clean pass is enough.</div></li>
               <li><span>2</span><div>Damaged sectors are <b>repaired with the disc's own ECC</b>, then re-read slower and from other angles; reads are <b>voted</b> byte by byte.</div></li>
               <li><span>3</span><div>Music is read as one stream and checked against <b>redump.org</b>. The result names every file a bad sector touches.</div></li>
               <li><span>4</span><div>Still damaged? <b>Library → Repair</b> fills it from a patch or another copy, but only bytes the disc proves match.</div></li>
             </ul>
-          </div>
+          </details>
         </div>
       </div>
     </section>
@@ -672,7 +699,7 @@ function stepOf(text, job) {
   const t = (text || '').toLowerCase();
   if (/^finished|^files copied/.test(t)) return [5, 100];
   if (/^data track/.test(t)) return [1, /not needed/.test(t) ? 100 : passPct(t)];
-  if (/re-reading damaged|not proven after|^recovery pass|rebuilding/.test(t)) return [2, roundPct(t)];
+  if (/re-reading damaged|not proven after|^recovery pass|rebuilding|^damaged spots/.test(t)) return [2, roundPct(t)];
   if (/^audio tracks|^all music tracks|read offset/.test(t)) return [3, /not needed/.test(t) ? 100 : passPct(t)];
   if (/hashing|checking the image|redump|mount test|verifying|manifest/.test(t)) return [4, null];
   if (job && job.action === 'identify') return [0, null];
@@ -749,7 +776,7 @@ function setPct(o, run) {
   if (from === o) el.textContent = o + '%'; else requestAnimationFrame(tick);
 }
 /* fit the whole window: scale everything so the Station page shows without scrolling */
-const DESIGN_W = 1400; let Z = 1;
+const DESIGN_W = 1400; let Z = 99;   // 99 = not fitted yet
 function fit() {
   const app = $('#app'), main = document.querySelector('main'), st = $('#v-station');
   let z = Math.min(1.3, Math.max(.5, innerWidth / DESIGN_W));
@@ -760,11 +787,16 @@ function fit() {
     if (need <= have + 2) break;
     const nz = Math.max(.5, z * (have / need)); if (Math.abs(nz - z) < .005) break; z = nz;
   }
+  // during a read the page may only get smaller, never bigger again: no back-and-forth while text changes
+  if ($('#app').classList.contains('running') && z > Z && Z < 1.3 && !fit.resized) { z = Z; app.style.zoom = z; app.style.width = (innerWidth / z) + 'px'; app.style.height = (innerHeight / z) + 'px'; }
+  fit.resized = false;
   Z = z; GEO = null; drawMap(lastMap); drawSpark();
 }
 let fitT = 0; const refit = () => { cancelAnimationFrame(fitT); fitT = requestAnimationFrame(fit); };
-addEventListener('resize', refit);
-new ResizeObserver(() => { const main = document.querySelector('main'); if (main.scrollHeight > main.clientHeight + 2 || main.scrollHeight < main.clientHeight - 60) refit(); }).observe($('#v-station'));
+addEventListener('resize', () => { fit.resized = true; refit(); });
+// content changes (a longer status line, the result card) never rescale the page while it is on screen: only a
+// window resize, a view change or a result card appearing/going does, so nothing jumps during a read
+new ResizeObserver(() => { const main = document.querySelector('main'); if (main.scrollHeight > main.clientHeight + 2) refit(); }).observe($('#v-station'));
 
 
 /* state polling */
@@ -835,31 +867,45 @@ function render(s) {
   $('#tlfill').style.width = (frac * 100) + '%';
   // chips
   const chips = [];
-  if (job.meta && job.meta.title) chips.push(`<span class="chip">Game <b>${esc(job.meta.title)}</b></span>`);
-  if (job.meta && job.meta.disc) chips.push(`<span class="chip">Disc <b>${esc(job.meta.disc)}</b></span>`);
-  if (run && job.started) chips.push(`<span class="chip">Running for <b>${fmtT(Date.now() / 1000 - job.started)}</b></span>`);
-  if (run && s.map && s.map.proven_pct != null && job.action === 'image') chips.push(`<span class="chip" title="Sectors read and proven correct so far: these are safe even if you stop">Proven <b>${s.map.proven_pct}%</b></span>`);
-  if (run && s.map && s.map.last_good && Date.now() / 1000 - s.map.last_good > 20) chips.push(`<span class="chip" title="The drive is retrying damaged sectors; each try can take 10-15 s">Last good data <b>${fmtT(Date.now() / 1000 - s.map.last_good)} ago</b></span>`);
-  $('#chips').innerHTML = chips.join('');
+  if (job.meta && job.meta.title) chips.push(`<span class="chip" title="${esc(job.meta.title)}"><b>${esc(job.meta.title)}</b>${job.meta.disc ? ' · disc ' + esc(job.meta.disc) : ''}</span>`);
+  if (run && s.map && s.map.last_good && Date.now() / 1000 - s.map.last_good > 20) chips.push(`<span class="chip" title="The drive is retrying damaged sectors; each try can take 10-15 s">Last good read <b>${fmtT(Date.now() / 1000 - s.map.last_good)} ago</b></span>`);
+  if (run && job.started) chips.push(`<span class="chip">Running <b>${fmtT(Date.now() / 1000 - job.started)}</b></span>`);
+  const ch = $('#chips'), chHtml = chips.join('');
+  if (ch.dataset.h !== chHtml) { ch.dataset.h = chHtml; ch.innerHTML = chHtml; }
+  // a chip that does not fit whole is left out rather than cut in half (the first one always stays)
+  [...ch.children].forEach((c, i) => { c.style.display = ''; if (i && c.offsetLeft + c.offsetWidth > ch.clientWidth + ch.offsetLeft + 1) c.style.display = 'none'; });
   // map + stats
   const m = s.map; lastMap = m; drawMap(m);
   if (m) {
     const unit = /audio/i.test(m.label) ? 2352 : 2048;
-    $('#maplbl').textContent = 'Sector map · ' + m.label + (m.phase ? ' · ' + m.phase : '') + (m.speed && m.speed !== 'max' ? ' · ' + m.speed : '');
+    const lbl = (m.phase || m.label) + (m.speed && m.speed !== 'max' ? ' · ' + m.speed : '');
+    if ($('#maplbl').textContent !== lbl) { $('#maplbl').textContent = lbl; $('#maplbl').title = m.label + ': ' + lbl; }
     if (spdKey !== m.label) { spdKey = m.label; SPD = []; } if (m.mbps && SPD[SPD.length - 1] !== m.mbps) { SPD.push(m.mbps); if (SPD.length > 80) SPD.shift(); } drawSpark();
     $('#s-speed').textContent = m.mbps ? m.mbps.toFixed(2) + ' MB/s' : '–';
     const nowS = Date.now() / 1000, eta = $('#s-eta');
-    if (run && m.deadline && m.deadline > nowS) { eta.textContent = 'by ' + fmtClock(m.deadline); eta.title = 'The time limit for this step ends then at the latest (Settings: Time limit for re-reads). It often ends sooner.'; }
-    else if (run && m.eta) { eta.textContent = fmtRange(m.eta[0], m.eta[1]); eta.title = 'From the pace of the last few minutes. Damaged spots slow it down.'; }
-    else { eta.textContent = '–'; eta.title = run ? 'No steady pace yet to estimate from (the drive is working through damage).' : ''; }
-    $('#s-done').textContent = m.done.toLocaleString() + ' / ' + m.count.toLocaleString();
-    $('#s-bad').textContent = m.bad_total.toLocaleString() + ' · ' + (m.rec_total || 0).toLocaleString() + (m.prot_total ? ' · 🔒 ' + m.prot_total.toLocaleString() : '');
+    if (run && m.deadline && m.deadline > nowS) { eta.textContent = 'by ' + fmtClock(m.deadline); $('#s-etaof').textContent = 'at the latest (time limit)'; eta.title = 'The time limit for this step ends then at the latest (Settings: Time limit for re-reads). It often ends sooner.'; }
+    else if (run && m.eta) { eta.textContent = fmtRange(m.eta[0], m.eta[1]); $('#s-etaof').textContent = 'at the recent pace'; eta.title = 'From the pace of the last few minutes. Damaged spots slow it down.'; }
+    else { eta.textContent = '–'; $('#s-etaof').textContent = run ? 'working through damage' : ''; eta.title = run ? 'No steady pace yet to estimate from (the drive is working through damage).' : ''; }
+    $('#s-done').textContent = m.done.toLocaleString();
+    $('#s-donebar').style.width = (m.count ? Math.min(100, 100 * m.done / m.count) : 0) + '%';
+    $('#s-done').title = m.done.toLocaleString() + ' of ' + m.count.toLocaleString() + ' sectors';
+    $('#s-doneof').textContent = m.proven_pct != null ? m.proven_pct + '% proven so far' : 'of ' + m.count.toLocaleString();
+    $('#s-doneof').title = 'Sectors read and proven correct: these are kept even if you stop';
+    $('#s-bad').textContent = m.bad_total.toLocaleString() + ' · ' + (m.rec_total || 0).toLocaleString();
+    $('#s-badof').textContent = m.prot_total ? '🔒 ' + m.prot_total.toLocaleString() + ' copy protection' : m.bad_total ? 'not proven · repaired' : 'all proven so far';
     $('#s-bad').title = m.prot_total ? m.prot_total.toLocaleString() + ' sector(s) in the copy-protection area are unreadable on purpose and were skipped' : '';
     $('#s-bad').style.color = m.bad_total ? 'var(--bad)' : 'var(--ok)';
-  } else { $('#maplbl').textContent = 'Sector map · ' + (run ? 'waiting for the first read…' : 'no read running'); SPD = []; drawSpark(); ['#s-speed','#s-eta','#s-done','#s-bad'].forEach(x => { $(x).textContent = '–'; $(x).style.color = ''; }); }
+  } else { $('#maplbl').textContent = 'Sector map · ' + (run ? 'waiting for the first read…' : 'no read running'); SPD = []; drawSpark(); ['#s-speed','#s-eta','#s-done','#s-bad'].forEach(x => { $(x).textContent = '–'; $(x).style.color = ''; }); ['#s-etaof','#s-badof','#s-doneof'].forEach(x => $(x).textContent = ''); $('#s-donebar').style.width = '0'; }
   // log
   const lg = job.log || []; const pre = $('#log'); const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
-  pre.textContent = lg.join('\n'); if (atEnd) pre.scrollTop = pre.scrollHeight; $('#logcount').textContent = lg.length ? `(${lg.length} lines)` : '';
+  const lgKey = lg.length + '|' + (lg[lg.length - 1] || '');
+  if (pre.dataset.k !== lgKey) {
+    pre.dataset.k = lgKey;
+    pre.innerHTML = lg.map(l => { const c = /error|failed|refused|could not/i.test(l) ? 'e' : /warn|not proven|unreadable|skipp/i.test(l) ? 'w' : /^[<>]/.test(l) ? 'k' : /proven|repaired|finished|saved/i.test(l) ? 'g' : '';
+      return c ? `<span class="${c}">${esc(l)}</span>` : esc(l); }).join('\n') || '<span class="muted">Nothing yet: what the station does shows up here.</span>';
+    if (atEnd) pre.scrollTop = pre.scrollHeight;
+  }
+  $('#logcount').textContent = lg.length ? `${lg.length} line${lg.length === 1 ? '' : 's'}` : '';
   // a newly inserted disc: forget the last disc's details and identify it, once. The app counts inserts, so a
   // scratched disc that drops out and comes back while the drive retries is not identified again.
   const key = d.insert || 0;
@@ -972,7 +1018,8 @@ $('#b-eject').onclick = () => run('eject');
 $('#b-finish').onclick = () => { const f = form(); if (!f.package) return toast('Enter the folder name of the game to close.'); run('finish', {}); };
 $('#b-finishnow').onclick = async () => { if (!confirm('Stop retrying the damaged spots and save the image now? Everything proven so far is kept; the damaged sectors stay marked so Repair can fill them later.')) return; try { await api('/api/finish_now', {}); toast('Finishing: saving what is proven'); } catch (e) { toast(e.message); } };
 $('#b-cancel').onclick = async () => { if (!confirm('Stop the current task? Nothing is marked as saved.')) return; await api('/api/cancel', {}); toast('Stopping…'); try { S = await api('/api/state'); render(S); } catch (e) { } };
-$('#logbox').addEventListener('toggle', e => e.target.querySelector('summary').firstChild.textContent = e.target.open ? '▾ Activity log ' : '▸ Activity log ');
+try { $('#howbox').open = localStorage.getItem('howOpen') === '1'; } catch (e) {}
+$('#howbox').addEventListener('toggle', e => { try { localStorage.setItem('howOpen', e.target.open ? '1' : '0'); } catch (x) {} });
 
 /* library */
 let LIB = [];
