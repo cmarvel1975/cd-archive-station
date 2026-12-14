@@ -1,34 +1,45 @@
-# DVD ripping and damaged-disc recovery research
+# DVD Read Recovery and Archive Integrity Notes
 
-## Reference reviewed
-- Repository: https://github.com/sjpotter/dvdripper
-- Default branch: `master`
-- Project description: extract CSS from a DVD.
-- Reviewed `README.md`, `DVDRipper.cpp`, `DVDRipper.h`, and `main.cpp`.
-- The reference is a 2012 C++ implementation built around libcdio/libdvdcss and POSIX-style file/device operations.
+## Purpose
 
-## What the reference actually does
-The project assumes an ISO image. It opens the image as an ISO9660 filesystem, locates files under `/video_ts/`, maps VOB file extents to logical sector ranges, and uses libdvdcss calls to locate keys and decrypt sectors in place. The write path opens the image read/write and modifies it. It is not a Windows-ready drop-in library or a general DVD title/main-feature detector.
+These notes capture DVD-specific lessons relevant to reliable optical-media preservation. They focus on read-only source handling, sector-aware recovery, archive integrity, and DVD-Video structure. They do not claim that the current application implements every recommendation below.
 
-## Safe lessons for CD Archive Station
-1. Keep physical-disc reading, image recovery, filesystem extraction, title selection, and video encoding as separate stages.
-2. Use sector/extent-aware diagnostics rather than treating a DVD as an undifferentiated video file.
-3. Preserve a persistent recovery record for each read attempt: source file, offset/sector, retry count, read outcome, and whether data was recovered or substituted.
-4. Do not silently interpret an image with unreadable sectors as a clean copy. A damaged/partial result must be marked clearly and excluded from a clean-archive claim.
-5. Parse DVD-Video structure (IFO title/chapter/program-chain metadata) when choosing the main feature. VOB byte size alone is not sufficient.
-6. Keep the source disc/image immutable. Perform extraction and encoding from a retained working copy.
+## Preservation workflow
 
-## Explicit non-adoption
-Do not port the reference's CSS decryption or in-place ISO modification into CD Archive Station. The current movie workflow intentionally detects CSS and stops; preserve that boundary. The reference README explains that it decrypts scrambled sectors in place, which is materially different from a read-only archive operation.
+Keep these operations separate so each can be tested and reported independently:
+
+1. Physical-disc reading.
+2. Sector/image recovery.
+3. Filesystem and DVD-Video structure inspection.
+4. Title, chapter, and stream selection.
+5. Access-copy encoding.
+6. Integrity verification and reporting.
+
+Treat the source disc and preservation master as immutable. Perform extraction, repair, and encoding against retained working copies.
+
+## Sector-aware recovery
+
+A DVD should not be treated as one undifferentiated video file. Recovery diagnostics should identify the source file, byte offset or sector range, retry count, read outcome, and whether data was recovered or substituted.
+
+Do not silently interpret an image with unreadable sectors as a clean copy. A damaged or partial result must be marked clearly and excluded from a clean-archive claim.
+
+## DVD-Video structure
+
+Parse DVD-Video IFO metadata for title, chapter, program-chain, duration, and stream relationships when selecting the main feature. VOB byte size alone is not sufficient evidence that a title set is the main feature.
+
+Preserve the original VIDEO_TS structure and its readable IFO, BUP, and VOB files. Keep menus and navigation in the preservation master. A flat MP4/MKV access copy does not reproduce the original DVD navigation experience.
 
 ## Current CD Archive Station gaps identified
+
 - `src/movies.py::copy_file` currently copies in 1 MiB chunks; after a failed/short chunk read it retries individual 2048-byte sectors three times, fills still-unreadable sectors with zero bytes, and returns only an aggregate bad-sector count.
 - There is no per-sector recovery sidecar or structured map in the movie archive.
 - The current DVD scan groups `VTS_nn_[1-9].VOB` by title set; the default feature choice still uses aggregate VOB size, not IFO title/chapter metadata.
 - The movie-copy recovery path should explicitly distinguish fully readable originals from originals containing substituted sectors before encoding or presenting the archive as verified.
 
 ## Proposed next implementation slice
+
 Implement a safe read-recovery manifest for movie originals:
+
 - Record each file's expected size and SHA-256 after copy.
 - Record every failed read range / sector, retry count, and substitution decision in JSONL.
 - Include per-file bad-sector counts and an overall integrity status in `movie.json`.
@@ -37,4 +48,5 @@ Implement a safe read-recovery manifest for movie originals:
 - Keep this separate from main-feature detection and FFmpeg stream-selection work so each can be tested independently.
 
 ## Validation
-Source comparison only. No Windows optical-drive tests, real scratched-disc recovery, or DVD playback/encode validation was performed as part of this research.
+
+Source review only. No Windows optical-drive tests, real damaged-disc recovery, or DVD playback/encode validation was performed as part of this research.
