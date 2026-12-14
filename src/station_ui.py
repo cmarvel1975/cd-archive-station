@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.6.1"
+APP_VERSION = "0.6.2"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -151,13 +151,19 @@ class DriveWatch(threading.Thread):
     def run(self):
         old = ctypes.windll.kernel32.SetErrorMode(1)   # no "insert a disk" pop-ups
         while True:
-            letter = cfg().get("drive", "D:")
+            c = cfg()
+            letter = c.get("drive", "D:")
+            cds = self.cd_drives()
+            if cds and letter.upper() not in cds:
+                # the saved letter is not a CD/DVD drive (fresh install guessed, or the USB drive got a new letter)
+                letter = c["drive"] = cds[0]
+                save_cfg(c)
             res = {}
             t = threading.Thread(target=lambda: res.update(self.probe(letter)), daemon=True)
             t.start()
             t.join(8)                                   # a struggling drive can hang this call
             st = res or {"ready": False, "label": "", "fs": "", "serial": "", "size": 0, "busy": True}
-            st.update(letter=letter, drives=self.cd_drives())
+            st.update(letter=letter, drives=cds)
             self.state = st
             time.sleep(2)
 

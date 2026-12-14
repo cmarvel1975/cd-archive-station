@@ -19,6 +19,7 @@ def main():
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for f in APP_FILES:
             z.write(os.path.join(ROOT, "src", f), f)
+        z.write(os.path.join(ROOT, "installer", "cdarchive.ico"), "cdarchive.ico")
         z.writestr("VERSION", version + "\n")
     data = buf.getvalue()
     tpl = open(os.path.join(ROOT, "installer", "Install-CDArchiveStation.template.ps1"), encoding="utf-8").read()

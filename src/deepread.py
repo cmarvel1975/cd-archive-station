@@ -331,6 +331,9 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
     with Drive(drive) as d:
         info = d.inquiry()
         info.update(d.caps())
+        if not info.get("c2_pointers", True):
+            d.use_c2, d.c2_checked = False, True
+            res["notes"].append("this drive reports no C2 error pointers: sectors are proven by EDC alone")
         toc = d.toc()
         cap = d.capacity()
         sessions = d.sessions()

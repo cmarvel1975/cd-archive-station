@@ -5,6 +5,15 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.6.2] - 2026-12-14
+
+Ready for testers on other PCs.
+
+### Fixed
+- 💿 **Any CD drive works.** If a drive refuses C2 error pointers, the deep read carries on with plain raw reads, and every sector is still proven by its checksum. If a drive or PC refuses direct raw reads altogether, the read switches to standard reads automatically instead of stopping.
+- 🐍 **Python on PCs without winget.** Setup falls back to the official python.org installer (3.12.10, per user, no admin). It only runs it if the file is signed by the Python Software Foundation.
+- 🎨 The desktop and Start menu shortcuts use the new app icon.
+
 ## [0.6.1] - 2026-12-14
 
 ### Fixed

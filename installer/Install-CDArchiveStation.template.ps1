@@ -2,7 +2,7 @@
   CD Archive Station installer  (v__VERSION__)
 
   Installs the app for the current Windows user:
-    - checks for Python 3.8+ (installs Python 3.12 for this user through winget if none is found)
+    - checks for Python 3.8+ (installs Python 3.12 for this user through winget, or from python.org with a signature check, if none is found)
     - unpacks the app into -InstallDir (existing files are backed up first; config.json is kept)
     - downloads redumper __REDUMPER_TAG__ from its official GitHub release and checks its SHA-256
       against the digest GitHub publishes for that file
@@ -50,8 +50,24 @@ function Find-Python {
 $py = Find-Python
 if (-not $py) {
     Note 'No Python 3.8+ found; installing Python 3.12 for this user (winget)'
-    winget install -e --id Python.Python.3.12 --scope user --silent --accept-package-agreements --accept-source-agreements | Out-Null
-    $py = Find-Python
+    if (Get-Command winget -EA 0) {
+        winget install -e --id Python.Python.3.12 --scope user --silent --accept-package-agreements --accept-source-agreements | Out-Null
+        $py = Find-Python
+    }
+    if (-not $py) {
+        # No winget (older Windows 10) or it failed: the official python.org installer, per user, no admin.
+        Note 'winget not available or failed; downloading Python 3.12.10 from python.org'
+        $pyExe = Join-Path $env:TEMP 'python-3.12.10-amd64.exe'
+        Invoke-WebRequest 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile $pyExe -UseBasicParsing
+        $sig = Get-AuthenticodeSignature $pyExe
+        if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Python Software Foundation') {
+            Fail "the Python download is not signed by the Python Software Foundation ($($sig.Status)); not running it"
+        }
+        Note "signature OK: $($sig.SignerCertificate.Subject)"
+        $proc = Start-Process $pyExe -ArgumentList '/quiet InstallAllUsers=0 PrependPath=1 Include_test=0 Include_launcher=0' -Wait -PassThru
+        Note "python.org installer exit code $($proc.ExitCode)"
+        $py = Find-Python
+    }
     if (-not $py) { Fail 'Python could not be installed. Install Python 3.12 from python.org, then run this installer again.' }
 }
 Note "using $py ($(& $py --version 2>&1))"
@@ -119,7 +135,13 @@ if ($Drive) { $cfg.drive = $Drive.TrimEnd('\') }
 elseif (-not $cfg.drive -or -not ($drives | Where-Object Drive -eq $cfg.drive)) {
     $pick = $drives | Where-Object MediaLoaded | Select-Object -First 1
     if (-not $pick) { $pick = $drives | Select-Object -First 1 }
-    if ($pick) { $cfg.drive = $pick.Drive } else { $cfg.drive = 'D:'; Note 'no CD/DVD drive found right now; set the drive letter later in config.json' }
+    if ($pick) { $cfg.drive = $pick.Drive }
+    else {
+        # WMI can time out while a drive is busy; Windows' own drive list always knows the CD/DVD letters
+        $cd = [IO.DriveInfo]::GetDrives() | Where-Object DriveType -eq 'CDRom' | Select-Object -First 1
+        if ($cd) { $cfg.drive = $cd.Name.TrimEnd('\') }
+        else { $cfg.drive = 'D:'; Note 'no CD/DVD drive found right now; the app picks one when it is plugged in' }
+    }
 }
 $cfg.python = $py
 $cfg.redumper = $redumper.FullName
@@ -153,14 +175,15 @@ else { Note "none of concern ($(@($uf) -join ', '))" }
 # 7. Shortcuts -------------------------------------------------------------------------------
 if (-not $NoShortcuts) {
     Step 'Shortcuts'
-    Add-Type -AssemblyName System.Drawing
-    $ico = Join-Path $InstallDir 'cdarchive.ico'
-    $bmp = New-Object Drawing.Bitmap 64, 64
-    $g = [Drawing.Graphics]::FromImage($bmp); $g.SmoothingMode = 'AntiAlias'; $g.Clear([Drawing.Color]::Transparent)
-    $br = New-Object Drawing.Drawing2D.LinearGradientBrush((New-Object Drawing.Rectangle 2, 2, 60, 60), [Drawing.Color]::FromArgb(79, 140, 255), [Drawing.Color]::FromArgb(139, 92, 246), 45)
-    $g.FillEllipse($br, 2, 2, 60, 60); $g.FillEllipse([Drawing.Brushes]::White, 24, 24, 16, 16)
-    $g.DrawEllipse((New-Object Drawing.Pen ([Drawing.Color]::FromArgb(140, 255, 255, 255)), 2), 12, 12, 40, 40); $g.Dispose()
-    $icon = [Drawing.Icon]::FromHandle($bmp.GetHicon()); $fs = [IO.File]::Create($ico); $icon.Save($fs); $fs.Close()
+    $ico = Join-Path $InstallDir 'cdarchive.ico'      # shipped in the payload (the app icon)
+    if (-not (Test-Path $ico)) {
+        Add-Type -AssemblyName System.Drawing
+        $bmp = New-Object Drawing.Bitmap 64, 64
+        $g = [Drawing.Graphics]::FromImage($bmp); $g.SmoothingMode = 'AntiAlias'; $g.Clear([Drawing.Color]::Transparent)
+        $br = New-Object Drawing.Drawing2D.LinearGradientBrush((New-Object Drawing.Rectangle 2, 2, 60, 60), [Drawing.Color]::FromArgb(79, 140, 255), [Drawing.Color]::FromArgb(139, 92, 246), 45)
+        $g.FillEllipse($br, 2, 2, 60, 60); $g.FillEllipse([Drawing.Brushes]::White, 24, 24, 16, 16); $g.Dispose()
+        $icon = [Drawing.Icon]::FromHandle($bmp.GetHicon()); $fs = [IO.File]::Create($ico); $icon.Save($fs); $fs.Close()
+    }
     $ws = New-Object -ComObject WScript.Shell
     foreach ($lnk in @(([Environment]::GetFolderPath('Desktop') + '\CD Archive Station.lnk'), ([Environment]::GetFolderPath('Programs') + '\CD Archive Station.lnk'))) {
         $pyw = Join-Path (Split-Path $py -Parent) 'pythonw.exe'
