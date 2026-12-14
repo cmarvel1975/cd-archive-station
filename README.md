@@ -4,7 +4,7 @@
 
 **Bit-perfect, verified archiving of PC game and software CDs, one package at a time.**
 
-![version](https://img.shields.io/badge/version-0.6.5-4F8CFF) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-deep%20read%20%2B%20redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E)
+![version](https://img.shields.io/badge/version-0.6.6-4F8CFF) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-deep%20read%20%2B%20redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E)
 
 </div>
 

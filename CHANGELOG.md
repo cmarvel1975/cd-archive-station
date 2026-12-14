@@ -5,6 +5,11 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.6.6] - 2026-12-14
+
+### Fixed
+- 🎨 Mount & Play: the *Install the missing ones* button now sits on its own line with its note underneath, instead of the note squeezing in beside it. *Add a downloaded game* uses the same labelled fields as the rest of the app. Every page was checked at three window sizes in both themes for anything that overlaps, sticks out of its box or cuts off text.
+
 ## [0.6.5] - 2026-12-14
 
 ### Added
