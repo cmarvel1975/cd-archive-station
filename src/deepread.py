@@ -37,6 +37,12 @@ CHUNK = 24
 MARGIN = 12          # audio sectors read before/after the audio area, for offset correction
 
 GOOD, RECOVERED, BAD, TODO = 1, 2, 3, 0
+PROTECTED, SKIPPED = 4, 5     # copy-protection area: read and unreadable / predicted unreadable, not read
+
+# Drive time allowed for copy-protection areas, per plan. Their unreadable sectors are made that way on
+# purpose; every failed read costs the drive ~10 s of internal retries, so they are never re-read in rounds.
+AREA_BUDGET = {"quick": 180, "deep": 720, "max": 3600}
+AREA_MIN = 64                 # unallocated stretch (sectors) treated as a protection area
 
 PLANS = {
     # (speed x or None = max, tries per sector in this round)
@@ -64,7 +70,7 @@ class Map:
     def __init__(self, label, start, count, unit):
         self.label, self.start, self.count, self.unit = label, start, count, unit
         self.done = 0
-        self.bad, self.rec = set(), set()
+        self.bad, self.rec, self.prot = set(), set(), set()
         self.t0 = time.time()
         self.last = 0
         self.phase = ""
@@ -84,7 +90,9 @@ class Map:
                 json.dump({"label": self.label, "start": self.start, "count": self.count, "done": self.done,
                            "bad": sorted(b - self.start for b in self.bad)[:3000],
                            "rec": sorted(r - self.start for r in self.rec)[:3000],
-                           "bad_total": len(self.bad), "rec_total": len(self.rec), "phase": self.phase,
+                           "prot": _ranges(self.prot, self.start),
+                           "bad_total": len(self.bad), "rec_total": len(self.rec), "prot_total": len(self.prot),
+                           "phase": self.phase,
                            "speed": self.speed_label,
                            "mbps": round(self.done * self.unit / el / 1048576, 3), "t": now}, f)
             os.replace(tmp, MAP_FILE)
@@ -92,14 +100,111 @@ class Map:
             pass
 
 
+def _ranges(lbas, start):
+    """[[first, last], ...] offsets from start: a protection area has thousands of sectors, ranges stay small."""
+    out = []
+    for x in sorted(lbas):
+        x -= start
+        if out and out[-1][1] == x - 1:
+            out[-1][1] = x
+        else:
+            out.append([x, x])
+    return out[:3000]
+
+
+# ---------------------------------------------------------------- copy protection
+# File names that only these protection systems put on a disc. Only the name is reported; nothing on the
+# disc is changed or worked around: the reader just stops spending hours on sectors made unreadable on purpose.
+MARKERS = [
+    ("SafeDisc", {"00000001.TMP", "00000002.TMP", "SECDRV.SYS", "DRVMGT.DLL", "CLCD16.DLL", "CLCD32.DLL",
+                  "CLOKSPL.EXE", "DPLAYERX.DLL"}, (".ICD",), True),
+    ("LaserLock", set(), ("LASERLOK",), True),
+    ("SecuROM", {"CMS16.DLL", "CMS_95.DLL", "CMS32_95.DLL", "CMS_NT.DLL", "CMS32_NT.DLL"}, (), False),
+]
+
+
+class _DriveImage:
+    """iso9660-style sector reader straight from the drive (READ(10)), with a small cache."""
+
+    def __init__(self, d, count):
+        self.d, self.count, self.cache = d, count, {}
+
+    def sector(self, lba):
+        if lba not in self.cache:
+            self.cache[lba] = self.d.read_user(lba, 1)
+        return self.cache[lba]
+
+    def read(self, lba, size):
+        n = (size + 2047) // 2048
+        if n > 1 and any(lba + i not in self.cache for i in range(n)):
+            for i0 in range(0, n, 32):
+                k = min(32, n - i0)
+                blob = self.d.read_user(lba + i0, k)
+                for j in range(k):
+                    self.cache[lba + i0 + j] = blob[j * 2048:(j + 1) * 2048]
+        return b"".join(self.sector(lba + i) for i in range(n))[:size]
+
+
+def detect_protection(d, count):
+    """Look at the disc's file names for copy-protection markers. For SafeDisc and LaserLock, every
+    unallocated stretch of AREA_MIN+ sectors (outside every file, folder and file-system table) is returned
+    as a protection area: that is where those systems put their unreadable sectors.
+    Returns None for an unprotected disc, else {"name", "markers", "areas": [[first, end), ...]}."""
+    import iso9660
+    img = _DriveImage(d, count)
+    entries = iso9660.walk(img)
+    if not entries:
+        return None
+    names = {e["path"].rsplit("\\", 1)[-1].upper(): e for e in entries if not e["dir"]}
+    dirs = {e["path"].rsplit("\\", 1)[-1].upper() for e in entries if e["dir"]}
+    found, gaps = [], False
+    for name, exact, parts, has_areas in MARKERS:
+        hits = sorted(n for n in names if n in exact or any(p in n for p in parts))
+        hits += sorted(n + "\\" for n in dirs if any(p in n for p in parts))
+        if hits:
+            found.append((name, hits))
+            gaps = gaps or has_areas
+    if not found:
+        return None
+    areas = []
+    if gaps:
+        used = [(0, 18)]
+        pv = img.sector(16)
+        tsize = (int.from_bytes(pv[132:136], "little") + 2047) // 2048
+        for off, order in ((140, "little"), (144, "little"), (148, "big"), (152, "big")):
+            t = int.from_bytes(pv[off:off + 4], order)
+            if t:
+                used.append((t, t + max(tsize, 1)))
+        for lba in range(17, 32):          # further volume descriptors (Joliet etc.) up to the terminator
+            v = img.sector(lba)
+            if v[1:6] != b"CD001":
+                break
+            used.append((lba, lba + 1))
+            if v[0] == 255:
+                break
+        used += [(e["lba"], e["lba"] + max(e["sectors"], 1)) for e in entries]
+        used.sort()
+        pos = 0
+        for a, b in used:
+            if a - pos >= AREA_MIN:
+                areas.append([pos, min(a, count)])
+            pos = max(pos, b)
+        if count - pos >= AREA_MIN:
+            areas.append([pos, count])
+        areas = [x for x in areas if x[0] < count and x[1] > x[0]]
+    return {"name": " + ".join(n for n, _ in found), "markers": [h for _, hs in found for h in hs][:20],
+            "areas": areas}
+
+
 def _placeholder(lba, mode):
     return rawgen.sector_ref(lba, bytes(2048)) if mode != 2 else (cdsector.SYNC + cdsector.msf_header(lba) + b"\x02" + bytes(RAW - 16))
 
 
 class DataReader:
-    def __init__(self, d, start, count, out, say, plan, total_sectors, budget_s=None):
+    def __init__(self, d, start, count, out, say, plan, total_sectors, budget_s=None, areas=()):
         self.d, self.start, self.count, self.out, self.say = d, start, count, out, say
         self.plan, self.total, self.budget = plan, total_sectors, budget_s
+        self.areas = sorted((max(a, start), min(b, start + count)) for a, b in areas if b > start and a < start + count)
         self.status = bytearray(count)
         self.sec = {}            # lba -> cdsector.Sector for every sector that was ever in doubt
         self.mode = None
@@ -151,7 +256,21 @@ class DataReader:
                 self._write(lba, s.best if s.best else _placeholder(lba, self.mode or 1))
                 log("bad", lba=lba, reads=len(s.reads), c2=c2_count(it[1]) if it and it[1] else None)
 
+    def _next_area(self, lba):
+        for a, b in self.areas:
+            if b > lba:
+                return a, b
+        return None
+
+    def _progress(self, lba, extra=""):
+        start, count = self.start, self.count
+        el = max(time.time() - self.map.t0, 0.001)
+        self.say(f"Data track, reading {100 * (lba - start) // count}%: sector {lba - start:,} of {count:,}, "
+                 f"{(lba - start) * 2048 / el / 1048576:.2f} MB/s, {len(self.map.bad)} not proven yet, "
+                 f"{len(self.map.rec)} repaired{extra}")
+
     def first_pass(self):
+        """Every sector outside the copy-protection areas (those are read last, by read_areas)."""
         d, start, count = self.d, self.start, self.count
         d.set_speed(None)
         self.map.phase = "Reading every sector (raw + C2 error flags)"
@@ -159,19 +278,34 @@ class DataReader:
         lba = start
         t_last = time.time()
         while lba < start + count:
-            n = min(CHUNK, start + count - lba)
+            area = self._next_area(lba)
+            if area and area[0] <= lba:
+                if pend:
+                    self._classify(pend_lba, pend)
+                    pend = []
+                lba = pend_lba = area[1]
+                log("area_deferred", first=area[0], end=area[1])
+                continue
+            n = min(CHUNK, start + count - lba, (area[0] - lba) if area else CHUNK)
             try:
                 items = d.read_cd(lba, n, c2=True)
             except ScsiError as e:
                 self._err(e)
                 log("chunk_error", lba=lba, n=n, error=str(e))
+                self._settle(e)
                 items = []
                 for k in range(n):
                     try:
                         items.append(d.read_cd(lba + k, 1, c2=True)[0])
                     except ScsiError as e2:
                         self._err(e2)
+                        self._settle(e2)
                         items.append(None)
+                    if time.time() - t_last > 3:
+                        t_last = time.time()
+                        self.map.done = lba + k + 1 - start
+                        self.map.write()
+                        self._progress(lba + k + 1, ": the drive is retrying a damaged spot")
             pend += items
             lba += n
             if len(pend) >= 480 or lba >= start + count:
@@ -182,13 +316,253 @@ class DataReader:
             self.map.write()
             if time.time() - t_last > 3 or lba >= start + count:
                 t_last = time.time()
-                el = max(time.time() - self.map.t0, 0.001)
-                self.say(f"Data track, reading {100 * (lba - start) // count}%: sector {lba - start:,} of {count:,}, "
-                         f"{(lba - start) * 2048 / el / 1048576:.2f} MB/s, {len(self.map.bad)} not proven yet, "
-                         f"{len(self.map.rec)} repaired")
+                self._progress(lba)
+        if pend:
+            self._classify(pend_lba, pend)
         self.map.write(force=True)
         log("first_pass_done", seconds=round(time.time() - self.map.t0, 1), bad=len(self.map.bad),
             recovered=len(self.map.rec), c2_sectors=self.c2_sectors, scsi_errors=self.scsi_errors)
+
+    def _settle(self, e):
+        """After a command timeout (Windows error 121) the drive keeps retrying for a while: wait until it
+        answers again, so the next command is not refused too."""
+        if "error 121" not in str(e):
+            return
+        t0 = time.time()
+        while time.time() - t0 < 45:
+            if self.d.ready():
+                return
+            time.sleep(1)
+
+    # ------------------------------------------------------------ copy-protection areas
+    def _take(self, lba0, items):
+        """Classify sectors read in a protection area: failures are PROTECTED, never BAD (no repair rounds)."""
+        self._classify(lba0, items)
+        for k in range(len(items)):
+            x = lba0 + k
+            if self.status[x - self.start] == BAD:
+                self.status[x - self.start] = PROTECTED
+                self.map.bad.discard(x)
+                self.map.prot.add(x)
+
+    def _read(self, lba, n):
+        try:
+            return self.d.read_cd(lba, n, c2=True)
+        except ScsiError as e:
+            self._err(e)
+            self._settle(e)
+            return None
+
+    def _single(self, lba):
+        """Read one sector; True if it proved itself. A failure is marked PROTECTED."""
+        items = self._read(lba, 1)
+        self._take(lba, items or [None])
+        return self.status[lba - self.start] in (GOOD, RECOVERED)
+
+    def _skip(self, a, b):
+        for x in range(max(a, self.start), min(b, self.start + self.count)):
+            if self.status[x - self.start] == TODO:
+                self.status[x - self.start] = SKIPPED
+                self.map.prot.add(x)
+                self._write(x, _placeholder(x, self.mode or 1))
+
+    def _run_end(self, s, b, hint, deadline):
+        """s is unreadable: find the first readable sector after the run that starts at s (or b).
+        Probes few sectors (each failure costs ~10 s): the expected run length first, else doubling steps,
+        then a binary search. Sectors inside the run that were not probed are SKIPPED."""
+        lo, hi = s, None
+        steps = ([hint, hint + 1, hint + 2] if hint else []) + [2 ** k for k in range(0, 12)]
+        for off in steps:
+            x = s + off
+            if x <= lo:
+                continue
+            if x >= b:
+                hi = b
+                break
+            if time.time() > deadline:
+                break
+            if self._single(x):
+                hi = x
+                break
+            lo = x
+        if hi is None:
+            hi = min(lo + 1, b)
+        while hi - lo > 1 and time.time() <= deadline:
+            mid = (lo + hi) // 2
+            if self._single(mid):
+                hi = mid
+            else:
+                lo = mid
+        self._skip(s, hi)
+        return hi
+
+    def read_area(self, a, b, deadline):
+        """Read a copy-protection area. Its unreadable sectors come in runs that repeat at a fixed distance
+        (SafeDisc 2: ~10-15 bad sectors every ~40). The first runs are measured with single reads; after
+        that the reader predicts each run (a straight-line fit of every run start it measured), skips it,
+        and reads only the readable stretch between runs, in full chunks. Real discs are not exact, so the
+        skip covers the longest run seen plus the largest drift seen; a wrong prediction falls back to
+        single reads, and that measurement improves the fit."""
+        st, S = self.status, self.start
+        pts, runs = [], []             # (cycle, measured run start), measured run lengths
+        fit = None                     # (first start, period) once two runs a period apart are known
+        jit = 0                        # how much earlier than predicted a run has started (at most 3)
+        late = 0                       # how much later than predicted a run has ended (at most 3)
+        cyc = 0                        # cycle number of the last run (measured or skipped)
+        failed_once = False
+        lba = a
+        t_last = 0
+
+        def refit():
+            n = len(pts)
+            mm = sum(m for m, _ in pts) / n
+            ms = sum(x for _, x in pts) / n
+            var = sum((m - mm) ** 2 for m, _ in pts)
+            per = sum((m - mm) * (x - ms) for m, x in pts) / var
+            return ms - per * mm, per
+
+        def learn(s, e):
+            nonlocal fit, cyc, pts
+            runs.append(e - s)
+            if fit:
+                m = round((s - fit[0]) / fit[1])
+                if m > cyc - 1 and abs(s - (fit[0] + m * fit[1])) <= 3:
+                    pts.append((m, s))
+                    fit, cyc = refit(), m
+                    return
+            elif pts and max(runs) + 1 <= s - pts[-1][1] <= 4 * CHUNK:
+                pts.append((pts[-1][0] + 1, s))
+                fit, cyc = refit(), pts[-1][0]
+                log("area_pattern", at=s, run=e - s, period=round(fit[1], 2))
+                return
+            pts, fit, cyc = [(0, s)], None, 0      # first run, or the pattern changed: measure again
+
+        while lba < b and time.time() <= deadline:
+            if st[lba - S] != TODO:
+                lba += 1
+                continue
+            if time.time() - t_last > 3:
+                t_last = time.time()
+                self.map.done = lba - S
+                self.map.write()
+                self.say(f"Copy protection area: sector {lba - S:,} ({100 * (lba - a) // max(b - a, 1)}% of the area), "
+                         f"{len(self.map.prot):,} unreadable on purpose, skipped")
+            if fit is None:
+                if not failed_once:
+                    n = min(CHUNK, b - lba)
+                    items = self._read(lba, n)
+                    if items:
+                        self._take(lba, items)
+                        lba += n
+                        continue
+                    failed_once = True
+                if self._single(lba):
+                    lba += 1
+                    continue
+                e = self._run_end(lba, b, max(runs[-3:]) if runs else None, deadline)
+                learn(lba, e)
+                lba = e
+                continue
+            rmax = max(runs[-8:])
+            nxt = round(fit[0] + (cyc + 1) * fit[1])
+            if nxt < lba - rmax:                 # already past it (a long run): next cycle
+                cyc += 1
+                continue
+            stop = min(nxt - jit, b)
+            fail = None
+            while lba < stop and time.time() <= deadline:
+                n = min(CHUNK, stop - lba)
+                items = self._read(lba, n)
+                if items:
+                    self._take(lba, items)
+                    lba += n
+                    continue
+                for x in range(lba, lba + n):
+                    if not self._single(x):
+                        fail = x
+                        break
+                lba = fail if fail is not None else lba + n
+                break
+            if time.time() > deadline:
+                break
+            if fail is not None:                # a run came earlier than predicted
+                if nxt - fail <= 3:
+                    jit = max(jit, nxt - fail)
+                e = self._run_end(fail, b, rmax, deadline)
+                learn(fail, e)
+                lba = e
+                continue
+            if lba < stop:
+                continue
+            if stop >= b:
+                break
+            # skip the predicted run, then make sure the sector after it reads
+            s0, e = stop, min(nxt + rmax + late, b)
+            longer = 0
+            while e < b and time.time() <= deadline and st[e - S] == TODO and not self._single(e):
+                e += 1
+                longer += 1
+            if longer:
+                late = min(max(late, longer), 3)
+                if longer > 4:                  # far longer than predicted: measure again from here
+                    fit, pts = None, []
+            self._skip(s0, e)
+            cyc += 1
+            lba = e
+        if lba < b:
+            self.notes.append(f"copy protection area {a}-{b - 1}: time limit reached, the rest was not read")
+            log("area_budget_reached", lba=lba, end=b)
+            self._skip(lba, b)
+
+    def _verify_skipped(self, deadline):
+        """With time left, check skipped runs from the end backwards: if the middle sector of one reads,
+        the pattern did not hold there and the run is read sector by sector. Stops after 3 runs in a row
+        that really are unreadable."""
+        S, st = self.start, self.status
+        runs, x = [], 0
+        while x < len(st):
+            if st[x] == SKIPPED:
+                y = x
+                while y < len(st) and st[y] == SKIPPED:
+                    y += 1
+                if y - x <= 4 * CHUNK:
+                    runs.append((S + x, S + y))
+                x = y
+            else:
+                x += 1
+        misses = 0
+        for a, b in reversed(runs):
+            if misses >= 3 or time.time() > deadline:
+                break
+            mid = (a + b) // 2
+            st[mid - S] = TODO
+            self.map.prot.discard(mid)
+            if not self._single(mid):
+                misses += 1
+                continue
+            misses = 0
+            for y in range(a, b):
+                if time.time() > deadline:
+                    break
+                if st[y - S] == SKIPPED:
+                    st[y - S] = TODO
+                    self.map.prot.discard(y)
+                    self._single(y)
+
+    def read_areas(self, budget_s):
+        if not self.areas:
+            return
+        t0 = time.time()
+        deadline = t0 + budget_s
+        self.map.phase = "Copy protection area: reading what can be read, skipping what is unreadable on purpose"
+        self.d.set_speed(None)
+        for a, b in self.areas:
+            self.read_area(a, b, deadline)
+        self._verify_skipped(deadline)
+        self.map.done = self.count
+        self.map.write(force=True)
+        log("areas_done", seconds=round(time.time() - t0, 1), unreadable=self.status.count(PROTECTED),
+            skipped=self.status.count(SKIPPED))
 
     def _try(self, lba, attempt, speed_label):
         d = self.d
@@ -362,12 +736,30 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
 
         # ---------------------------------------------------------------- data track
         data_count = starts[1] if len(tr) > 1 else leadout
+        prot = None
+        try:
+            say("Looking for copy protection")
+            prot = detect_protection(d, data_count)
+        except Exception as e:      # an unreadable file system is not a reason to stop: read everything
+            log("protection_check_failed", error=repr(e))
+        if prot:
+            log("protection", **prot)
+            res["notes"].append(f"copy protection found: {prot['name']} ({', '.join(prot['markers'][:6])})")
+        areas = prot["areas"] if prot else []
         bin1 = os.path.join(ddir, names[0])
         with open(bin1, "x+b") as out:
             r = DataReader(d, 0, data_count, out, say, PLANS.get(plan, PLANS["deep"]), leadout,
-                           budget_s=budget_min * 60 if budget_min else None)
-            global MAP
+                           budget_s=budget_min * 60 if budget_min else None, areas=areas)
             r.first_pass()
+            if areas:
+                ta = time.time()
+                r.read_areas(AREA_BUDGET.get(plan, AREA_BUDGET["deep"]))
+                st_ = r.status
+                inside = [x for a_, b_ in r.areas for x in range(a_, b_)]
+                prot.update(unreadable=sum(1 for x in inside if st_[x] == PROTECTED),
+                            not_read=sum(1 for x in inside if st_[x] == SKIPPED),
+                            read=sum(1 for x in inside if st_[x] in (GOOD, RECOVERED)),
+                            sectors=len(inside), seconds=round(time.time() - ta, 1))
             if r.map.bad:
                 say(f"{len(r.map.bad)} sector(s) not proven after the first read; starting repair rounds")
                 r.recover()
@@ -496,6 +888,9 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
         res["redump_exact"] = all(best[1])
     res["seconds"] = round(time.time() - t_start, 1)
     data_ok = not bad
+    if prot:
+        res["protection"] = prot
+    prot_left = bool(prot and (prot.get("unreadable") or prot.get("not_read")))
     audio_ok = all(t["passes_agree"] and not t["bad_count"] and not t.get("c2_left") for t in res["tracks"] if t["kind"] == "audio") or audio_proven
-    res["verified"] = bool(res.get("redump_exact")) or (data_ok and audio_ok and not res["mismatch"])
+    res["verified"] = bool(res.get("redump_exact")) or (data_ok and audio_ok and not res["mismatch"] and not prot_left)
     return res

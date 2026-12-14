@@ -817,7 +817,7 @@ def movie_op(d):
 
 
 # ---------------------------------------------------------------- library sharing (share.py)
-SHAREABLE = ("VERIFIED", "REPAIRED")
+SHAREABLE = ("VERIFIED", "REPAIRED", "PROTECTED")
 
 
 def _files_complete(txt):
@@ -828,7 +828,7 @@ def _files_complete(txt):
 
 def share_catalogue(hidden=None):
     """Only finished work is offered to guests: a game must be closed ("Close game") and each disc
-    shown must be VERIFIED or REPAIRED; movies only once every MP4 in movie.json exists.
+    shown must be VERIFIED, REPAIRED or PROTECTED (every file proven); movies only once every MP4 in movie.json exists.
     hidden (a list) collects what was left out and why, for the owner's Sharing page."""
     import artwork
     out = []
