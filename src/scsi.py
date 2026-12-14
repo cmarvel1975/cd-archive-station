@@ -258,10 +258,10 @@ class Drive:
             raise ScsiError("short read")
         return [(d[i * per:i * per + RAW], d[i * per + RAW:(i + 1) * per] if c2 else None) for i in range(count)]
 
-    def read_user(self, lba, count):
+    def read_user(self, lba, count, timeout=60):
         """READ(10): 2048-byte user data sectors (any data sector, also past the file system)."""
         return self.cmd([0x28, 0, (lba >> 24) & 255, (lba >> 16) & 255, (lba >> 8) & 255, lba & 255, 0,
-                         (count >> 8) & 255, count & 255, 0], count * 2048, timeout=60)
+                         (count >> 8) & 255, count & 255, 0], count * 2048, timeout=timeout)
 
     def bust_cache(self, lba, total):
         """Read one sector far away so the next read comes from the disc, not the drive's memory."""

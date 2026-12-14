@@ -543,6 +543,13 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
         <p class="muted" style="font-size:14px;margin-top:16px">Deep read works on any drive that answers READ CD with C2 pointers (almost every drive since 2000, including the LG GT50N). redumper needs a drive with scrambled reads (Plextor, some ASUS / LG desktop drives).</p>
       </div>
       <div class="card glass" style="max-width:820px;margin-top:16px">
+        <h2>Virus check</h2>
+        <div class="fone"><label class="f" for="c-vt">VirusTotal API key <span class="muted" id="vt-state" style="font-weight:400"></span></label>
+          <div style="display:flex;gap:10px"><input class="in" id="c-vt" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key from virustotal.com → your name → API key" style="flex:1">
+          <button class="btn" id="c-vtsave">Save key</button><button class="btn danger" id="c-vtdel">Remove</button></div></div>
+        <p class="muted" style="font-size:14px;margin:0">Used to check files downloaded to repair a disc: their fingerprint (SHA-256) is looked up on VirusTotal before they are used. Only the fingerprint is sent, never the file. The key stays on this PC, encrypted for your Windows account, and is never shown again.</p>
+      </div>
+      <div class="card glass" style="max-width:820px;margin-top:16px">
         <h2>Updates <span class="sub" id="u-ver"></span></h2>
         <div class="fone"><label class="f" for="c-tok">GitHub token (optional) <span class="muted" id="u-tokstate" style="font-weight:400"></span></label>
           <div style="display:flex;gap:10px"><input class="in" id="c-tok" type="password" autocomplete="off" spellcheck="false" placeholder="Only needed for a private repo: read-only token (github_pat_…)" style="flex:1">
@@ -773,7 +780,7 @@ function render(s) {
   // buttons
   ['#b-image','#b-ident','#b-salv','#b-eject','#b-finish'].forEach(b => $(b).disabled = run);
   renderSet(s.game_set);
-  $('#b-cancel').style.display = run ? 'flex' : 'none';
+  $('#b-cancel').style.display = run && !job.stopping ? 'flex' : 'none';
   // status
   const p = s.progress, txt = p ? p.text : '';
   const [step, sp] = stepOf(run || (p && /^finished|^files copied/i.test(txt)) ? txt : '', job);
@@ -784,6 +791,9 @@ function render(s) {
     const mm = txt.match(/^(.*?), pass (\d) of (\d) (\d+)%/);
     if (!mm && /^data track, reading/i.test(txt)) { sub = txt; }
     else sub = mm ? `Reading the ${mm[1].toLowerCase()} · pass ${mm[2]} of ${mm[3]} · ${mm[4]}%` : (txt || 'Starting…');
+    if (job.stopping) { title = 'Stopping…'; sub = 'Waiting for the drive to finish its last read. On a scratched disc this can take up to a minute.'; }
+  } else if (job.cancelled && job.ended && Date.now() / 1000 - job.ended < 3600) {
+    title = 'Stopped'; sub = job.action === 'identify' ? 'You stopped Identify. Type the title yourself, then press Read.' : 'You stopped it. Nothing was marked as saved; the next read of this disc starts clean.';
   } else if (job.action && job.exit != null && job.ended && Date.now() / 1000 - job.ended < 3600 && job.action !== 'identify') {
     const why = jobReason(job), ok = job.exit === 0;
     title = ok ? 'Finished' : /^EXISTS/.test(why) ? 'Already saved' : 'Stopped with a problem';
@@ -869,7 +879,8 @@ function showIdent(r) {
   b.innerHTML = `<b>${esc(r.volume?.label || 'No label')}</b> · ${(r.file_count || 0).toLocaleString()} files · ${fmtB(r.content_bytes)}<br>` +
     `<span class="muted">Top level:</span> ${esc((r.top_level || []).slice(0, 10).join(', '))}` +
     (r.title_source === 'CD label' ? `<br><span class="badge b-warn">Check the title</span> Only the CD label was found: type the game's real title.`
-      : r.title_source ? `<br><span class="muted">Title from: ${esc(r.title_source)}</span>` : '');
+      : r.title_source ? `<br><span class="muted">Title from: ${esc(r.title_source)}</span>` : '') +
+    (r.partial ? `<br><span class="badge b-warn">Slow disc</span> The disc is slow to read (scratches?), so Identify only looked at part of it.` : '');
   // a fresh identify always replaces the previous disc's title and folder
   $('#f-title').value = r.suggested_title || ''; $('#f-pkg').value = r.suggested_package || ''; delete $('#f-pkg').dataset.touched;
   $('#f-disc').value = r.label_disc_hint || r.next_disc || 1; $('#f-count').value = 1;
@@ -934,8 +945,8 @@ $('#b-ident').onclick = () => { clearDisc(); identShown = 'pending'; run('identi
 $('#b-image').onclick = () => { const f = form(); if (!f.title || !f.package) return toast('Enter the title first (or press Identify).'); run('image'); };
 $('#b-salv').onclick = () => { const f = form(); if (!f.title || !f.package) return toast('Enter the title first (or press Identify).'); run('salvage'); };
 $('#b-eject').onclick = () => run('eject');
-$('#b-finish').onclick = () => { const f = form(); if (!f.package) return toast('Enter the folder name of the game to close.'); const n = prompt('How many discs does this game have?', f.disc || '1'); if (n === null) return; run('finish', {expected:n}); };
-$('#b-cancel').onclick = async () => { if (!confirm('Stop the current task? A partial image is kept but not marked complete.')) return; await api('/api/cancel', {}); toast('Stopped'); };
+$('#b-finish').onclick = () => { const f = form(); if (!f.package) return toast('Enter the folder name of the game to close.'); run('finish', {}); };
+$('#b-cancel').onclick = async () => { if (!confirm('Stop the current task? Nothing is marked as saved.')) return; await api('/api/cancel', {}); toast('Stopping…'); try { S = await api('/api/state'); render(S); } catch (e) { } };
 $('#logbox').addEventListener('toggle', e => e.target.querySelector('summary').firstChild.textContent = e.target.open ? '▾ Activity log ' : '▸ Activity log ');
 
 /* library */
@@ -1052,7 +1063,7 @@ async function openPkg(name) {
       <div><label class="f" for="dr-rp">Folder name</label><input class="in" id="dr-rp" value="${esc(p.package)}"></div></div>
       <button class="btn primary" style="margin-top:10px" onclick="runRename('${esc(name)}')">Rename</button>
     </div>
-    ${p.state === 'COMPLETE' ? '' : `<div class="verdict" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:10px 0"><span style="flex:1;min-width:220px">Still open. Close it once every disc is read: only closed games can be shared.</span><button class="btn primary" id="dr-close">Close game</button></div>`}
+    ${p.state === 'COMPLETE' ? '' : `<div class="verdict" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:10px 0"><span style="flex:1;min-width:220px">Still open: ${discs.length} of ${p.expected || discs.length} disc${(p.expected || discs.length) === 1 ? '' : 's'} read. Close it once every disc is read: only closed games can be shared.</span><button class="btn primary" id="dr-close">Close game</button></div>`}
     <div id="dr-art"></div>
     ${discs.length ? discs.map(n => discBox(name, n, infos[n], p.discs.find(d => String(+d.disc_number) === n))).join('') : '<p class="muted">No disc yet.</p>'}
     ${COPIES.map(c => (t[c] || []).length ? `<h3 style="margin:24px 0 8px;display:flex;align-items:center;gap:10px"><span class="cp ${c} on">${c}</span><span class="muted" style="font-size:13px;font-weight:400">${COPY_TXT[c]}</span>
@@ -1060,9 +1071,7 @@ async function openPkg(name) {
       <div class="tree">${treeHtml(t[c], name, c)}</div>` : '').join('')}`;
   $('#drawer').classList.add('open'); $('#scrim').classList.add('open');
   if ($('#dr-close')) $('#dr-close').onclick = async () => {
-    const n = prompt('How many discs does ' + p.title + ' have?', String(Math.max(1, discs.length)));
-    if (n === null) return;
-    try { await api('/api/run', {action:'finish', package:name, title:p.title, expected:n}); toast('Closing ' + p.title); setTimeout(async () => { await loadLibrary(); openPkg(name); }, 2500); } catch (e) { toast(e.message); }
+    try { await api('/api/run', {action:'finish', package:name, title:p.title, expected:String(p.expected || '')}); toast('Closing ' + p.title); setTimeout(async () => { await loadLibrary(); openPkg(name); }, 2500); } catch (e) { toast(e.message); }
   };
   artPanel($('#dr-art'), 'games', name, p.title, p.art);
 }
@@ -1305,7 +1314,17 @@ function fillUpdates() {
   $('#u-repo').textContent = c.update_repo || '';
   $('#u-tokstate').textContent = c.github_token_set ? '· a token is saved' : '· none saved';
   $('#c-tokdel').style.display = c.github_token_set ? '' : 'none';
+  fillVt();
 }
+function fillVt() {
+  if (!S) return; const on = !!S.config.virustotal_key_set;
+  $('#vt-state').textContent = on ? '· a key is saved' : '· none saved'; $('#c-vtdel').style.display = on ? '' : 'none';
+}
+$('#c-vtsave').onclick = async () => {
+  const v = $('#c-vt').value.trim(); if (!v) { toast('Paste the key first'); return; }
+  try { await api('/api/vtkey', {key: v}); $('#c-vt').value = ''; toast('Key saved'); S = await api('/api/state'); fillVt(); } catch (e) { toast(e.message); }
+};
+$('#c-vtdel').onclick = async () => { try { await api('/api/vtkey', {key: ''}); toast('Key removed'); S = await api('/api/state'); fillVt(); } catch (e) { toast(e.message); } };
 $('#c-toksave').onclick = async () => {
   const v = $('#c-tok').value.trim(); if (!v) { toast('Paste the token first'); return; }
   try { await api('/api/token', {github_token: v}); $('#c-tok').value = ''; toast('Token saved'); S = await api('/api/state'); fillUpdates(); } catch (e) { toast(e.message); }

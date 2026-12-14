@@ -5,6 +5,19 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.12] - 2026-12-14
+
+### Fixed
+- **Scratched discs no longer stall at the start.** Identify gives up after a few seconds on a disc that is slow to read and shows what it found (with a "Slow disc" note), and the deep read's "Looking for copy protection" step gives up after 20 seconds with short drive commands, then reads the disc as usual (the result notes that the check was skipped).
+- **Stop current task** now says "Stopping…" straight away and hides the button. Windows only lets the reader end once the drive answers its last command (up to a minute on a scratched disc); the status then says "Stopped" instead of "Stopped with a problem", and a stopped Identify says to type the title.
+- Renaming a game in the Library failed on Windows halfway ("Cannot create a file when that file already exists") when the game had a state file.
+
+### Added
+- Settings → **Virus check**: a place for your VirusTotal API key (kept on this PC only, encrypted for your Windows account, never shown again). Downloaded repair files will be checked against it by fingerprint.
+
+### Changed
+- **No more "How many discs?" question.** Close game uses the count chosen with "Of" on disc 1 (or stored with the game), else the discs already read. The Library shows "2 of 3 discs read" on games still open.
+
 ## [0.7.11] - 2026-12-14
 
 ### Changed

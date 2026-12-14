@@ -130,15 +130,34 @@ MARKERS = [
 ]
 
 
-class _DriveImage:
-    """iso9660-style sector reader straight from the drive (READ(10)), with a small cache."""
+# "Looking for copy protection" only reads the file list. On a scratched disc each of those reads can take
+# the drive's full retry time, so the check gets a short budget and short commands, then the read goes on.
+PROTECTION_SECONDS = 20
+PROTECTION_CMD_TIMEOUT = 20
 
-    def __init__(self, d, count):
+
+class ProtectionCheckSkipped(Exception):
+    """The file list was too slow (or impossible) to read for the copy-protection check."""
+
+
+class _DriveImage:
+    """iso9660-style sector reader straight from the drive (READ(10)), with a small cache.
+    With a deadline, every read first checks the time and gives up once it has passed."""
+
+    def __init__(self, d, count, deadline=None, cmd_timeout=60):
         self.d, self.count, self.cache = d, count, {}
+        self.deadline, self.cmd_timeout = deadline, cmd_timeout
+
+    def _read(self, lba, n):
+        if self.deadline is not None and time.time() > self.deadline:
+            raise ProtectionCheckSkipped("the file list is slow to read (scratches?)")
+        if self.cmd_timeout >= 60:
+            return self.d.read_user(lba, n)
+        return self.d.read_user(lba, n, timeout=self.cmd_timeout)
 
     def sector(self, lba):
         if lba not in self.cache:
-            self.cache[lba] = self.d.read_user(lba, 1)
+            self.cache[lba] = self._read(lba, 1)
         return self.cache[lba]
 
     def read(self, lba, size):
@@ -146,7 +165,7 @@ class _DriveImage:
         if n > 1 and any(lba + i not in self.cache for i in range(n)):
             for i0 in range(0, n, 32):
                 k = min(32, n - i0)
-                blob = self.d.read_user(lba + i0, k)
+                blob = self._read(lba + i0, k)
                 for j in range(k):
                     self.cache[lba + i0 + j] = blob[j * 2048:(j + 1) * 2048]
         return b"".join(self.sector(lba + i) for i in range(n))[:size]
@@ -158,8 +177,13 @@ def detect_protection(d, count):
     as a protection area: that is where those systems put their unreadable sectors.
     Returns None for an unprotected disc, else {"name", "markers", "areas": [[first, end), ...]}."""
     import iso9660
-    img = _DriveImage(d, count)
-    entries = iso9660.walk(img)
+    img = _DriveImage(d, count, deadline=time.time() + PROTECTION_SECONDS, cmd_timeout=PROTECTION_CMD_TIMEOUT)
+    try:
+        entries = iso9660.walk(img)
+    except ProtectionCheckSkipped:
+        raise
+    except Exception as e:
+        raise ProtectionCheckSkipped(f"the file list could not be read ({e})")
     if not entries:
         return None
     names = {e["path"].rsplit("\\", 1)[-1].upper(): e for e in entries if not e["dir"]}
@@ -808,6 +832,8 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
             prot = detect_protection(d, data_count)
         except Exception as e:      # an unreadable file system is not a reason to stop: read everything
             log("protection_check_failed", error=repr(e))
+            if isinstance(e, ProtectionCheckSkipped):
+                res["notes"].append(f"copy-protection check skipped: {e}")
         if prot:
             log("protection", **prot)
             res["notes"].append(f"copy protection found: {prot['name']} ({', '.join(prot['markers'][:6])})")

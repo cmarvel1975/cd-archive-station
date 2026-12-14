@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.7.11"
+APP_VERSION = "0.7.12"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -62,27 +62,42 @@ def _dpapi(data, protect):
 TOKEN_RE = re.compile(r"(github_pat_|ghp_)[A-Za-z0-9_]{20,250}")
 
 
-def set_github_token(c, tok):
-    """Store the token in config: DPAPI-encrypted when possible. Empty string removes it."""
-    c.pop("github_token", None)
-    c.pop("github_token_dpapi", None)
-    if tok:
-        enc = _dpapi(tok.encode(), True)
+VT_KEY_RE = re.compile(r"[0-9a-fA-F]{64}")
+
+
+def set_secret(c, name, value):
+    """Keep a secret in config on this PC only: DPAPI-encrypted when possible. Empty string removes it."""
+    c.pop(name, None)
+    c.pop(name + "_dpapi", None)
+    if value:
+        enc = _dpapi(value.encode(), True)
         if enc:
-            c["github_token_dpapi"] = base64.b64encode(enc).decode()
+            c[name + "_dpapi"] = base64.b64encode(enc).decode()
         else:
-            c["github_token"] = tok
+            c[name] = value
 
 
-def github_token():
+def get_secret(name):
     c = cfg()
-    if c.get("github_token_dpapi"):
+    if c.get(name + "_dpapi"):
         try:
-            raw = _dpapi(base64.b64decode(c["github_token_dpapi"]), False)
+            raw = _dpapi(base64.b64decode(c[name + "_dpapi"]), False)
             return raw.decode() if raw else ""
         except (ValueError, UnicodeDecodeError):
             return ""
-    return c.get("github_token", "")
+    return c.get(name, "")
+
+
+def has_secret(c, name):
+    return bool(c.get(name + "_dpapi") or c.get(name))
+
+
+def set_github_token(c, tok):
+    set_secret(c, "github_token", tok)
+
+
+def github_token():
+    return get_secret("github_token")
 
 
 def library_root():
@@ -222,17 +237,26 @@ class Job:
             try:
                 self.info["identify"] = json.loads("\n".join(buf))
             except ValueError:
-                self.info["identify"] = {"error": "could not read the disc"}
-        self.info.update(running=False, ended=time.time(), exit=p.returncode)
-        self.log.append(f"< finished with exit code {p.returncode}")
+                self.info["identify"] = {"error": "Identify was stopped: type the title yourself, then press Read."
+                                         if self.info.get("stopping") else "could not read the disc"}
+        stopped = bool(self.info.get("stopping"))
+        self.info.update(running=False, ended=time.time(), exit=p.returncode, stopping=False, cancelled=stopped)
+        self.log.append("< stopped by the user" if stopped else f"< finished with exit code {p.returncode}")
 
     def cancel(self):
-        if self.running():
+        """Stop the running task. Windows ends the program only once the drive answers its last command
+        (up to a minute on a scratched disc), so the job says "stopping" until then."""
+        if not self.running():
+            return False
+        if not self.info.get("stopping"):
+            self.info["stopping"] = True
+            self.log.append("< cancelled by user: stopping when the drive finishes its last read")
+        try:
             subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"],
-                           capture_output=True, creationflags=NO_WINDOW)
-            self.log.append("< cancelled by user")
-            return True
-        return False
+                           capture_output=True, creationflags=NO_WINDOW, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return True
 
 
 JOB = Job()
@@ -327,7 +351,10 @@ def run_action(d):
     if a == "finish":
         if not pkg:
             return False, "Folder name is required."
-        args = ["finish", "--package", pkg] + (["--expected", str(d["expected"])] if str(d.get("expected", "")).isdigit() else [])
+        n = str(d.get("expected", ""))
+        if not n.isdigit():
+            n = str(known_disc_count(copy_root("original"), pkg, cfg().get("game_set"), inventory()))
+        args = ["finish", "--package", pkg, "--expected", n]
         return JOB.start("finish", args, {"package": pkg})
     if a == "move":
         to = str(d.get("to", "")).strip()
@@ -401,6 +428,22 @@ def disc_info(pkg, disc):
     return out
 
 
+def known_disc_count(a, pkg, gs, rs):
+    """How many discs a game has, without asking: the count stored when it was set or closed, else the count
+    chosen with "Of" on disc 1, else the highest disc read so far, else 1."""
+    try:
+        n = json.load(open(os.path.join(a, pkg, ".package_state.json"), encoding="utf-8")).get("expected")
+        if isinstance(n, int) and n > 0 or str(n or "").isdigit() and int(n) > 0:
+            return int(n)
+    except (OSError, ValueError, AttributeError):
+        pass
+    if gs and norm_name(gs.get("package", "")) == norm_name(pkg) and int(gs.get("expected") or 0) > 0:
+        return int(gs["expected"])
+    nums = [int(r["disc_number"]) for r in rs
+            if r.get("software_package") == pkg and str(r.get("disc_number", "")).isdigit()]
+    return max(nums) if nums else 1
+
+
 def library():
     lib = library_root()
     a = copy_root("original")
@@ -414,11 +457,12 @@ def library():
         except OSError:
             pass
     out = []
+    gs = cfg().get("game_set")
     for n in sorted(names, key=str.lower):
         rs = pk.get(n, [])
         copies = [c for c in COPIES if os.path.isdir(os.path.join(copy_root(c), n))]
         out.append({"package": n, "title": (rs[0]["title"] if rs else n), "discs": rs,
-                    "state": package_state(a, n), "copies": copies,
+                    "state": package_state(a, n), "copies": copies, "expected": known_disc_count(a, n, gs, rs),
                     "has_images": "original" in copies, "has_files": "files" in copies, "art": art_stamp("games", n),
                     "size": sum(int(r.get("image_size_bytes") or 0) for r in rs)})
     return out
@@ -491,6 +535,7 @@ def state():
                                                "reread_minutes": c.get("reread_minutes", 90),
                                                "eject_after": c.get("eject_after", True),
                                                "github_token_set": bool(c.get("github_token_dpapi") or c.get("github_token")),
+                                               "virustotal_key_set": has_secret(c, "virustotal_key"),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
             "update": dict(UPDATE), "tools": dict(TOOLS_STATE), "import": dict(IMPORT_STATE), "movie": dict(MOVIE_STATE),
             "helpers": helpers_banner(c), "game_set": current_set(c),
@@ -1306,6 +1351,14 @@ class H(BaseHTTPRequestHandler):
             set_github_token(c, tok)
             save_cfg(c)
             return self._send(200, {"ok": True, "saved": bool(tok)})
+        if p == "/api/vtkey":
+            key = str(d.get("key", "")).strip()
+            if key and not VT_KEY_RE.fullmatch(key):
+                return self._send(400, {"ok": False, "message": "That doesn't look like a VirusTotal API key (64 letters and digits)."})
+            c = cfg()
+            set_secret(c, "virustotal_key", key)
+            save_cfg(c)
+            return self._send(200, {"ok": True, "saved": bool(key)})
         if p == "/api/update/install":
             if JOB.running():
                 return self._send(409, {"ok": False, "message": "Wait until the current task finishes."})
