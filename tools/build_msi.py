@@ -131,10 +131,12 @@ def main():
     <Property Id="REINSTALLMODE" Value="amus" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
     <Property Id="HELPERS" Value="1" />
-    <Property Id="PREVINSTALLDIR">
+    <Property Id="INSTALLDIR">
       <RegistrySearch Id="PrevInstallDir" Root="HKCU" Key="{reg}" Name="InstallDir" Type="raw" />
     </Property>
-    <SetDirectory Id="INSTALLDIR" Value="[PREVINSTALLDIR]" Sequence="first">PREVINSTALLDIR</SetDirectory>
+    <Property Id="LIBRARYDIR">
+      <RegistrySearch Id="PrevLibraryDir" Root="HKCU" Key="{reg}" Name="LibraryDir" Type="raw" />
+    </Property>
     <Icon Id="AppIcon" SourceFile={quoteattr(os.path.join(ROOT, "installer", "cdarchive.ico"))} />
     <Upgrade Id="{UPGRADE_CODE}">
       <UpgradeVersion Minimum="0.0.0" Maximum="{version}" IncludeMinimum="yes" IncludeMaximum="no" Property="OLDERFOUND" />
