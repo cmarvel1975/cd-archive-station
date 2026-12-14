@@ -161,7 +161,7 @@ def windows_cdfs_serial(desc):
     for i in range(0, 2048, 4):
         for k in range(4):
             s[k] = (s[k] + desc[i + k]) & 0xFF
-    v = (s[3] << 24) | (s[2] << 16) | (s[1] << 8) | s[0]
+    v = (s[0] << 24) | (s[1] << 16) | (s[2] << 8) | s[3]      # checked against Windows on five real discs
     return f"{v >> 16:04X}-{v & 0xFFFF:04X}"
 
 

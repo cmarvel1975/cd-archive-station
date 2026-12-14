@@ -740,7 +740,7 @@ def state():
     except OSError:
         disk = None
     c = cfg()
-    return {"version": APP_VERSION, "config": {"library_root": lib, "drive": c.get("drive", "D:"),
+    return {"version": APP_VERSION, "os": "linux" if hostos.LINUX else "windows", "config": {"library_root": lib, "drive": c.get("drive", hostos.default_drive()),
                                                "read_mode": c.get("read_mode", "deep"),
                                                "read_plan": c.get("read_plan", "deep"),
                                                "reread_minutes": c.get("reread_minutes", 90),
