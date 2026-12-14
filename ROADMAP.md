@@ -56,7 +56,7 @@ flowchart LR
 - [x] Mount / unmount ISO natively (`Mount-DiskImage`), image re-test
 - [x] DOSBox Staging install / play with the CD image as D:
 - [x] BIN/CUE with music through WinCDEmu (optional driver)
-- [ ] Sub-channel (Q) capture into `.sub` for copy-protected discs
+- [ ] Sub-channel (Q) capture into `.sub` where supported by the drive and media.
 - [ ] Second drive: merge reads from two drives
 - [ ] Known patch catalogue per game (official patch download + checksum)
 
