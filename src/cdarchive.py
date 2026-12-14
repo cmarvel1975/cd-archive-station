@@ -23,7 +23,7 @@ _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) e
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.7.13"
+APP_VERSION = "0.7.14"
 
 
 def library_root(c):
@@ -979,8 +979,28 @@ def cmd_repair(a):
     base, odir, fdir, _ = _disc_dirs(pkg, a.disc)
     res = json.load(open(os.path.join(odir, "read_result.json"), encoding="utf-8"))
     bad = [x["lba"] for x in res.get("unrecovered", [])]
-    log_session(f"START repair {pkg} disc {a.disc:02d}: {len(bad)} unproven sectors; sources {a.source + ['archive.org/' + i for i in a.ia]}")
-    rep = repair.make_fixed(odir, fdir, base, bad, a.source, say=lambda m: stage(base, m), ia_items=a.ia)
+    import safety
+    items = list(a.ia)
+    if a.auto:
+        title = next((r["title"] for r in rows() if r["software_package"] == pkg and r.get("title")), pkg.replace("_", " "))
+        bins = sorted(f for f in os.listdir(odir) if f.endswith(".bin"))
+        img = os.path.join(odir, bins[0]) if bins else os.path.join(odir, base + ".iso")
+        try:
+            paths = [d["path"] for d in repair.damaged_files(img, bad)]
+        except Exception:
+            paths = []
+        titles = repair.search_titles(title, paths)[:6]          # a disc of many games: each damaged file's game too
+        for t in titles:
+            stage(base, f"Searching the Internet Archive for {t}")
+            items += [i for i in repair.auto_items(t, limit=4 if len(titles) > 1 else 8) if i not in items]
+    vt_key = os.environ.get("CDAS_VT_KEY") or None      # from Settings; passed in the environment, never on the command line
+
+    def check(path, label):
+        r = safety.check(path, vt_key)
+        applog(f"virus check {label}: {r['verdict']} (sha256 {r['sha256']})", "INFO" if r["ok"] else "WARN")
+        return r
+    log_session(f"START repair {pkg} disc {a.disc:02d}: {len(bad)} unproven sectors; sources {a.source + ['archive.org/' + i for i in items]}")
+    rep = repair.make_fixed(odir, fdir, base, bad, a.source, say=lambda m: stage(base, m), ia_items=items, check=check)
     n = len(rep.get("repaired", []))
     if n:
         row = next((r for r in rows() if r["software_package"] == pkg and str(r["disc_number"]) == str(a.disc)), None)
@@ -1638,6 +1658,7 @@ def main():
     rp = sp.add_parser("repair", help="fixed copy: fill unproven sectors from byte-proven copies of the files")
     rp.add_argument("--package", required=True); rp.add_argument("--disc", type=int, required=True)
     rp.add_argument("--source", action="append", default=[]); rp.add_argument("--ia", action="append", default=[])
+    rp.add_argument("--auto", action="store_true", help="also search the Internet Archive by the game's title")
     pt = sp.add_parser("patch", help="patched copy: apply an official patch's files and build a new ISO")
     pt.add_argument("--package", required=True); pt.add_argument("--disc", type=int, required=True); pt.add_argument("--patch", required=True)
     ex = sp.add_parser("extract", help="copy the files out of a disc image into files\\")

@@ -5,6 +5,13 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.14] - 2026-12-14
+
+### Added
+- **Repair from the internet, safely.** Library → Repair can now search the Internet Archive by itself (on by default): for the game, and on a disc of many games for each damaged file's own game (its top folder), and takes download links (http, https and public FTP folders ending in /) as well as files and folders on this PC. Torrents and magnet links are never used.
+- **Virus check before any downloaded byte is used.** Every file that matches the disc is looked up on VirusTotal by its fingerprint (SHA-256 only, the file is never uploaded; uses your key from Settings) and scanned by Windows Defender. Refused when Defender finds a threat or 3+ VirusTotal scanners call it malicious; 1-2 scanners alone are noted as a warning (old game programs often trip one). A file that could not be checked at all is refused. FIXES.md lists the verdict for each repaired file, and the app log keeps every check.
+- The byte-proof rule is unchanged: a file is used only when it equals every byte the disc read.
+
 ## [0.7.13] - 2026-12-14
 
 ### Fixed
