@@ -5,6 +5,22 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.2] - 2026-12-14
+
+### Added
+- 🎬 Movies: NVIDIA GPU encoding first with automatic CPU fallback, a new "Best" quality, one continuous MP4 by default with optional split sizes (CD-R, 1 GB, 2 GB, DVD), and the disc's volume label as the suggested title. The original disc files are always kept, even when encoding fails.
+- 📤 Sharing: guests get one ZIP per approved disc ("Title - Disc 01.zip"), streamed straight from the library (no temporary copy, starts at once, and the browser shows progress and can cancel). Logs, hash lists and read reports never leave your PC. Guests only see file sizes, never file names.
+- 🧹 Sharing page: clear refused and expired requests, revoked and expired invites, or the activity list. logs\sharing.log keeps the full record.
+- The Sharing page lists what isn't shared yet and why (for example "not closed yet: press Close game").
+- Icon buttons with tooltips for folder, refresh, copy, unmount, test, read-log and clear actions.
+
+### Changed
+- Only finished work is shared: a game must be closed and each disc VERIFIED or REPAIRED; a movie only once every MP4 exists.
+- Only one copy of CD Archive Station can run on the PC. A second launch shows an "already running" error and brings the open window forward (also covers the classic window and copies from another install folder).
+
+### Fixed
+- Shared games could never appear (the "closed" check looked in the wrong folder), and the files copy was never offered (wrong completeness text).
+
 ## [0.7.1] - 2026-12-14
 
 ### Fixed
