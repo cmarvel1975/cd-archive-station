@@ -12,15 +12,20 @@
     - runs a self-test and writes install.log
 
   Usage:
-    powershell -ExecutionPolicy Bypass -File Install-CDArchiveStation.ps1 [-InstallDir DIR] [-ImagesRoot DIR] [-FilesRoot DIR] [-Drive E:]
+    powershell -ExecutionPolicy Bypass -File Install-CDArchiveStation.ps1 [-InstallDir DIR] [-LibraryRoot DIR] [-Drive E:] [-Helpers yes|no] [-Quiet]
+  Without -Quiet, it asks with Windows folder pickers where to install the app and where to keep the
+  library (disc images and everything else), and whether to install the game helpers.
 #>
 param(
     [string]$InstallDir = (Join-Path $env:USERPROFILE 'cdarchive'),
     [string]$ImagesRoot = '',
     [string]$FilesRoot = '',
     [string]$Drive = '',
+    [string]$LibraryRoot = '',
+    [ValidateSet('', 'yes', 'no')][string]$Helpers = '',
     [switch]$NoShortcuts,
-    [switch]$SkipRedumpDb
+    [switch]$SkipRedumpDb,
+    [switch]$Quiet
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -29,6 +34,31 @@ $RedumperTag = '__REDUMPER_TAG__'
 $Payload = '__PAYLOAD__'
 $PayloadSha256 = '__PAYLOAD_SHA256__'
 
+if (-not $Quiet -and [Environment]::UserInteractive) {
+    Add-Type -AssemblyName System.Windows.Forms
+    $owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true}
+    function PickFolder($text, $start) {
+        $d = New-Object System.Windows.Forms.FolderBrowserDialog
+        $d.Description = $text; $d.ShowNewFolderButton = $true
+        if (Test-Path $start) { $d.SelectedPath = $start }
+        if ($d.ShowDialog($owner) -eq 'OK') { return $d.SelectedPath } else { return $null }
+    }
+    $yn = 'YesNo'; $q = 'Question'
+    if (-not $PSBoundParameters.ContainsKey('InstallDir')) {
+        $a = [Windows.Forms.MessageBox]::Show($owner, "Install CD Archive Station in:`n`n$InstallDir`n`nYes = install there.  No = pick another folder.", 'CD Archive Station setup', $yn, $q)
+        if ($a -eq 'No') { $f = PickFolder 'Pick the folder to install CD Archive Station in (a cdarchive folder is made inside it).' $env:USERPROFILE; if ($f) { $InstallDir = Join-Path $f 'cdarchive' } }
+    }
+    $prevCfg = Join-Path $InstallDir 'config.json'
+    if (-not $LibraryRoot -and -not (Test-Path $prevCfg)) {
+        $LibraryRoot = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'CD Archive Library'
+        $a = [Windows.Forms.MessageBox]::Show($owner, "Keep the library (disc images like ISO and BIN/CUE, fixed and patched copies, logs and installed games) in:`n`n$LibraryRoot`n`nYes = there.  No = pick another folder.", 'CD Archive Station setup', $yn, $q)
+        if ($a -eq 'No') { $f = PickFolder 'Pick the folder for your CD library (disc images and everything else).' ([Environment]::GetFolderPath('MyDocuments')); if ($f) { $LibraryRoot = $f } }
+    }
+    if (-not $Helpers) {
+        $a = [Windows.Forms.MessageBox]::Show($owner, "Also install the game helpers?`n`n - WinCDEmu: mounts BIN/CUE discs with their music`n - DirectX 9 runtime: many 1998-2010 games need it`n - DirectPlay: a Windows feature late-90s games use`n`nThey come from the official sources and are signature-checked. Windows asks for permission once.", 'CD Archive Station setup', $yn, $q)
+        $Helpers = if ($a -eq 'Yes') { 'yes' } else { 'no' }
+    }
+}
 New-Item -ItemType Directory -Force $InstallDir | Out-Null
 $LogPath = Join-Path $InstallDir 'install.log'
 "=== CD Archive Station $Version installer, $(Get-Date)" | Out-File $LogPath -Encoding utf8
@@ -128,6 +158,7 @@ $cfgPath = Join-Path $InstallDir 'config.json'
 $cfg = [ordered]@{}
 if (Test-Path $cfgPath) { (Get-Content $cfgPath -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $cfg[$_.Name] = $_.Value } }
 $desk = [Environment]::GetFolderPath('Desktop')     # follows OneDrive Desktop redirection
+if ($LibraryRoot) { $cfg.library_root = $LibraryRoot.TrimEnd('\'); if (-not $cfg.archive_root) { $cfg.archive_root = Join-Path $cfg.library_root 'original' } }
 if ($ImagesRoot) { $cfg.archive_root = $ImagesRoot } elseif (-not $cfg.archive_root) { $cfg.archive_root = Join-Path $desk 'iso_and_files\iso' }
 if ($FilesRoot) { $cfg.files_root = $FilesRoot } elseif (-not $cfg.files_root) { $cfg.files_root = Join-Path (Split-Path $cfg.archive_root -Parent) 'files' }
 $drives = @(Get-CimInstance Win32_CDROMDrive -OperationTimeoutSec 15 -EA 0)
@@ -171,6 +202,16 @@ Step 'CD/DVD filter drivers'
 $uf = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e965-e325-11ce-bfc1-08002be10318}' -EA 0).UpperFilters
 if ($uf -contains 'GEARAspiWDM') { Note 'WARNING: GEARAspiWDM (old iTunes/GEAR filter) is installed on all CD drives. It is a known cause of drives disappearing; consider removing it.' }
 else { Note "none of concern ($(@($uf) -join ', '))" }
+
+# 6b. Game helpers -----------------------------------------------------------------------------
+Step 'Game helpers'
+$o = & $py -I (Join-Path $InstallDir 'tools.py') dosbox 2>&1 | Out-String
+Note ("DOSBox Staging: " + $o.Trim())
+if ($Helpers -eq 'yes') {
+    Note 'WinCDEmu, DirectX 9 and DirectPlay: downloading, then Windows asks for permission once...'
+    $o = & $py -I (Join-Path $InstallDir 'tools.py') helpers 2>&1 | Out-String
+    Note $o.Trim()
+} else { Note 'skipped (Mount & Play -> Install the missing ones, any time)' }
 
 # 7. Shortcuts -------------------------------------------------------------------------------
 if (-not $NoShortcuts) {

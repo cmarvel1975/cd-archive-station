@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.6.3"
+APP_VERSION = "0.6.4"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -438,7 +438,7 @@ def state():
                                                "eject_after": c.get("eject_after", True),
                                                "github_token_set": bool(c.get("github_token_dpapi") or c.get("github_token")),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
-            "update": dict(UPDATE), "tools": dict(TOOLS_STATE),
+            "update": dict(UPDATE), "tools": dict(TOOLS_STATE), "import": dict(IMPORT_STATE),
             "drive": DRIVE.state, "job": {**JOB.info, "running": JOB.running(), "log": list(JOB.log)[-150:]},
             "progress": read_progress(), "map": read_map() if JOB.running() else None, "disk": disk,
             "computer": os.environ.get("COMPUTERNAME", ""),
@@ -495,8 +495,10 @@ def play_op(d):
     lib = library_root()
     if op == "install_tools":
         return _bg_tool("DOSBox Staging and 7-Zip", lambda: (tools.dosbox(), tools.sevenzip())), "started"
-    if op == "install_wincdemu":
-        return _bg_tool("WinCDEmu", tools.install_wincdemu), "Windows will ask for permission to install the WinCDEmu driver."
+    if op in ("install_helpers", "install_wincdemu"):
+        items = ["wincdemu"] if op == "install_wincdemu" else None
+        return (_bg_tool("Game helpers", lambda: tools.install_helpers(items)),
+                "Downloading, then Windows asks for permission once.")
     pkg, disc = str(d.get("package", "")), str(d.get("disc", "1"))
     if not pkg or any(ch in pkg for ch in "\\/:") or pkg.startswith(".") or not disc.isdigit():
         return False, "bad disc"
@@ -569,6 +571,61 @@ def logs_view(pkg=None, disc=None):
             except OSError:
                 out[key] = ""
     return out
+
+
+# ---------------------------------------------------------------- add a downloaded game (importer.py)
+IMPORT_STATE = {"stage": None, "message": ""}
+
+
+def pick_file():
+    """Windows' own Open dialog, in front of the app window. Returns a path or ''."""
+    ps = ("Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}; "
+          "$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Pick the downloaded game (.cue or .iso)'; "
+          "$d.Filter = 'Disc images (*.cue;*.iso)|*.cue;*.iso|All files (*.*)|*.*'; "
+          "$d.InitialDirectory = [Environment]::GetFolderPath('UserProfile') + '\\Downloads'; "
+          "if ($d.ShowDialog($f) -eq 'OK') { $d.FileName }")
+    r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
+                       timeout=900, creationflags=NO_WINDOW)
+    return r.stdout.strip()
+
+
+def import_op(d):
+    import importer
+    op = d.get("op")
+    if op == "pick":
+        p = pick_file()
+        return (True, {"cancelled": True}) if not p else (True, {"path": p, **importer.scan(p)})
+    if op == "scan":
+        return True, importer.scan(str(d.get("path", "")))
+    if op == "import":
+        if IMPORT_STATE.get("stage") == "working":
+            return False, "An import is already running."
+        path = str(d.get("path", ""))
+        title = re.sub(r"[\x00-\x1f]", "", str(d.get("title") or "")).strip()[:80]
+        disc = int(d.get("disc") or 0) or None
+        importer.scan(path)                                  # fail early, in the dialog
+        IMPORT_STATE.update(stage="working", message="Copying…")
+
+        def run():
+            import cdarchive, mountplay
+            try:
+                r = importer.do_import(path, copy_root("original"), title=title or None,
+                                       package=importer.safe_package(title) if title else None, disc=disc,
+                                       log=lambda m: IMPORT_STATE.update(message=m))
+                IMPORT_STATE.update(message="Checking every file against its hash list…")
+                chk = mountplay.test_image(r["dest"])
+                row = importer.add_inventory_row(os.path.join(library_root(), "INVENTORY.csv"), cdarchive.FIELDS, r, chk)
+                st = row["verification_status"]
+                IMPORT_STATE.update(stage="done", package=r["package"], status=st,
+                                    message=f"{r['title']} disc {r['disc']} added: " +
+                                    {"VERIFIED": "every file matches its hash list.",
+                                     "ERRORS": "some files don't match their hash list (damaged or incomplete download).",
+                                     "IMPORTED": "no hash list came with it, so it couldn't be checked."}[st])
+            except Exception as e:                           # noqa: BLE001  shown to the user
+                IMPORT_STATE.update(stage="error", message=str(e))
+        threading.Thread(target=run, daemon=True).start()
+        return True, "started"
+    return False, "unknown"
 
 
 # ---------------------------------------------------------------- library sharing (share.py)
@@ -856,6 +913,12 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/run":
             ok, msg = run_action(d)
             return self._send(200 if ok else 409, {"ok": ok, "message": msg})
+        if p == "/api/import":
+            try:
+                ok, msg = import_op(d)
+            except Exception as e:                    # noqa: BLE001  shown to the user
+                ok, msg = False, str(e)
+            return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
         if p == "/api/play":
             try:
                 ok, msg = play_op(d)

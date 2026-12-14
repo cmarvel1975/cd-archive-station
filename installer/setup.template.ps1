@@ -5,17 +5,21 @@
     - checks for Python 3.8+ (installs Python 3.12 for this user through winget, or from python.org with a signature check, if none is found)
     - downloads redumper from its official GitHub release and checks GitHub's SHA-256 digest
     - downloads the redump.org IBM PC database
-    - writes config.json (CD drive, image folder, file-copy folder); existing settings are kept
+    - writes config.json (CD drive, library folder); existing settings are kept. A fresh install uses the
+      library folder picked in the MSI's setup window (HKCU\Software\CD Archive Station\LibraryDir)
+    - gets DOSBox Staging, and the game helpers (WinCDEmu, DirectX 9, DirectPlay) if that box was ticked
     - runs a self-test and writes setup.log
 
   Usage:
-    powershell -ExecutionPolicy Bypass -File setup.ps1 [-InstallDir DIR] [-ImagesRoot DIR] [-FilesRoot DIR] [-Drive E:]
+    powershell -ExecutionPolicy Bypass -File setup.ps1 [-InstallDir DIR] [-LibraryRoot DIR] [-Drive E:] [-Helpers yes|no]
 #>
 param(
     [string]$InstallDir = $PSScriptRoot,
     [string]$ImagesRoot = '',
     [string]$FilesRoot = '',
     [string]$Drive = '',
+    [string]$LibraryRoot = '',
+    [ValidateSet('', 'yes', 'no')][string]$Helpers = '',
     [switch]$SkipRedumpDb
 )
 $ErrorActionPreference = 'Stop'
@@ -101,6 +105,11 @@ $cfgPath = Join-Path $InstallDir 'config.json'
 $cfg = [ordered]@{}
 if (Test-Path $cfgPath) { (Get-Content $cfgPath -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $cfg[$_.Name] = $_.Value } }
 $desk = [Environment]::GetFolderPath('Desktop')     # follows OneDrive Desktop redirection
+$regKey = 'HKCU:\Software\CD Archive Station'
+$reg = Get-ItemProperty $regKey -EA 0
+if ($LibraryRoot) { $cfg.library_root = $LibraryRoot.TrimEnd('\') }
+elseif (-not $cfg.library_root -and $reg.LibraryDir) { $cfg.library_root = ([string]$reg.LibraryDir).TrimEnd('\') }
+if ($cfg.library_root -and -not $cfg.archive_root) { $cfg.archive_root = Join-Path $cfg.library_root 'original' }
 if ($ImagesRoot) { $cfg.archive_root = $ImagesRoot } elseif (-not $cfg.archive_root) { $cfg.archive_root = Join-Path $desk 'iso_and_files\iso' }
 if ($FilesRoot) { $cfg.files_root = $FilesRoot } elseif (-not $cfg.files_root) { $cfg.files_root = Join-Path (Split-Path $cfg.archive_root -Parent) 'files' }
 $drives = @(Get-CimInstance Win32_CDROMDrive -OperationTimeoutSec 15 -EA 0)
@@ -146,7 +155,22 @@ if ($uf -contains 'GEARAspiWDM') { Note 'WARNING: GEARAspiWDM (old iTunes/GEAR f
 else { Note "none of concern ($(@($uf) -join ', '))" }
 
 
-# 6. Self-test ---------------------------------------------------------------------------------
+# 6. Game helpers -------------------------------------------------------------------------------
+Step 'Game helpers'
+$o = & $py -I (Join-Path $InstallDir 'tools.py') dosbox 2>&1 | Out-String
+Note ("DOSBox Staging: " + $o.Trim())
+$want = if ($Helpers) { $Helpers -eq 'yes' } else { [string]$reg.InstallHelpers -eq '1' }
+if ($want) {
+    Note 'WinCDEmu, DirectX 9 and DirectPlay: downloading, then Windows asks for permission once...'
+    $o = & $py -I (Join-Path $InstallDir 'tools.py') helpers 2>&1 | Out-String
+    Note $o.Trim()
+    Set-ItemProperty $regKey InstallHelpers 'done' -EA 0      # asked once; Mount & Play can install them later
+} else { Note 'skipped (Mount & Play -> Install the missing ones, any time)' }
+$st = & $py -I (Join-Path $InstallDir 'tools.py') status 2>&1 | Out-String
+Note ("status: " + $st.Trim())
+
+
+# 7. Self-test ---------------------------------------------------------------------------------
 Step 'Self-test'
 $ok = $true
 foreach ($f in Get-ChildItem $InstallDir -Filter *.py) {

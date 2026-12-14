@@ -244,7 +244,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
   <aside class="side">
     <div class="brand">
       <div class="logo" aria-hidden="true"></div>
-      <div><b>CD Archive Station</b><small id="ver">v0.6.3</small></div>
+      <div><b>CD Archive Station</b><small id="ver">v0.6.4</small></div>
     </div>
     <button class="nav on" data-view="station"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>Station</button>
     <button class="nav" data-view="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="12" y="4" width="4" height="16" rx="1"/><path d="M18 5l3 .6-2.6 14.6-3-.6"/></svg>Library</button>
@@ -352,7 +352,16 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
     <!-- LIBRARY -->
     <section class="view" id="v-library">
       <div class="top"><div><h1>Library</h1><p id="libsum">Everything archived so far.</p></div>
-        <input class="in" id="libq" placeholder="Search…" style="width:280px"></div>
+        <div class="row" style="gap:10px"><button class="btn" id="imp-pick">Add a downloaded game</button>
+        <input class="in" id="libq" placeholder="Search…" style="width:280px"></div></div>
+      <div class="card glass" id="imp" style="display:none;margin-bottom:18px"><h2>Add a downloaded game</h2>
+        <p class="muted" id="imp-src" style="margin:4px 0 12px"></p>
+        <div class="row" style="gap:12px;align-items:end;flex-wrap:wrap">
+          <label style="flex:1;min-width:240px">Title<input class="in" id="imp-title" style="width:100%"></label>
+          <label style="width:110px">Disc<input class="in" id="imp-disc" type="number" min="1" max="99" style="width:100%"></label>
+          <button class="btn primary" id="imp-go">Add to library</button><button class="btn" id="imp-cancel">Cancel</button></div>
+        <div id="imp-files" class="muted" style="margin-top:12px;font-size:13px"></div>
+        <div id="imp-msg" style="margin-top:10px"></div></div>
       <div class="libgrid" id="lib"></div>
     </section>
 
@@ -691,6 +700,11 @@ function render(s) {
   renderResult(job);
   if (prevRunning && !run) { toast(job.exit === 0 ? 'Task finished' : 'Task ended with a problem. See the activity log.'); }
   prevRunning = run;
+  const im = s.import || {};
+  if (IMP.watch && im.stage) {
+    $('#imp-msg').innerHTML = im.stage === 'done' ? `<div class="verdict ${im.status === 'ERRORS' ? 'warn' : 'ok'}">${esc(im.message)}</div>` : im.stage === 'error' ? `<div class="verdict warn">${esc(im.message)}</div>` : esc(im.message || '');
+    if (im.stage !== 'working') { IMP.watch = false; loadLibrary(); if (im.stage === 'done') toast(im.message); }
+  }
   const sh = s.share || {}; const bd = $('#sharebadge'); bd.style.display = sh.pending ? '' : 'none'; bd.textContent = sh.pending || '';
   if (sh.pending > (render.lastPending ?? sh.pending)) toast('New download request: see Sharing');
   render.lastPending = sh.pending;
@@ -775,6 +789,23 @@ function drawLib() {
   document.querySelectorAll('.pkg').forEach(el => el.onclick = () => openPkg(el.dataset.p));
 }
 $('#libq').oninput = drawLib;
+const IMP = {};
+$('#imp-pick').onclick = async () => {
+  try {
+    const r = (await api('/api/import', {op:'pick'})).result || {};
+    if (r.cancelled) return;
+    Object.assign(IMP, r); $('#imp').style.display = '';
+    $('#imp-src').textContent = 'From ' + r.source + '. The files are copied into your library; the originals stay where they are.';
+    $('#imp-title').value = r.title; $('#imp-disc').value = r.disc; $('#imp-msg').textContent = '';
+    $('#imp-files').innerHTML = r.files.map(f => `<div><code>${esc(f.name)}</code> · ${fmtB(f.size)}</div>`).join('') +
+      (r.files.some(f => f.name.endsWith('.hashes.txt')) ? '<div style="margin-top:6px">✓ Has a hash list: every file is checked after copying.</div>' : '<div style="margin-top:6px">No hash list came with it, so it can\'t be checked.</div>');
+  } catch (e) { toast(e.message); }
+};
+$('#imp-cancel').onclick = () => { $('#imp').style.display = 'none'; };
+$('#imp-go').onclick = async () => {
+  try { await api('/api/import', {op:'import', path:IMP.path, title:$('#imp-title').value, disc:$('#imp-disc').value}); $('#imp-msg').textContent = 'Copying…'; IMP.watch = true; }
+  catch (e) { $('#imp-msg').textContent = e.message; }
+};
 function treeHtml(items, pkg, root) {
   return items.map(it => `<div><div class="it" data-open="1" data-pkg="${esc(pkg)}" data-root="${root}" data-rel="${esc(it.path)}">${it.dir ? '📁' : '📄'} ${esc(it.name)}<span class="sz">${it.dir ? '' : fmtB(it.size)}</span></div>${it.children && it.children.length ? `<div class="kids">${treeHtml(it.children, pkg, root)}</div>` : ''}</div>`).join('');
 }
@@ -892,7 +923,10 @@ function drawTools(t, _) {
     row(true, 'Windows mounter', 'Built in. Mounts ISO files as a drive letter, no admin needed.', '') +
     row(t.dosbox, 'DOSBox Staging', 'Runs DOS games with the CD image and its music. Free, open source.', '<button class="btn" onclick="playOp(\'install_tools\')">Get it</button>') +
     row(t.sevenzip, '7-Zip', 'Opens patch archives (7z, RAR, CAB, self-extracting EXE) for Repair and Patch.', '<button class="btn" onclick="playOp(\'install_tools\')">Get it</button>') +
-    row(t.wincdemu, 'WinCDEmu (optional)', 'Mounts BIN/CUE with music tracks in Windows. Installs a driver: Windows asks first.', '<button class="btn" onclick="playOp(\'install_wincdemu\')">Install</button>');
+    row(t.wincdemu, 'WinCDEmu', 'Mounts BIN/CUE discs with their music tracks as a real CD drive in Windows.', '') +
+    row(t.directx, 'DirectX 9 runtime', 'Microsoft\'s June 2010 package. Many 1998 to 2010 Windows games need it to start.', '') +
+    row(t.directplay, 'DirectPlay', 'A Windows feature late-90s games use, mostly for multiplayer.', '') +
+    (t.wincdemu && t.directx && t.directplay ? '' : '<div class="row" style="margin-top:10px"><button class="btn primary" onclick="playOp(\'install_helpers\')">Install the missing ones</button><span class="muted" style="font-size:12.5px">Official downloads, signature-checked. Windows asks for permission once.</span></div>');
   const ts = S && S.tools; $('#p-toolmsg').textContent = ts && ts.message ? ts.message : '';
 }
 async function playOp(op) {
