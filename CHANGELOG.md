@@ -19,6 +19,7 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 - **Known-file check:** each downloaded replacement is looked up by fingerprint in CIRCL hashlookup (free, no key; includes NIST's software library). A match is noted in the verdict; it never overrides Defender or VirusTotal.
 
 ### Fixed
+- Deleting a game from the Library no longer empties every other column of INVENTORY.csv (the file was opened for writing before it was read back), which broke the Library page with "Failed to fetch". The Library also loads when that file lacks a title column.
 - Identify no longer names a home-made one-track CD-R after a redump.org game that only happens to have the same size: the game's name must also appear on the disc (label, folders, programs).
 - **Defender verdict:** MpCmdRun exits with 2 both for "threat found" and for "the scan failed". A failed scan is no longer reported as a threat (checked on DigiDesktop: a missing file gives exit 2).
 - **archive.org downloads:** a file whose listed size differs from the damaged file is skipped, since it cannot be the same file.

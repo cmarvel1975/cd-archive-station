@@ -525,6 +525,37 @@ def command_watch():
 
 
 # ---------------------------------------------------------------- archive data
+def delete_copies(pkg, disc, copy):
+    """Delete one disc (disc = "1".."99") or a whole game (disc = "") from one copy folder or all of them,
+    and drop the matching INVENTORY.csv rows. Returns the copies that were deleted."""
+    gone = []
+    for c in (COPIES if copy == "all" else (copy,)):
+        target = os.path.join(copy_root(c), pkg) if not disc.isdigit() else os.path.join(copy_root(c), pkg, f"Disc_{int(disc):02d}")
+        if os.path.isdir(target) and inside_roots(target):
+            shutil.rmtree(target)
+            gone.append(c)
+            parent = os.path.dirname(target)
+            if disc.isdigit() and os.path.isdir(parent) and not [x for x in os.listdir(parent) if not x.startswith(".")]:
+                shutil.rmtree(parent)
+    if copy in ("all", "original"):
+        inv = os.path.join(library_root(), "INVENTORY.csv")
+        try:
+            with open(inv, encoding="utf-8-sig", newline="") as f:      # read everything BEFORE rewriting the file
+                rd = csv.DictReader(f)
+                fields, rows = list(rd.fieldnames or []), list(rd)
+        except OSError:
+            return gone
+        keep = [r for r in rows if not (r.get("software_package") == pkg and
+                                        (not disc.isdigit() or str(r.get("disc_number")) == str(int(disc))))]
+        if fields and len(keep) != len(rows):
+            with open(inv + ".tmp", "w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fields, extrasaction="ignore")
+                w.writeheader()
+                w.writerows(keep)
+            os.replace(inv + ".tmp", inv)
+    return gone
+
+
 def inventory():
     p = os.path.join(library_root(), "INVENTORY.csv")
     try:
@@ -600,7 +631,7 @@ def library():
     for n in sorted(names, key=str.lower):
         rs = pk.get(n, [])
         copies = [c for c in COPIES if os.path.isdir(os.path.join(copy_root(c), n))]
-        out.append({"package": n, "title": (rs[0]["title"] if rs else n), "discs": rs,
+        out.append({"package": n, "title": ((rs[0].get("title") if rs else "") or n), "discs": rs,
                     "state": package_state(a, n), "copies": copies, "expected": known_disc_count(a, n, gs, rs),
                     "has_images": "original" in copies, "has_files": "files" in copies, "art": art_stamp("games", n),
                     "size": sum(int(r.get("image_size_bytes") or 0) for r in rs)})
@@ -1456,23 +1487,7 @@ class H(BaseHTTPRequestHandler):
             pkg, disc, copy = str(d.get("package", "")), str(d.get("disc", "")), d.get("copy")
             if not pkg or any(ch in pkg for ch in "\\/:") or pkg.startswith(".") or copy not in COPIES + ("all",):
                 return self._send(400, {"ok": False, "message": "bad request"})
-            gone = []
-            for c in (COPIES if copy == "all" else (copy,)):
-                target = os.path.join(copy_root(c), pkg) if not disc.isdigit() else os.path.join(copy_root(c), pkg, f"Disc_{int(disc):02d}")
-                if os.path.isdir(target) and inside_roots(target):
-                    shutil.rmtree(target)
-                    gone.append(c)
-                    parent = os.path.dirname(target)
-                    if disc.isdigit() and os.path.isdir(parent) and not [x for x in os.listdir(parent) if not x.startswith(".")]:
-                        shutil.rmtree(parent)
-            if copy in ("all", "original"):
-                inv = os.path.join(library_root(), "INVENTORY.csv")
-                rs = [r for r in inventory() if not (r["software_package"] == pkg and (not disc.isdigit() or str(r["disc_number"]) == str(int(disc))))]
-                if os.path.exists(inv) and rs != inventory():
-                    with open(inv, "w", newline="", encoding="utf-8") as f:
-                        w = csv.DictWriter(f, list(inventory()[0].keys()) if inventory() else ["software_package"], extrasaction="ignore")
-                        w.writeheader()
-                        w.writerows(rs)
+            gone = delete_copies(pkg, disc, copy)
             return self._send(200, {"ok": True, "deleted": gone})
         if p == "/api/share":
             try:
