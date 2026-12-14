@@ -1285,6 +1285,7 @@ function linuxPage() {
   LX = true; FM = 'Open in the file manager';
   document.body.classList.add('lx');
   document.querySelectorAll('[data-lx]').forEach(el => { el.textContent = el.dataset.lx; });
+  if ($('#p-cdir').textContent.includes('\\')) $('#p-cdir').textContent = 'play/<game>/C';
 }
 function setBar(sel, st) {      // a thin bar under a long step: real % when the size is known, else a moving stripe
   const el = $(sel); if (!el) return; const on = st && st.stage === 'working';

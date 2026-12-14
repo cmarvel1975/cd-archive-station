@@ -181,13 +181,21 @@ def is_virtual_inquiry(inq):
     return any(n in text for n in VIRTUAL_NAMES)
 
 
+def clean_drive(v, linux=None):
+    """A drive name from the Settings page, or None: 'E:' on Windows, '/dev/sr0' on Linux."""
+    v, linux = str(v or ""), hostos.LINUX if linux is None else linux
+    if linux:
+        return v if re.fullmatch(r"/dev/sr\d{1,2}", v) else None
+    return v.upper() if re.fullmatch(r"[A-Za-z]:", v) else None
+
+
 def choose_drive(saved, cds, kind_of, ready_of):
     """Which drive to watch, and whether to save it as the owner's drive. kind_of(letter) -> "real",
     "virtual" or None (unknown counts as real); ready_of(letter) -> a disc or image is in it.
     - the saved drive is there: keep it, unless it is an empty virtual drive and a real drive exists;
     - the saved drive is gone (USB drive unplugged): watch another for now but keep the saved letter,
       so the drive is picked up again when it comes back; a real drive found instead is saved."""
-    saved = (saved or "").upper()
+    saved = (saved or "").upper() if hostos.WINDOWS else (saved or "")     # /dev/sr0 is case-sensitive
     real = [d for d in cds if kind_of(d) != "virtual"]
     if saved in cds:
         if kind_of(saved) == "virtual" and real and not ready_of(saved):
@@ -286,7 +294,7 @@ class DriveWatch(threading.Thread):
             if set(self.kinds) - set(cds):
                 self.kinds = {k: v for k, v in self.kinds.items() if k in cds}
             letter, keep = choose_drive(letter, cds, self.kind_of, self.quick_ready)
-            if keep and c.get("drive", "").upper() != letter:
+            if keep and c.get("drive", "") != letter:
                 c["drive"] = letter
                 save_cfg(c)
             res = {}
@@ -1672,8 +1680,8 @@ class H(BaseHTTPRequestHandler):
                 c["reread_minutes"] = max(5, min(1440, int(d["reread_minutes"])))
             if "eject_after" in d:
                 c["eject_after"] = bool(d["eject_after"])
-            if re.fullmatch(r"[A-Za-z]:", str(d.get("drive", ""))):
-                c["drive"] = d["drive"].upper()
+            if clean_drive(d.get("drive")):
+                c["drive"] = clean_drive(d.get("drive"))
             if d.get("read_mode") in ("deep", "raw", "standard"):
                 c["read_mode"] = d["read_mode"]
             save_cfg(c)

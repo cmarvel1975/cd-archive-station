@@ -280,3 +280,26 @@ class LinuxLeftoverWindowTests(unittest.TestCase):
                     f.write(b"\0".join(args) + b"\0")
             os.makedirs(os.path.join(d, "self"))
             self.assertEqual(sorted(station_ui.linux_processes(d)), [(42, "chromium --user-data-dir=/p"), (43, "bash")])
+
+
+class LinuxDriveNameTests(unittest.TestCase):
+    """Linux drive names are case-sensitive device paths: /dev/sr0 must never become /DEV/SR0."""
+
+    def test_choose_drive_keeps_linux_paths(self):
+        import station_ui
+        with patch.object(station_ui.hostos, "WINDOWS", False):
+            self.assertEqual(station_ui.choose_drive("/dev/sr1", ["/dev/sr0", "/dev/sr1"], lambda d: "real", lambda d: False),
+                             ("/dev/sr1", False))
+            self.assertEqual(station_ui.choose_drive("/dev/sr0", [], lambda d: "real", lambda d: False), ("/dev/sr0", False))
+
+    def test_windows_letters_still_upper_case(self):
+        import station_ui
+        with patch.object(station_ui.hostos, "WINDOWS", True):
+            self.assertEqual(station_ui.choose_drive("e:", ["E:"], lambda d: "real", lambda d: False), ("E:", False))
+
+    def test_settings_accept_a_linux_drive(self):
+        import station_ui
+        self.assertEqual(station_ui.clean_drive("/dev/sr2", linux=True), "/dev/sr2")
+        self.assertIsNone(station_ui.clean_drive("/etc/passwd", linux=True))
+        self.assertEqual(station_ui.clean_drive("e:", linux=False), "E:")
+        self.assertIsNone(station_ui.clean_drive("/dev/sr0", linux=False))
