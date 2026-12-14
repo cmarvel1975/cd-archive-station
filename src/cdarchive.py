@@ -23,7 +23,7 @@ _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) e
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.7.15"
+APP_VERSION = "0.7.16"
 
 
 def library_root(c):
@@ -917,8 +917,8 @@ def cmd_deep(a):
     stage(base, "Hashing and checking the image")
     hs = write_hash_manifest(ddir, base, r["files"], a.title)
     iso = r.get("iso")
-    bad = [x["lba"] for x in r["unrecovered"]]
     bin1 = r["files"][1]
+    bad = deepread.unproven_lbas(r)
     try:
         imp = iso9660.impact(bin1, bad) if bad else {"files": [], "outside": 0}
     except Exception as e:
@@ -983,7 +983,9 @@ def cmd_repair(a):
     pkg = norm(a.package)
     base, odir, fdir, _ = _disc_dirs(pkg, a.disc)
     res = json.load(open(os.path.join(odir, "read_result.json"), encoding="utf-8"))
-    bad = [x["lba"] for x in res.get("unrecovered", [])]
+    import deepread
+    _bins = sorted(f for f in os.listdir(odir) if f.endswith(".bin"))
+    bad = deepread.unproven_lbas(res, os.path.join(odir, _bins[0]) if _bins else None)
     import safety
     items = list(a.ia)
     if a.auto:

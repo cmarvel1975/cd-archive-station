@@ -1313,7 +1313,8 @@ function fillSettings() {
   if (!S) return; const c = S.config;
   $('#c-lib').value = c.library_root; $('#c-mode').value = c.read_mode; $('#c-plan').value = c.read_plan; $('#c-min').value = c.reread_minutes; $('#c-eject').checked = !!c.eject_after;
   const ds = new Set([...(S.drive.drives || []), c.drive]);
-  $('#c-drive').innerHTML = [...ds].map(d => `<option ${d === c.drive ? 'selected' : ''}>${esc(d)}</option>`).join('');
+  const virt = new Set(S.drive.virtual || []);
+  $('#c-drive').innerHTML = [...ds].map(d => `<option value="${esc(d)}" ${d === c.drive ? 'selected' : ''}>${esc(d)}${virt.has(d) ? ' (virtual drive, for mounted images)' : ''}</option>`).join('');
 }
 function fillUpdates() {
   if (!S) return; const c = S.config;

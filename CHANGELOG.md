@@ -5,6 +5,12 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.16] - 2026-12-14
+
+### Fixed
+- **"The tray is open" after replugging the USB drive.** While the drive was unplugged the app switched to an empty virtual drive (Windows' own image mounter) and saved it, so after the replug it kept watching a drive that has no tray. Now the app knows virtual drives by their name, never saves one as a stand-in, goes back to your drive when it returns, and leaves an empty virtual drive for a real one. Settings marks virtual drives in the drive list.
+- **Damaged-file list cut short on badly scratched discs.** `read_result.json` kept only the first 5,000 unproven sectors, and the read report, the damaged-file list and Repair all worked from that list. On Games Disc 2 (14,262 unproven sectors) the report named 5 damaged files instead of 10, and Repair would have left over 9,000 sectors unfixed. The full list is now kept as runs (`unrecovered_runs`). For reads made before this version, Repair rebuilds the missing part of the list from the image itself.
+
 ## [0.7.15] - 2026-12-14
 
 ### Added

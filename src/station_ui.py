@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.7.15"
+APP_VERSION = "0.7.16"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -151,6 +151,35 @@ class InsertTracker:
         return self.seq
 
 
+VIRTUAL_NAMES = ("VIRTUAL", "WINCDEMU", "BAZIS", "DAEMON", "DTSOFT", "ALCOHOL", "MAGICISO", "POWERISO")
+
+
+def is_virtual_inquiry(inq):
+    """Windows' own image mounter answers "Msft Virtual DVD-ROM"; WinCDEmu, DAEMON Tools and friends name
+    themselves too. A drive like that has no tray and no disc of its own."""
+    text = f"{inq.get('vendor', '')} {inq.get('product', '')}".upper()
+    return any(n in text for n in VIRTUAL_NAMES)
+
+
+def choose_drive(saved, cds, kind_of, ready_of):
+    """Which drive to watch, and whether to save it as the owner's drive. kind_of(letter) -> "real",
+    "virtual" or None (unknown counts as real); ready_of(letter) -> a disc or image is in it.
+    - the saved drive is there: keep it, unless it is an empty virtual drive and a real drive exists;
+    - the saved drive is gone (USB drive unplugged): watch another for now but keep the saved letter,
+      so the drive is picked up again when it comes back; a real drive found instead is saved."""
+    saved = (saved or "").upper()
+    real = [d for d in cds if kind_of(d) != "virtual"]
+    if saved in cds:
+        if kind_of(saved) == "virtual" and real and not ready_of(saved):
+            return real[0], True
+        return saved, False
+    if not cds:
+        return saved, False
+    if real:
+        return real[0], True
+    return cds[0], False
+
+
 class DriveWatch(threading.Thread):
     daemon = True
 
@@ -159,6 +188,37 @@ class DriveWatch(threading.Thread):
         self.state = {"letter": "", "ready": False, "label": "", "fs": "", "serial": "", "size": 0, "drives": [],
                       "insert": 0}
         self.inserts = InsertTracker()
+        self.kinds = {}
+
+    def kind_of(self, letter):
+        """ "real" or "virtual" from the drive's own name (SCSI INQUIRY), asked once per letter; None while
+        unknown (a job holds the drive, or it did not answer within 5 s)."""
+        if letter in self.kinds:
+            return self.kinds[letter]
+        if JOB.running() or movie_busy():
+            return None
+        res = {}
+
+        def ask():
+            try:
+                import scsi
+                with scsi.Drive(letter) as d:
+                    res["v"] = "virtual" if is_virtual_inquiry(d.inquiry()) else "real"
+            except Exception:
+                pass
+        t = threading.Thread(target=ask, daemon=True)
+        t.start()
+        t.join(5)
+        if "v" in res:
+            self.kinds[letter] = res["v"]
+        return res.get("v")
+
+    def quick_ready(self, letter):
+        res = {}
+        t = threading.Thread(target=lambda: res.update(self.probe(letter)), daemon=True)
+        t.start()
+        t.join(3)
+        return bool(res.get("ready"))
 
     @staticmethod
     def cd_drives():
@@ -189,9 +249,11 @@ class DriveWatch(threading.Thread):
             c = cfg()
             letter = c.get("drive", "D:")
             cds = self.cd_drives()
-            if cds and letter.upper() not in cds:
-                # the saved letter is not a CD/DVD drive (fresh install guessed, or the USB drive got a new letter)
-                letter = c["drive"] = cds[0]
+            if set(self.kinds) - set(cds):
+                self.kinds = {k: v for k, v in self.kinds.items() if k in cds}
+            letter, keep = choose_drive(letter, cds, self.kind_of, self.quick_ready)
+            if keep and c.get("drive", "").upper() != letter:
+                c["drive"] = letter
                 save_cfg(c)
             res = {}
             t = threading.Thread(target=lambda: res.update(self.probe(letter)), daemon=True)
@@ -204,7 +266,7 @@ class DriveWatch(threading.Thread):
                     st["tray"] = scsi.tray_state(letter)
                 except Exception:
                     pass
-            st.update(letter=letter, drives=cds)
+            st.update(letter=letter, drives=cds, virtual=[d for d in cds if self.kinds.get(d) == "virtual"])
             st["insert"] = self.inserts.update(st)
             self.state = st
             time.sleep(2)
