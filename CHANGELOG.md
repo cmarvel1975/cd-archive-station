@@ -5,6 +5,16 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.8] - 2026-12-14
+
+### Added
+- **Rename a game** (pencil button in the Library drawer): new title and folder name; every disc, copy, report, the inventory and the cover follow. A change of letter case only (MAFIA to Mafia) works too.
+- **Move a disc to another game** (folder-arrow button on each disc): for a game whose discs were saved under different names, e.g. Mafia CD 1 as "Mafia_Cd_1" and CD 2 as "MAFIA". Image files are renamed and the cue sheet, dat, hash list, read report and read result follow. Files copied off the disc and read logs never change. A disc number that is already taken is refused.
+
+### Changed
+- Identify puts disc 2 of a game in the same game as disc 1 (same CD label apart from the number, or the same name in other letter case), and makes all-capital program names readable ("MAFIA" becomes "Mafia"; short acronyms like GTA stay).
+- Pressing Read on a disc that is already saved now says so ("Already saved: Disc 2 of MAFIA is already saved (VERIFIED). Nothing was overwritten…") instead of "Stopped with a problem" with the last read's progress line.
+
 ## [0.7.7] - 2026-12-14
 
 ### Fixed

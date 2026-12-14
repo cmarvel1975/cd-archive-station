@@ -137,6 +137,7 @@ label.f{display:block;font-size:12.5px;color:var(--muted);margin:0 0 5px;font-we
 .in:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--info-bg)}
 select.in option{background:var(--panel-solid)}
 .frow{display:grid;grid-template-columns:1fr 92px;gap:10px;margin-bottom:12px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .fone{margin-bottom:12px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 14px;border-radius:12px;
   border:1px solid var(--line2);background:var(--panel2);cursor:pointer;font-weight:600;font-size:14.5px;transition:transform .08s,background .15s,border-color .15s;position:relative;overflow:hidden}
@@ -777,7 +778,10 @@ function render(s) {
     if (!mm && /^data track, reading/i.test(txt)) { sub = txt; }
     else sub = mm ? `Reading the ${mm[1].toLowerCase()} · pass ${mm[2]} of ${mm[3]} · ${mm[4]}%` : (txt || 'Starting…');
   } else if (job.action && job.exit != null && job.ended && Date.now() / 1000 - job.ended < 3600 && job.action !== 'identify') {
-    title = job.exit === 0 ? 'Finished' : 'Stopped with a problem'; sub = txt || '';
+    const why = jobReason(job), ok = job.exit === 0;
+    title = ok ? 'Finished' : /^EXISTS/.test(why) ? 'Already saved' : 'Stopped with a problem';
+    // the progress line belongs to the last disc read: show it only for a disc task, never for a refusal
+    sub = (ok && DISC_ACTS.includes(job.action) ? txt : why.replace(/^(EXISTS|MOVE FAILED): /, '')) || txt || '';
   } else if (d.ready) { title = 'Disc ready'; sub = 'Identify it, check the title, then press Image.'; }
   else if (d.tray === 'open') { title = 'The tray is open'; sub = 'Put the disc in and push the tray in until it clicks. This drive can\'t close it by itself.'; }
   else if (d.tray === 'starting') { title = 'Disc is starting up'; sub = 'Give it a few seconds.'; }
@@ -993,6 +997,16 @@ const COPIES = ['original', 'fixed', 'patched', 'files'];
 const COPY_TXT = {original:'exactly as read', fixed:'repaired from a proven outside source', patched:'updated with an official patch', files:'files only (no image possible)'};
 const copyChips = cs => COPIES.map(c => `<span class="cp ${c} ${(cs || []).includes(c) ? 'on' : ''}" title="${COPY_TXT[c]}">${c}</span>`).join('');
 let DR = null;
+const DISC_ACTS = ['image', 'salvage', 'repair', 'patch', 'extract', 'finish'];
+function jobReason(job) {
+  const lg = (job.log || []).filter(l => !/^[<>]/.test(l) && String(l).trim());
+  for (let i = lg.length - 1; i >= 0; i--) {
+    const l = String(lg[i]).trim();
+    if (l.startsWith('{')) { try { const j = JSON.parse(l); if (j.message) return j.message; } catch (e) {} continue; }
+    return l;
+  }
+  return '';
+}
 async function openPkg(name) {
   const p = LIB.find(x => x.package === name) || {package:name, title:name, discs:[], copies:[]};
   let t = {};
@@ -1003,8 +1017,16 @@ async function openPkg(name) {
   const infos = {};
   await Promise.all(discs.map(async n => { try { infos[n] = await api(`/api/disc?package=${encodeURIComponent(name)}&disc=${n}`); } catch (e) { infos[n] = {copies:{}}; } }));
   DR = {name, p, infos};
-  $('#drawer').innerHTML = `<div style="display:flex;align-items:center;gap:12px"><h2 style="font-size:24px">${esc(p.title)}</h2><button class="iconbtn" style="margin-left:auto" onclick="closeDrawer()" title="Close" aria-label="Close">✕</button></div>
+  $('#drawer').innerHTML = `<div style="display:flex;align-items:center;gap:12px"><h2 style="font-size:24px">${esc(p.title)}</h2>
+      <button class="iconbtn" style="margin-left:auto" onclick="toggleForm('dr-ren')" title="Rename this game" aria-label="Rename this game"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button>
+      <button class="iconbtn" onclick="closeDrawer()" title="Close" aria-label="Close">✕</button></div>
     <div class="muted" style="margin:4px 0 6px">${esc(p.package)}</div>
+    <div class="subform" id="dr-ren">
+      <b>Rename this game</b><p class="muted" style="font-size:13px;margin:4px 0 10px">Every disc, copy, report and the cover follow the new name. Use the game's real title.</p>
+      <div class="grid2"><div><label class="f" for="dr-rt">Title</label><input class="in" id="dr-rt" value="${esc(p.title)}"></div>
+      <div><label class="f" for="dr-rp">Folder name</label><input class="in" id="dr-rp" value="${esc(p.package)}"></div></div>
+      <button class="btn primary" style="margin-top:10px" onclick="runRename('${esc(name)}')">Rename</button>
+    </div>
     ${p.state === 'COMPLETE' ? '' : `<div class="verdict" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:10px 0"><span style="flex:1;min-width:220px">Still open. Close it once every disc is read: only closed games can be shared.</span><button class="btn primary" id="dr-close">Close game</button></div>`}
     <div id="dr-art"></div>
     ${discs.length ? discs.map(n => discBox(name, n, infos[n], p.discs.find(d => String(+d.disc_number) === n))).join('') : '<p class="muted">No disc yet.</p>'}
@@ -1032,7 +1054,15 @@ function discBox(pkg, n, info, row) {
       ${cs.includes('original') ? `<button class="btn" onclick="toggleForm('${id}r')">🛠 Repair</button><button class="btn" onclick="toggleForm('${id}p')">⬆ Patch</button>
       <button class="btn" onclick="doAction('extract','${esc(pkg)}','${n}',{copy:'${cs.includes('patched') ? 'patched' : cs.includes('fixed') ? 'fixed' : 'original'}'})">🗂 Copy files out</button>` : ''}
       <button class="iconbtn" onclick="logsFor('${esc(pkg)}','${n}')" title="Read the log" aria-label="Read the log"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h7"/></svg></button>
+      <button class="iconbtn" onclick="toggleForm('${id}m')" title="Move this disc to another game" aria-label="Move this disc to another game"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M10 13h6M13 10l3 3-3 3"/></svg></button>
       <button class="btn danger" onclick="toggleForm('${id}x')">Delete…</button>
+    </div>
+    <div class="subform" id="${id}m">
+      <b>Move disc ${n} to another game</b><p class="muted" style="font-size:13px;margin:4px 0 10px">For a game whose discs were saved under different names. Type a new name to make a new game.</p>
+      <div class="frow" style="margin:0"><div><label class="f" for="${id}mg">Game folder</label><input class="in" id="${id}mg" list="pkglist" placeholder="Mafia"></div>
+      <div><label class="f" for="${id}mn">Disc #</label><input class="in" id="${id}mn" type="number" min="1" max="99" value="${n}"></div></div>
+      <datalist id="pkglist">${LIB.filter(x => x.package !== pkg).map(x => `<option value="${esc(x.package)}">${esc(x.title)}</option>`).join('')}</datalist>
+      <button class="btn primary" style="margin-top:10px" onclick="runMove('${esc(pkg)}','${n}','${id}')">Move disc</button>
     </div>
     <div class="subform" id="${id}r">
       <b>Repair damaged files</b><p class="muted" style="font-size:13px;margin:4px 0 10px">Point at anything that may hold the same files: a patch, another disc image, a folder, a ZIP/7z/RAR. A file is used only if every byte the disc read cleanly matches it. The result goes to <b>fixed</b>; the original is never changed.</p>
@@ -1051,6 +1081,31 @@ function discBox(pkg, n, info, row) {
       <b>Delete</b><p class="muted" style="font-size:13px;margin:4px 0 10px">Deleting can't be undone.</p>
       <div class="acts">${cs.map(c => `<button class="btn danger" onclick="delCopy('${esc(pkg)}','${n}','${c}')">Delete ${c}</button>`).join('')}<button class="btn danger" onclick="delCopy('${esc(pkg)}','${n}','all')">Delete every copy of disc ${n}</button></div>
     </div></div>`;
+}
+async function libMove(body, openAfter) {
+  try {
+    await api('/api/run', {action:'move', ...body});
+    toast('Moving…');
+    for (let i = 0; i < 40; i++) {
+      await new Promise(r => setTimeout(r, 500));
+      const s = await api('/api/state');
+      if (!s.job.running) {
+        if (s.job.exit !== 0) { toast(jobReason(s.job).replace(/^MOVE FAILED: /, '') || 'The move did not work'); return; }
+        toast(jobReason(s.job) || 'Done'); await loadLibrary(); openPkg(openAfter); return;
+      }
+    }
+  } catch (e) { toast(e.message); }
+}
+function runRename(pkg) {
+  const title = $('#dr-rt').value.trim(), to = $('#dr-rp').value.trim() || title;
+  if (!title) return toast('Enter the title.');
+  libMove({package:pkg, to, title}, to.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, ''));
+}
+function runMove(pkg, disc, id) {
+  const to = document.getElementById(id + 'mg').value.trim(), nd = document.getElementById(id + 'mn').value.trim();
+  if (!to) return toast('Choose or type the game to move this disc to.');
+  if (!/^\d{1,2}$/.test(nd) || +nd < 1) return toast('Disc # must be 1 to 99.');
+  libMove({package:pkg, disc, to, to_disc:nd}, to.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, ''));
 }
 function toggleForm(id) { const el = document.getElementById(id); el.classList.toggle('on'); }
 async function doAction(action, pkg, disc, extra) {

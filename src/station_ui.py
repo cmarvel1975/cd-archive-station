@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.7.7"
+APP_VERSION = "0.7.8"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -293,6 +293,16 @@ def run_action(d):
             return False, "Folder name is required."
         args = ["finish", "--package", pkg] + (["--expected", str(d["expected"])] if str(d.get("expected", "")).isdigit() else [])
         return JOB.start("finish", args, {"package": pkg})
+    if a == "move":
+        to = str(d.get("to", "")).strip()
+        if not pkg or not to:
+            return False, "Choose the game and its new name."
+        args = ["move", "--package", pkg, "--to", to]
+        if str(d.get("disc", "")).isdigit():
+            args += ["--disc", str(int(d["disc"])), "--to-disc", str(int(d.get("to_disc") or d["disc"]))]
+        if title:
+            args += ["--title", title]
+        return JOB.start("move", args, {"package": to})
     if a in ("eject", "report"):
         return JOB.start(a, [a])
     return False, f"Unknown action {a!r}"
