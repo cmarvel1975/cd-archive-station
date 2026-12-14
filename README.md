@@ -2,7 +2,7 @@
 
 # 💿 CD Archive Station
 
-**Bit-perfect, verified archiving of PC game and software CDs, one package at a time.**
+**Preserve, verify, and make usable the contents of optical discs—one disc and multi-disc package at a time.**
 
 ![version](https://img.shields.io/badge/version-0.7.0-4F8CFF) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-deep%20read%20%2B%20redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E)
 
@@ -10,6 +10,31 @@
 
 > [!IMPORTANT]
 > CD Archive Station reads discs only. It never writes to a source disc, never overwrites an existing image, and does not bypass copy protection.
+
+## Mission: universal optical-media preservation
+
+CD Archive Station is not limited to PC game CDs or DVD movie conversion. It is intended to preserve the contents of optical discs regardless of source, author, or authoring application:
+
+- Commercial DVD movies, including rare and out-of-print titles.
+- Home-authored DVDs and videos made with free or commercial authoring software.
+- Wedding, funeral, memorial, family-history, photo-slideshow, and other personal keepsakes.
+- PC game/software CDs and DVDs, installers, drivers, utilities, bootable media, and custom data discs.
+- Audio CDs, mixed-mode discs, VCD, SVCD, CD-ROM, DVD-ROM, DVD-Video, and unknown or hybrid media.
+
+**Preserve first; create access copies second.** Keep the best available original image or exact file-level preservation copy separate from MP4/MKV videos, FLAC/WAV tracks, extracted files, repaired images, patched images, and installed copies. Never silently discard source content or overwrite a preservation master.
+
+### Preservation rules
+
+1. Identify the media, sessions, tracks, filesystems, and content before choosing a workflow. Ask when identification or naming is uncertain.
+2. Preserve the best available original representation. ISO is not suitable for every format: audio and mixed-mode discs need track-aware handling such as BIN/CUE where supported.
+3. Retain DVD structures (VIDEO_TS, IFO, BUP, VOB), menus, chapters, streams, boot information, metadata, and directory layout wherever readable.
+4. Generate convenient access copies separately: DVD video to MP4/MKV, audio tracks to lossless FLAC/WAV, and software/data as preserved files or images.
+5. Record hashes, failed sectors/ranges, retries, substitutions, and validation. Never call an archive clean or bit-perfect if bytes were substituted or errors remain.
+6. Group multi-disc products and personal packages together. Eject and request the next disc before starting another package.
+7. Keep source discs read-only. Detect and report access restrictions; do not add unauthorized copy-protection circumvention.
+
+The detailed product requirements and staged delivery plan are in [docs/UNIVERSAL-OPTICAL-MEDIA-PRESERVATION.md](docs/UNIVERSAL-OPTICAL-MEDIA-PRESERVATION.md). This is the target mission, **not a claim that every listed format is already implemented**. See [ROADMAP.md](ROADMAP.md) for staged implementation.
+
 
 ## ✨ Features
 
