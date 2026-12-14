@@ -272,6 +272,40 @@ class DriveWatch(threading.Thread):
             time.sleep(2)
 
 
+DONE_TITLES = {"image": "Disc read", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
+               "extract": "File copy"}
+
+
+def done_message(action, code, stopped, meta):
+    """(title, text) for the notice when a job ends, or None (Stop pressed, or a quick job)."""
+    if stopped or action not in DONE_TITLES:
+        return None
+    what = DONE_TITLES[action]
+    game = (meta or {}).get("title") or ""
+    if code == 0:
+        return f"{what} finished", (f"{game}: " if game else "") + "open CD Archive Station to see the result."
+    return f"{what} stopped with an error", (f"{game}: " if game else "") + "open CD Archive Station to see what happened."
+
+
+def balloon_script(title, text):
+    q = lambda x: "'" + str(x).replace("'", "''") + "'"
+    return ("Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; "
+            "$n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; "
+            f"$n.Visible = $true; $n.ShowBalloonTip(15000, {q(title[:48])}, {q(text[:200])}, 'Info'); "
+            "Start-Sleep -Seconds 16; $n.Dispose()")
+
+
+def notify_done(title, text):
+    if os.name != "nt":
+        return
+    try:
+        subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", balloon_script(title, text)],
+                         creationflags=NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
 # ---------------------------------------------------------------- one background job at a time
 class Job:
     def __init__(self):
@@ -330,6 +364,9 @@ class Job:
         stopped = bool(self.info.get("stopping"))
         self.info.update(running=False, ended=time.time(), exit=p.returncode, stopping=False, cancelled=stopped)
         self.log.append("< stopped by the user" if stopped else f"< finished with exit code {p.returncode}")
+        msg = done_message(action, p.returncode, stopped, self.info.get("meta"))
+        if msg:
+            notify_done(*msg)
 
     def finish_now(self):
         """Ask a running disc read to stop retrying and save what is proven (it checks for this file)."""

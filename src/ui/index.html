@@ -321,7 +321,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
                 <div class="chips" id="chips"></div>
                 <div class="stats">
                   <div class="stat"><small>Speed</small><b id="s-speed">–</b><canvas id="spark"></canvas></div>
-                  <div class="stat"><small>Time left · pass</small><b id="s-eta">–</b></div>
+                  <div class="stat"><small>Time left</small><b id="s-eta">–</b></div>
                   <div class="stat"><small>Sectors read</small><b id="s-done">–</b></div>
                   <div class="stat"><small>Not proven · repaired</small><b id="s-bad">–</b></div>
                 </div>
@@ -574,6 +574,14 @@ const T = new URLSearchParams(location.search).get('t');
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtB = n => { n = +n || 0; const u = ['B','KB','MB','GB','TB']; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return (i ? n.toFixed(n < 10 ? 2 : 1) : n) + ' ' + u[i]; };
+const coarse = s => s < 60 ? 1 : s < 3600 ? Math.max(5, Math.round(s / 300) * 5) : Math.round(s / 1800) / 2;
+function fmtRange(lo, hi) {
+  // a range, rounded coarsely: a damaged disc makes any single figure a guess
+  const l = coarse(lo), h = coarse(hi), lu = lo < 3600 ? 'min' : 'h', hu = hi < 3600 ? 'min' : 'h';
+  if (lu === hu && l === h) return 'about ' + l + ' ' + lu;
+  return lu === hu ? `${l}–${h} ${hu}` : `${l} ${lu} – ${h} ${hu}`;
+}
+const fmtClock = t => new Date(t * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
 const fmtT = s => { if (!isFinite(s) || s < 0) return '–'; s = Math.round(s); if (s < 60) return s + ' s'; const m = Math.round(s / 60); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; };
 async function api(path, body) {
   const r = await fetch(path, body ? {method:'POST', headers:{'X-Token':T,'Content-Type':'application/json'}, body:JSON.stringify(body)} : {headers:{'X-Token':T}});
@@ -770,7 +778,14 @@ async function poll() {
   try { S = await api('/api/state'); render(S); renderUpdate(S.update); } catch (e) { $('#stitle').textContent = 'Lost contact with the app'; $('#ssub').textContent = String(e.message); }
   setTimeout(poll, 1000);
 }
+let wasRun = false;
+const baseTitle = document.title;
+window.addEventListener('focus', () => { document.title = baseTitle; });
 function render(s) {
+  { const j = s.job || {};
+    if (wasRun && !j.running && j.action && !['identify', 'eject'].includes(j.action) && !document.hasFocus())
+      document.title = (j.cancelled ? '■ Stopped' : j.exit === 0 ? '✓ Done' : '⚠ Error') + ' · ' + baseTitle;
+    wasRun = !!j.running; }
   $('#ver').textContent = 'v' + s.version + (s.computer ? ' · ' + s.computer : '');
   const d = s.drive || {}, job = s.job || {}, run = job.running;
   // drive card
@@ -823,6 +838,8 @@ function render(s) {
   if (job.meta && job.meta.title) chips.push(`<span class="chip">Game <b>${esc(job.meta.title)}</b></span>`);
   if (job.meta && job.meta.disc) chips.push(`<span class="chip">Disc <b>${esc(job.meta.disc)}</b></span>`);
   if (run && job.started) chips.push(`<span class="chip">Running for <b>${fmtT(Date.now() / 1000 - job.started)}</b></span>`);
+  if (run && s.map && s.map.proven_pct != null && job.action === 'image') chips.push(`<span class="chip" title="Sectors read and proven correct so far: these are safe even if you stop">Proven <b>${s.map.proven_pct}%</b></span>`);
+  if (run && s.map && s.map.last_good && Date.now() / 1000 - s.map.last_good > 20) chips.push(`<span class="chip" title="The drive is retrying damaged sectors; each try can take 10-15 s">Last good data <b>${fmtT(Date.now() / 1000 - s.map.last_good)} ago</b></span>`);
   $('#chips').innerHTML = chips.join('');
   // map + stats
   const m = s.map; lastMap = m; drawMap(m);
@@ -831,7 +848,10 @@ function render(s) {
     $('#maplbl').textContent = 'Sector map · ' + m.label + (m.phase ? ' · ' + m.phase : '') + (m.speed && m.speed !== 'max' ? ' · ' + m.speed : '');
     if (spdKey !== m.label) { spdKey = m.label; SPD = []; } if (m.mbps && SPD[SPD.length - 1] !== m.mbps) { SPD.push(m.mbps); if (SPD.length > 80) SPD.shift(); } drawSpark();
     $('#s-speed').textContent = m.mbps ? m.mbps.toFixed(2) + ' MB/s' : '–';
-    $('#s-eta').textContent = m.mbps ? fmtT((m.count - m.done) * unit / (m.mbps * 1048576)) : '–';
+    const nowS = Date.now() / 1000, eta = $('#s-eta');
+    if (run && m.deadline && m.deadline > nowS) { eta.textContent = 'by ' + fmtClock(m.deadline); eta.title = 'The time limit for this step ends then at the latest (Settings: Time limit for re-reads). It often ends sooner.'; }
+    else if (run && m.eta) { eta.textContent = fmtRange(m.eta[0], m.eta[1]); eta.title = 'From the pace of the last few minutes. Damaged spots slow it down.'; }
+    else { eta.textContent = '–'; eta.title = run ? 'No steady pace yet to estimate from (the drive is working through damage).' : ''; }
     $('#s-done').textContent = m.done.toLocaleString() + ' / ' + m.count.toLocaleString();
     $('#s-bad').textContent = m.bad_total.toLocaleString() + ' · ' + (m.rec_total || 0).toLocaleString() + (m.prot_total ? ' · 🔒 ' + m.prot_total.toLocaleString() : '');
     $('#s-bad').title = m.prot_total ? m.prot_total.toLocaleString() + ' sector(s) in the copy-protection area are unreadable on purpose and were skipped' : '';

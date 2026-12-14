@@ -134,6 +134,25 @@ def volume_info():
             "serial": f"{serial.value >> 16:04X}-{serial.value & 0xFFFF:04X}"}
 
 
+AWAKE_COMMANDS = {"image", "standard", "deep", "salvage", "fill", "repair", "patch", "extract"}
+
+
+def _kernel32():
+    return getattr(getattr(ctypes, "windll", None), "kernel32", None)
+
+
+def keep_awake():
+    """Ask Windows not to sleep while this process runs a disc job (it cannot stop a closed lid or a
+    sleep the owner chooses). Windows drops the request by itself when the process ends."""
+    k = _kernel32()
+    if not k:
+        return False
+    try:
+        return bool(k.SetThreadExecutionState(0x80000000 | 0x00000001))   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    except Exception:
+        return False
+
+
 def cmd_status(a):
     info = ps(f"Get-CimInstance Win32_CDROMDrive | ? Drive -eq '{DRIVE}' | "
               "select Drive,Name,MfrAssignedRevisionLevel,MediaLoaded,MediaType | ConvertTo-Json")
@@ -1683,6 +1702,8 @@ def main():
      "deep": cmd_deep, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
      "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
     code = 0
+    if a.c in AWAKE_COMMANDS:
+        keep_awake()
     try:
         fn(a)
     except SystemExit as e:

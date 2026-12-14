@@ -140,6 +140,29 @@ class Map:
         self.last = 0
         self.phase = ""
         self.speed_label = "max"
+        self.deadline = None            # epoch time a time limit ends this phase at the latest
+        self.hist = [(self.t0, 0)]      # (time, sectors done) of recent writes, for the time-left range
+        self.last_good = self.t0        # when the drive last gave new good data
+        self._seen = (0, 0, 0)
+
+    def estimate(self, now):
+        """(low, high) seconds left for the sector-by-sector pass, from the pace of the last 2 minutes
+        (and the last 15 as the slow end), or None while there is no recent pace to go by."""
+        left = self.count - self.done
+        if left <= 0:
+            return None
+
+        def rate(window):
+            old = [(t, d) for t, d in self.hist if now - t <= window and now - t >= 5]
+            if not old:
+                return 0.0
+            t, d = old[0]
+            return (self.done - d) / (now - t) if now > t else 0.0
+        fast, slow = rate(120), rate(900)
+        if fast <= 0:
+            return None
+        slow = min(fast, slow) if slow > 0 else fast
+        return [round(left / fast * 0.85), round(left / slow * 1.3)]
 
     def write(self, force=False):
         if not MAP_FILE:
@@ -149,6 +172,12 @@ class Map:
             return
         self.last = now
         el = max(now - self.t0, 0.001)
+        seen = (self.done, -len(self.bad), len(self.rec))
+        if any(a > b for a, b in zip(seen, self._seen)):
+            self.last_good = now
+        self._seen = seen
+        eta = self.estimate(now)
+        self.hist = [(t, d) for t, d in self.hist if now - t <= 900] + [(now, self.done)]
         try:
             tmp = MAP_FILE + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
@@ -158,6 +187,8 @@ class Map:
                            "prot": _ranges(self.prot, self.start),
                            "bad_total": len(self.bad), "rec_total": len(self.rec), "prot_total": len(self.prot),
                            "phase": self.phase,
+                           "eta": eta, "deadline": self.deadline, "last_good": self.last_good,
+                           "proven_pct": round(max(0, self.done - len(self.bad)) * 100.0 / max(self.count, 1), 1),
                            "speed": self.speed_label,
                            "mbps": round(self.done * self.unit / el / 1048576, 3), "t": now}, f)
             os.replace(tmp, MAP_FILE)
@@ -421,6 +452,7 @@ class DataReader:
         d, start, count = self.d, self.start, self.count
         d.set_speed(None)
         self.map.phase = "Reading every sector (raw + C2 error flags)"
+        self.map.deadline = None
         pend, pend_lba = [], start
         lba = start
         t_last = time.time()
@@ -502,6 +534,7 @@ class DataReader:
         if not self.damaged:
             return
         self.map.phase = "Damaged spots: reading up to the scratch from both sides"
+        self.map.deadline = deadline
         self._tick_t = 0.0
         left = 0
         for j, (a, b) in enumerate(self.damaged):
@@ -777,6 +810,7 @@ class DataReader:
         t0 = time.time()
         deadline = t0 + budget_s
         self.map.phase = "Copy protection area: reading what can be read, skipping what is unreadable on purpose"
+        self.map.deadline = deadline
         self.d.set_speed(None)
         for a, b in self.areas:
             self.read_area(a, b, deadline)
@@ -822,6 +856,7 @@ class DataReader:
             self.d.set_speed(speed)
             self.map.speed_label = lbl
             self.map.phase = f"Re-reading {len(todo)} sector(s): round {rnd} of {len(self.plan)} at {lbl}"
+            self.map.deadline = t0 + self.budget if self.budget else None
             log("round", round=rnd, speed=lbl, tries=tries, sectors=len(todo))
             fixed = 0
             for j, lba in enumerate(todo):
