@@ -321,26 +321,46 @@ def _split_mp4(ff, out, target_mb, log=print):
     return parts
 
 
+_NVENC = {}
+
+
+def nvenc_ready(ff):
+    """(True, "") when this PC can really encode with NVIDIA NVENC: a one-second test encode, because
+    the encoder is listed in every FFmpeg build even when there is no NVIDIA card or the driver is too
+    old for it (a GTX 10-series on its last driver, 58x, can't run FFmpeg 9's NVENC). Cached per run."""
+    if ff in _NVENC:
+        return _NVENC[ff]
+    try:
+        r = subprocess.run([ff, "-hide_banner", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=320x240:duration=1",
+                            "-c:v", "h264_nvenc", "-f", "null", "-"], capture_output=True, text=True,
+                           errors="replace", timeout=60, creationflags=NO_WINDOW)
+        err = r.stderr or ""
+        if r.returncode == 0:
+            res = (True, "")
+        elif "minimum required Nvidia driver" in err:
+            m = re.search(r"minimum required Nvidia driver for nvenc is ([\d.]+)", err)
+            res = (False, "The NVIDIA driver is too old for GPU encoding" + (f" (needs {m.group(1)} or newer)." if m else "."))
+        else:
+            res = (False, "No NVIDIA GPU encoder is available on this PC.")
+    except (OSError, subprocess.SubprocessError):
+        res = (False, "The NVIDIA GPU encoder could not be checked.")
+    _NVENC[ff] = res
+    return res
+
+
 def encode(ff, inputs, out, quality="best", progress=None, log=print, duration=None,
            encoder="auto", split_mb=0):
     """Encode one continuous H.264/AAC MP4; Automatic prefers NVENC and falls back to x264."""
     src = inputs[0] if len(inputs) == 1 else "concat:" + "|".join(inputs)
     modes = ["cpu"]
     if encoder in ("auto", "gpu"):
-        try:
-            check = subprocess.run([ff, "-hide_banner", "-encoders"], capture_output=True, text=True,
-                                   timeout=30, creationflags=NO_WINDOW)
-            available = "h264_nvenc" in (check.stdout or "")
-        except (OSError, subprocess.SubprocessError) as exc:
-            available = False
-            if encoder == "gpu":
-                raise RuntimeError(f"Could not check NVIDIA NVENC: {exc}") from exc
-        if available:
+        ok, why = nvenc_ready(ff)
+        if ok:
             modes = ["gpu", "cpu"] if encoder == "auto" else ["gpu"]
         elif encoder == "gpu":
-            raise RuntimeError("This FFmpeg build does not expose NVIDIA NVENC. Choose Automatic or CPU.")
+            raise RuntimeError(why + " Choose Automatic or CPU.")
         else:
-            log("NVIDIA NVENC unavailable; using CPU x264.")
+            log(why + " Using the CPU (x264).")
     import threading
     temp = out + ".part.mp4"
     last_error = "unknown FFmpeg error"
