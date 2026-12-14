@@ -123,7 +123,11 @@ elseif (-not $cfg.drive -or -not ($drives | Where-Object Drive -eq $cfg.drive)) 
 }
 $cfg.python = $py
 $cfg.redumper = $redumper.FullName
-foreach ($d in @($cfg.archive_root, $cfg.files_root)) { New-Item -ItemType Directory -Force $d | Out-Null }
+# 0.6: one library folder holds original\ fixed\ patched\ files\ logs\ play\ (only 'original' is made up front)
+if (-not $cfg.library_root) { $cfg.library_root = Split-Path $cfg.archive_root -Parent }
+if (-not $cfg.deep_read_default) { $cfg.read_mode = 'deep'; $cfg.deep_read_default = $true }
+if (-not $cfg.read_plan) { $cfg.read_plan = 'deep' }
+New-Item -ItemType Directory -Force (Join-Path $cfg.library_root 'original') | Out-Null
 [IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
 foreach ($k in $cfg.Keys) { Note "$k = $($cfg[$k])" }
 foreach ($d in $drives) { Note "CD/DVD drive: $($d.Drive) $($d.Caption) (firmware $($d.MfrAssignedRevisionLevel))" }

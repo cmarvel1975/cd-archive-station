@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.5.3"
+APP_VERSION = "0.6.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -85,11 +85,29 @@ def github_token():
     return c.get("github_token", "")
 
 
-def roots():
+def library_root():
     c = cfg()
-    a = c.get("archive_root", os.path.join(os.path.expanduser("~"), "Desktop", "game_iso_old"))
-    fr = c.get("files_root") or os.path.join(os.path.dirname(a.rstrip("\\/")), "files")
-    return a, fr
+    if c.get("library_root"):
+        return c["library_root"]
+    ar = (c.get("archive_root") or "").rstrip("\\/")
+    if ar:
+        return os.path.dirname(ar) if os.path.basename(ar).lower() in ("iso", "images", "original") else ar
+    return os.path.join(os.path.expanduser("~"), "Desktop", "iso_and_files")
+
+
+COPIES = ("original", "fixed", "patched", "files")
+
+
+def roots():
+    """(original, files) folders, plus the library itself via library_root()."""
+    lib = library_root()
+    return os.path.join(lib, "original"), os.path.join(lib, "files")
+
+
+def copy_root(copy):
+    if copy not in COPIES:
+        raise ValueError("bad copy")
+    return os.path.join(library_root(), copy)
 
 
 def python_exe():
@@ -214,23 +232,51 @@ def run_action(d):
     pkg, disc, title = str(d.get("package", "")).strip(), str(d.get("disc", "1")).strip(), str(d.get("title", "")).strip()
     kind, notes = str(d.get("kind", "install disc")).strip(), str(d.get("notes", "")).strip()
     need = lambda: (pkg and title and disc.isdigit()) or None
+    meta = {"package": pkg, "disc": disc, "title": title}
     if a == "identify":
         return JOB.start("identify", ["inspect"])
     if a in ("image", "salvage"):
         if not need():
-            return False, "Title, package and disc number are required."
+            return False, "Title, folder name and disc number are required."
+        c = cfg()
+        mode = c.get("read_mode", "deep")
         sub = a
-        if a == "image" and cfg().get("read_mode") == "standard":
-            sub = "standard"
+        if a == "image":
+            sub = {"standard": "standard", "raw": "image"}.get(mode, "deep")
         args = [sub, "--package", pkg, "--disc", disc, "--title", title, "--kind", kind]
         if notes:
             args += ["--notes", notes]
         if sub == "image":
             args += ["--format", d.get("format", "auto")] + (["--deep"] if d.get("deep") else [])
-        return JOB.start(a, args, {"package": pkg, "disc": disc, "title": title})
+        if sub == "deep":
+            args += ["--plan", d.get("plan") or c.get("read_plan", "deep"), "--budget", str(int(c.get("reread_minutes", 90)))]
+            if d.get("eject", c.get("eject_after", True)):
+                args.append("--eject")
+        return JOB.start(a, args, meta)
+    if a == "repair":
+        if not (pkg and disc.isdigit()):
+            return False, "Choose a disc first."
+        args = ["repair", "--package", pkg, "--disc", disc]
+        for s in d.get("sources", []):
+            if str(s).strip():
+                args += ["--source", str(s).strip()]
+        for i in d.get("ia", []):
+            if re.fullmatch(r"[\w.\-]{1,120}", str(i)):
+                args += ["--ia", str(i)]
+        if len(args) == 5:
+            return False, "Add at least one place to look (a file, folder, archive, disc image or archive.org item)."
+        return JOB.start("repair", args, meta)
+    if a == "patch":
+        if not (pkg and disc.isdigit() and str(d.get("patch", "")).strip()):
+            return False, "Choose the patch file or folder."
+        return JOB.start("patch", ["patch", "--package", pkg, "--disc", disc, "--patch", str(d["patch"]).strip()], meta)
+    if a == "extract":
+        if not (pkg and disc.isdigit()):
+            return False, "Choose a disc first."
+        return JOB.start("extract", ["extract", "--package", pkg, "--disc", disc, "--copy", d.get("copy", "original")], meta)
     if a == "finish":
         if not pkg:
-            return False, "Package is required."
+            return False, "Folder name is required."
         args = ["finish", "--package", pkg] + (["--expected", str(d["expected"])] if str(d.get("expected", "")).isdigit() else [])
         return JOB.start("finish", args, {"package": pkg})
     if a in ("eject", "report"):
@@ -254,8 +300,7 @@ def command_watch():
 
 # ---------------------------------------------------------------- archive data
 def inventory():
-    a, _ = roots()
-    p = os.path.join(a, "INVENTORY.csv")
+    p = os.path.join(library_root(), "INVENTORY.csv")
     try:
         with open(p, encoding="utf-8-sig", newline="") as f:
             return list(csv.DictReader(f))
@@ -270,24 +315,51 @@ def package_state(a, pkg):
         return "IN_PROGRESS"
 
 
+def disc_info(pkg, disc):
+    """Everything known about one disc: copies present, verdict, impact, image paths."""
+    nn = f"{int(disc):02d}"
+    base = f"{pkg}_Disc_{nn}"
+    out = {"base": base, "copies": {}}
+    for c in COPIES:
+        dd = os.path.join(copy_root(c), pkg, f"Disc_{nn}")
+        if os.path.isdir(dd):
+            fs = os.listdir(dd)
+            out["copies"][c] = {"dir": dd, "iso": base + ".iso" in fs, "cue": base + ".cue" in fs,
+                                "files": len(fs), "size": sum(os.path.getsize(os.path.join(dd, f)) for f in fs
+                                                              if os.path.isfile(os.path.join(dd, f)))}
+    try:
+        r = json.load(open(os.path.join(copy_root("original"), pkg, f"Disc_{nn}", "read_result.json"), encoding="utf-8"))
+        out["verdict"] = r.get("verdict")
+        out["status"] = r.get("status")
+        out["impact"] = r.get("impact")
+        out["recovered"] = len(r.get("recovered", []))
+        out["unrecovered"] = [x["lba"] for x in r.get("unrecovered", [])][:2000]
+        out["redump"] = {"game": r.get("redump_game"), "tracks": r.get("redump_tracks"), "exact": r.get("redump_exact")}
+        out["seconds"] = r.get("seconds")
+    except (OSError, ValueError):
+        pass
+    return out
+
+
 def library():
-    a, fr = roots()
+    lib = library_root()
+    a = copy_root("original")
     pk = collections.OrderedDict()
     for r in inventory():
         pk.setdefault(r["software_package"], []).append(r)
     names = set(pk)
-    for base in (a, fr):
+    for c in COPIES:
         try:
-            names |= {n for n in os.listdir(base) if os.path.isdir(os.path.join(base, n)) and not n.startswith((".", "_"))}
+            names |= {n for n in os.listdir(copy_root(c)) if os.path.isdir(os.path.join(copy_root(c), n)) and not n.startswith((".", "_"))}
         except OSError:
             pass
     out = []
     for n in sorted(names, key=str.lower):
         rs = pk.get(n, [])
-        files_dir = os.path.join(fr, n)
+        copies = [c for c in COPIES if os.path.isdir(os.path.join(copy_root(c), n))]
         out.append({"package": n, "title": (rs[0]["title"] if rs else n), "discs": rs,
-                    "state": package_state(a, n), "has_images": os.path.isdir(os.path.join(a, n)),
-                    "has_files": os.path.isdir(files_dir),
+                    "state": package_state(a, n), "copies": copies,
+                    "has_images": "original" in copies, "has_files": "files" in copies,
                     "size": sum(int(r.get("image_size_bytes") or 0) for r in rs)})
     return out
 
@@ -317,11 +389,15 @@ def tree(path, depth=2, per_dir=300):
 
 def inside_roots(p):
     p = os.path.realpath(p)
-    return any(os.path.commonpath([p, os.path.realpath(r)]) == os.path.realpath(r) for r in roots() if r)
+    r = os.path.realpath(library_root())
+    try:
+        return os.path.commonpath([p, r]) == r
+    except ValueError:
+        return False
 
 
 def read_progress():
-    a, _ = roots()
+    a = library_root()
     try:
         s = open(os.path.join(a, ".progress"), encoding="utf-8").read()
     except OSError:
@@ -334,7 +410,7 @@ def read_progress():
 
 
 def read_map():
-    a, _ = roots()
+    a = library_root()
     try:
         return json.load(open(os.path.join(a, ".readmap.json"), encoding="utf-8"))
     except (OSError, ValueError):
@@ -342,21 +418,149 @@ def read_map():
 
 
 def state():
-    a, fr = roots()
+    lib = library_root()
     try:
-        du = shutil.disk_usage(a if os.path.exists(a) else os.path.splitdrive(a)[0] + "\\")
+        du = shutil.disk_usage(lib if os.path.exists(lib) else os.path.splitdrive(lib)[0] + "\\")
         disk = {"free": du.free, "total": du.total}
     except OSError:
         disk = None
     c = cfg()
-    return {"version": APP_VERSION, "config": {"archive_root": a, "files_root": fr, "drive": c.get("drive", "D:"),
-                                               "read_mode": c.get("read_mode", "raw"),
+    return {"version": APP_VERSION, "config": {"library_root": lib, "drive": c.get("drive", "D:"),
+                                               "read_mode": c.get("read_mode", "deep"),
+                                               "read_plan": c.get("read_plan", "deep"),
+                                               "reread_minutes": c.get("reread_minutes", 90),
+                                               "eject_after": c.get("eject_after", True),
                                                "github_token_set": bool(c.get("github_token_dpapi") or c.get("github_token")),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
-            "update": dict(UPDATE),
+            "update": dict(UPDATE), "tools": dict(TOOLS_STATE),
             "drive": DRIVE.state, "job": {**JOB.info, "running": JOB.running(), "log": list(JOB.log)[-150:]},
             "progress": read_progress(), "map": read_map() if JOB.running() else None, "disk": disk,
             "computer": os.environ.get("COMPUTERNAME", "")}
+
+
+# ---------------------------------------------------------------- Mount & Play, helper programs, logs
+TOOLS_STATE = {"stage": None, "message": ""}
+
+
+def _bg_tool(name, fn):
+    def run():
+        try:
+            TOOLS_STATE.update(stage="working", message=f"Downloading {name}…")
+            fn()
+            TOOLS_STATE.update(stage="done", message=f"{name} is ready")
+        except Exception as e:                       # noqa: BLE001  shown to the user
+            TOOLS_STATE.update(stage="error", message=f"{name}: {e}")
+    if TOOLS_STATE.get("stage") == "working":
+        return False
+    threading.Thread(target=run, daemon=True).start()
+    return True
+
+
+def play_info(pkg, disc):
+    import mountplay, tools
+    info = disc_info(pkg, disc)
+    lib = library_root()
+    imgs = {}
+    for c, v in info["copies"].items():
+        if c == "files":
+            continue
+        img = mountplay.image_for(v["dir"], info["base"])
+        if img:
+            imgs[c] = img
+    info["images"] = imgs
+    best = imgs.get("patched") or imgs.get("fixed") or imgs.get("original")
+    info["installers"] = mountplay.installers(best.replace(".cue", ".iso") if best and best.endswith(".cue") and
+                                              os.path.exists(best[:-4] + ".iso") else best) if best else []
+    info["programs"] = mountplay.programs(lib, pkg)
+    info["settings"] = mountplay.settings(lib, pkg)
+    info["tools"] = tools.status()
+    try:
+        info["mounted"] = mountplay.mounted()
+    except Exception:
+        info["mounted"] = []
+    return info
+
+
+def play_op(d):
+    import mountplay, tools
+    op = d.get("op")
+    lib = library_root()
+    if op == "install_tools":
+        return _bg_tool("DOSBox Staging and 7-Zip", lambda: (tools.dosbox(), tools.sevenzip())), "started"
+    if op == "install_wincdemu":
+        return _bg_tool("WinCDEmu", tools.install_wincdemu), "Windows will ask for permission to install the WinCDEmu driver."
+    pkg, disc = str(d.get("package", "")), str(d.get("disc", "1"))
+    if not pkg or any(ch in pkg for ch in "\\/:") or pkg.startswith(".") or not disc.isdigit():
+        return False, "bad disc"
+    info = play_info(pkg, disc)
+    copy = d.get("copy") or ("patched" if "patched" in info["images"] else "fixed" if "fixed" in info["images"] else "original")
+    img = info["images"].get(copy)
+    if op == "test":
+        dd = info["copies"].get(copy, {}).get("dir")
+        return (True, mountplay.test_image(dd)) if dd else (False, "no such copy")
+    if not img:
+        return False, f"No {copy} image for this disc."
+    iso = img[:-4] + ".iso" if img.endswith(".cue") else img
+    if op == "mount":
+        if img.endswith(".cue") and tools.wincdemu_batchmnt() and d.get("music"):
+            return True, mountplay.mount_cue(img)
+        letter = mountplay.mount_iso(iso)
+        os.startfile(letter + "\\")
+        return True, f"Mounted as {letter}"
+    if op == "unmount":
+        for m in mountplay.mounted():
+            try:
+                mountplay.unmount_iso(m["image"])
+            except Exception:
+                pass
+        mountplay.unmount_all_wincdemu()
+        return True, "Unmounted"
+    if op in ("dosbox_shell", "dosbox_install", "dosbox_play"):
+        if not tools.status()["dosbox"]:
+            return False, "DOSBox is not downloaded yet: press 'Get DOSBox' first."
+        run = None
+        if op == "dosbox_install":
+            run = "D:\\" + (d.get("program") or (info["installers"] or [""])[0])
+        elif op == "dosbox_play":
+            run = d.get("program") or info["settings"].get("play")
+            if not run:
+                return False, "Pick the game's program first (after installing)."
+            st = info["settings"]
+            st["play"] = run
+            mountplay.save_settings(lib, pkg, st)
+        mountplay.launch_dosbox(lib, pkg, img, run if run and run != "D:\\" else None, title=pkg)
+        return True, "DOSBox started"
+    if op == "windows_setup":
+        letter = mountplay.mount_iso(iso)
+        prog = d.get("program") or (info["installers"] or [""])[0]
+        if prog:
+            os.startfile(os.path.join(letter + "\\", prog))
+        return True, f"Mounted as {letter}" + (f", started {prog}" if prog else "")
+    return False, "unknown operation"
+
+
+def logs_view(pkg=None, disc=None):
+    lib = library_root()
+    out = {}
+    ld = os.path.join(lib, "logs")
+    try:
+        newest = sorted(f for f in os.listdir(ld) if f.startswith("cdas-"))[-1]
+        out["app"] = open(os.path.join(ld, newest), encoding="utf-8", errors="replace").read()[-60000:]
+        out["app_file"] = os.path.join(ld, newest)
+    except (OSError, IndexError):
+        out["app"] = ""
+    try:
+        out["session"] = open(os.path.join(lib, "SESSION_LOG.md"), encoding="utf-8", errors="replace").read()[-30000:]
+    except OSError:
+        out["session"] = ""
+    if pkg and disc and disc.isdigit():
+        dd = os.path.join(copy_root("original"), pkg, f"Disc_{int(disc):02d}")
+        for name, key in (("READ_REPORT.md", "report"), ("read_log.jsonl", "readlog")):
+            try:
+                out[key] = open(os.path.join(dd, name), encoding="utf-8", errors="replace").read()[-80000:]
+            except OSError:
+                out[key] = ""
+    return out
 
 
 # ---------------------------------------------------------------- updates from GitHub Releases
@@ -530,8 +734,29 @@ class H(BaseHTTPRequestHandler):
             pkg = q.get("package", [""])[0]
             if not pkg or any(ch in pkg for ch in "\\/:") or pkg.startswith("."):
                 return self._send(400, {"error": "bad package"})
-            return self._send(200, {"images": tree(os.path.join(a, pkg), 3), "files": tree(os.path.join(fr, pkg), 3),
-                                    "images_dir": os.path.join(a, pkg), "files_dir": os.path.join(fr, pkg)})
+            return self._send(200, {c: tree(os.path.join(copy_root(c), pkg), 3) for c in COPIES})
+        if u.path == "/api/disc":
+            pkg, disc = q.get("package", [""])[0], q.get("disc", ["1"])[0]
+            if not pkg or any(ch in pkg for ch in "\\/:") or not disc.isdigit():
+                return self._send(400, {"error": "bad disc"})
+            return self._send(200, play_info(pkg, disc))
+        if u.path == "/api/logs":
+            return self._send(200, logs_view(q.get("package", [None])[0], q.get("disc", [None])[0]))
+        if u.path == "/api/ia/search":
+            import repair
+            try:
+                return self._send(200, {"ok": True, "items": repair.ia_search(q.get("q", [""])[0][:200])})
+            except Exception as e:
+                return self._send(200, {"ok": False, "message": f"archive.org search failed: {e}"})
+        if u.path == "/api/ia/files":
+            import repair
+            ident = q.get("id", [""])[0]
+            if not re.fullmatch(r"[\w.\-]{1,120}", ident):
+                return self._send(400, {"error": "bad id"})
+            try:
+                return self._send(200, {"ok": True, "files": repair.ia_files(ident)[:2000]})
+            except Exception as e:
+                return self._send(200, {"ok": False, "message": str(e)})
         if u.path == "/api/update/check":
             try:
                 return self._send(200, check_update())
@@ -552,6 +777,36 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/run":
             ok, msg = run_action(d)
             return self._send(200 if ok else 409, {"ok": ok, "message": msg})
+        if p == "/api/play":
+            try:
+                ok, msg = play_op(d)
+            except Exception as e:                    # noqa: BLE001
+                ok, msg = False, str(e)
+            return self._send(200 if ok else 409, {"ok": ok, "message": msg} if not isinstance(msg, dict) else {"ok": ok, "result": msg})
+        if p == "/api/delete":
+            if JOB.running():
+                return self._send(409, {"ok": False, "message": "Wait until the current task finishes."})
+            pkg, disc, copy = str(d.get("package", "")), str(d.get("disc", "")), d.get("copy")
+            if not pkg or any(ch in pkg for ch in "\\/:") or pkg.startswith(".") or copy not in COPIES + ("all",):
+                return self._send(400, {"ok": False, "message": "bad request"})
+            gone = []
+            for c in (COPIES if copy == "all" else (copy,)):
+                target = os.path.join(copy_root(c), pkg) if not disc.isdigit() else os.path.join(copy_root(c), pkg, f"Disc_{int(disc):02d}")
+                if os.path.isdir(target) and inside_roots(target):
+                    shutil.rmtree(target)
+                    gone.append(c)
+                    parent = os.path.dirname(target)
+                    if disc.isdigit() and os.path.isdir(parent) and not [x for x in os.listdir(parent) if not x.startswith(".")]:
+                        shutil.rmtree(parent)
+            if copy in ("all", "original"):
+                inv = os.path.join(library_root(), "INVENTORY.csv")
+                rs = [r for r in inventory() if not (r["software_package"] == pkg and (not disc.isdigit() or str(r["disc_number"]) == str(int(disc))))]
+                if os.path.exists(inv) and rs != inventory():
+                    with open(inv, "w", newline="", encoding="utf-8") as f:
+                        w = csv.DictWriter(f, list(inventory()[0].keys()) if inventory() else ["software_package"], extrasaction="ignore")
+                        w.writeheader()
+                        w.writerows(rs)
+            return self._send(200, {"ok": True, "deleted": gone})
         if p == "/api/cancel":
             return self._send(200, {"ok": JOB.cancel()})
         if p == "/api/token":
@@ -573,13 +828,18 @@ class H(BaseHTTPRequestHandler):
             if JOB.running():
                 return self._send(409, {"ok": False, "message": "Wait until the current task finishes."})
             c = cfg()
-            for k in ("archive_root", "files_root"):
-                if d.get(k):
-                    c[k] = os.path.normpath(str(d[k]).strip().strip('"'))
-                    os.makedirs(c[k], exist_ok=True)
+            if d.get("library_root"):
+                c["library_root"] = os.path.normpath(str(d["library_root"]).strip().strip('"'))
+                os.makedirs(c["library_root"], exist_ok=True)
+            if d.get("read_plan") in ("quick", "deep", "max"):
+                c["read_plan"] = d["read_plan"]
+            if str(d.get("reread_minutes", "")).isdigit():
+                c["reread_minutes"] = max(5, min(1440, int(d["reread_minutes"])))
+            if "eject_after" in d:
+                c["eject_after"] = bool(d["eject_after"])
             if re.fullmatch(r"[A-Za-z]:", str(d.get("drive", ""))):
                 c["drive"] = d["drive"].upper()
-            if d.get("read_mode") in ("raw", "standard"):
+            if d.get("read_mode") in ("deep", "raw", "standard"):
                 c["read_mode"] = d["read_mode"]
             save_cfg(c)
             return self._send(200, {"ok": True})
@@ -588,7 +848,10 @@ class H(BaseHTTPRequestHandler):
             pkg = str(d.get("package", ""))
             if any(ch in pkg for ch in "\\/:") or pkg.startswith("."):
                 return self._send(400, {"ok": False})
-            target = os.path.join(fr if d.get("root") == "files" else a, pkg, str(d.get("rel", "")))
+            root = d.get("root") if d.get("root") in COPIES else ("files" if d.get("root") == "files" else "original")
+            target = os.path.join(copy_root(root), pkg, str(d.get("rel", "")))
+            if d.get("root") == "logs":
+                target = os.path.join(library_root(), "logs")
             if not inside_roots(target) or not os.path.exists(target):
                 return self._send(400, {"ok": False})
             if os.path.isdir(target):

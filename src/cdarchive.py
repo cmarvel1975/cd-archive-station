@@ -20,31 +20,56 @@ import cooked
 
 CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
 _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) else {}
-ROOT = _cfg.get("archive_root", r"C:\Users\chris\Desktop\game_iso_old")
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.5.3"
-# readable files are copied here when a disc cannot be imaged cleanly (images stay in ROOT)
-FILES_ROOT = _cfg.get("files_root") or (os.path.join(os.path.dirname(ROOT.rstrip("\\/")), "files")
-                                        if os.path.basename(ROOT.rstrip("\\/")).lower() in ("iso", "images")
-                                        else os.path.join(ROOT, "_files"))
+APP_VERSION = "0.6.0"
+
+
+def library_root(c):
+    """The archive folder that holds original, fixed, patched, files and the reports."""
+    if c.get("library_root"):
+        return c["library_root"]
+    ar = (c.get("archive_root") or "").rstrip("\\/")
+    if ar:
+        return os.path.dirname(ar) if os.path.basename(ar).lower() in ("iso", "images", "original") else ar
+    return os.path.join(os.path.expanduser("~"), "Desktop", "iso_and_files")
+
+
+LIB = library_root(_cfg)
+ROOT = os.path.join(LIB, "original")      # unaltered images, exactly as read from the disc
+FIXED_ROOT = os.path.join(LIB, "fixed")   # only when a damaged file was repaired from another copy
+PATCHED_ROOT = os.path.join(LIB, "patched")  # only when an official patch was applied
+FILES_ROOT = os.path.join(LIB, "files")   # only when no image could be made
 RETRIES = 20
-INV = os.path.join(ROOT, "INVENTORY.csv")
-SESSION = os.path.join(ROOT, "SESSION_LOG.md")
-REPORT = os.path.join(ROOT, "ARCHIVAL_REPORT.md")
+INV = os.path.join(LIB, "INVENTORY.csv")
+SESSION = os.path.join(LIB, "SESSION_LOG.md")
+REPORT = os.path.join(LIB, "ARCHIVAL_REPORT.md")
+APPLOG_DIR = os.path.join(LIB, "logs")
 FIELDS = ["software_package", "title", "disc_number", "disc_kind", "volume_label",
           "volume_serial", "drive_letter", "image_filename", "image_format",
           "image_size_bytes", "sha256", "imaging_date", "verification_status",
-          "read_errors", "retry_limit", "redump", "notes", "files_copy"]
+          "read_errors", "retry_limit", "redump", "notes", "files_copy",
+          "read_engine", "proven_sectors", "repaired_sectors", "impact", "copies"]
 
 
 def now():
     return dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def applog(msg, level="INFO"):
+    """App log, one file per day in <library>/logs: every stage, warning and error, for troubleshooting."""
+    try:
+        os.makedirs(APPLOG_DIR, exist_ok=True)
+        with open(os.path.join(APPLOG_DIR, f"cdas-{dt.date.today():%Y%m%d}.log"), "a", encoding="utf-8") as f:
+            f.write(f"{now()} {level:5} {msg}\n")
+    except OSError:
+        pass
+
+
 def log_session(msg):
-    os.makedirs(ROOT, exist_ok=True)
+    applog(msg, "EVENT")
+    os.makedirs(LIB, exist_ok=True)
     new = not os.path.exists(SESSION)
     with open(SESSION, "a", encoding="utf-8") as f:
         if new:
@@ -432,7 +457,7 @@ def cmd_image(a):
         out = []
         last_pct = None
         last_prog = ""
-        prog = os.path.join(ROOT, ".progress")
+        prog = os.path.join(LIB, ".progress")
         for line in p.stdout:
             if "\r" in line:
                 line = line.split("\r")[-1]
@@ -462,8 +487,8 @@ def cmd_image(a):
         lf.write(f"=== exit code {rc}, {int(time.time() - t0)}s\n")
     text = "".join(out)
     row = finalize(a, pkg, base, ddir, work, stamp, vi, rc, text, t0)
-    if row["verification_status"] != "VERIFIED" and not getattr(a, "no_salvage", False) and media_present():
-        # not a clean image: keep every file the drive can still read, so the content survives
+    if row["verification_status"] in ("FAILED", "PARTIAL") and not getattr(a, "no_salvage", False) and media_present():
+        # no usable image at all: keep every file the drive can still read, so the content survives
         run_salvage(a, pkg, a.disc, row)
 
 
@@ -521,7 +546,7 @@ def cmd_standard(a):
         if not c:
             return None
         return c[0], redump.load()[0][c[0]]
-    cooked.MAP_FILE = os.path.join(ROOT, ".readmap.json")
+    cooked.MAP_FILE = os.path.join(LIB, ".readmap.json")
     r = cooked.image(DRIVE, ddir, base, progress=lambda m: stage(base, m), passes=2, find_game=find_game)
     stage(base, "Hashing and checking the image")
     hs = write_hash_manifest(ddir, base, r["files"], a.title)
@@ -567,6 +592,221 @@ def cmd_standard(a):
     stage(base, f"Finished: {status}")
     print("RESULT", json.dumps({**row, "dir": ddir, "redump_tracks": per, "mount": mt["summary"]}, default=str), flush=True)
 
+# ---------------------------------------------------------------- deep read (0.6)
+def _verdict(r, imp):
+    bad = r["bad_sectors"]
+    if r.get("redump_exact"):
+        return "Exact copy: every track matches the redump.org reference dump bit for bit."
+    if not bad:
+        rec = sum(t.get("recovered", 0) for t in r["tracks"])
+        return ("Every sector is proven by its own checksum (EDC)"
+                + (f"; {rec} damaged sector(s) were repaired and proven." if rec else ".")
+                + " The game installs and plays exactly like the disc.")
+    files = imp.get("files") or []
+    real = [f for f in files if not f["path"].endswith("\\") and f["path"] != "(system area)"]
+    if not real and not [f for f in files if f["path"] == "(system area)"]:
+        return (f"{bad} sector(s) could not be proven, but none of them belong to a file or folder: "
+                "installing and playing are not affected.")
+    names = ", ".join(f["path"] for f in real[:6]) + (" ..." if len(real) > 6 else "")
+    return (f"{bad} sector(s) could not be proven, in {len(real)} file(s): {names}. Clean the disc and read again, "
+            "or repair these files from a patch or another copy (Library -> Repair).")
+
+
+def write_read_report(ddir, base, title, r, imp, status, verdict):
+    L = [f"# Read report: {title} ({base})", "", f"_CD Archive Station {APP_VERSION}, {now()}_", "",
+         f"> [!{'TIP' if status == 'VERIFIED' else 'WARNING'}]", f"> **{status}**: {verdict}", "",
+         "## Drive and disc", "", "| Item | Value |", "|---|---|"]
+    dv = r.get("drive", {})
+    L += [f"| Drive | {dv.get('vendor', '')} {dv.get('product', '')} (firmware {dv.get('firmware', '')}) |",
+          f"| C2 error pointers | {'yes' if dv.get('c2_pointers') else 'no'} |",
+          f"| Tracks | {len([t for t in r['toc'] if t['n'] != 0xAA])} ({'data + music' if len(r['tracks']) > 1 else 'data only'}) |",
+          f"| Sectors | {r.get('capacity', 0):,} |", f"| Read plan | {r.get('plan')} |", f"| Time | {int(r.get('seconds', 0)) // 60} min {int(r.get('seconds', 0)) % 60} s |"]
+    t1 = r["tracks"][0]
+    L += ["", "## Data track", "", f"- Sectors proven: **{t1['proven']:,} of {t1['sectors']:,}**",
+          f"- Repaired and proven: **{t1['recovered']}**", f"- Not proven: **{t1['bad_count']}**",
+          f"- Sectors the drive flagged on the first read (C2): {r.get('c2_sectors_first_pass', 0)}",
+          f"- Drive errors: {', '.join(f'{k} x{v}' for k, v in r.get('scsi_errors', {}).items()) or 'none'}"]
+    if r.get("nonstandard_ecc"):
+        L.append(f"- Sectors with non-standard ECC kept as read (possible copy protection): {len(r['nonstandard_ecc'])}")
+    if r["recovered"]:
+        L += ["", "### Repaired sectors", "", "| Sector | Reads | How |", "|---|---|---|"]
+        L += [f"| {x['lba']} | {x['reads']} | {x['how']} |" for x in r["recovered"][:300]]
+    if r["unrecovered"]:
+        L += ["", "### Sectors not proven", "", "| Sector | Reads | Doubtful bytes |", "|---|---|---|"]
+        L += [f"| {x['lba']} | {x['reads']} | {x['doubtful_bytes']} |" for x in r["unrecovered"][:300]]
+        L += ["", "### What they touch", ""]
+        if imp.get("files"):
+            L += [f"- `{f['path']}`: {f['sectors']} sector(s)" for f in imp["files"]]
+        if imp.get("outside"):
+            L.append(f"- {imp['outside']} sector(s) outside every file ({imp.get('past_end', 0)} after the end of the file system)")
+    for t in r["tracks"][1:]:
+        L += ["", "## Music tracks", "", f"- Passes: {t['passes_read']}, identical: {'yes' if t['passes_agree'] else 'NO'}",
+              f"- Proven by redump.org: {'yes' if t.get('proven_by_redump') else 'no'}",
+              f"- Unreadable sectors: {t['bad_count']}, still flagged by C2: {t.get('c2_left', 0)}"]
+        if "read_offset_samples" in r:
+            L.append(f"- Drive read offset corrected: {r['read_offset_samples']:+d} samples")
+    L += ["", "## redump.org", ""]
+    if r.get("redump_game"):
+        per = r.get("redump_tracks", [])
+        L.append(f"- Closest entry with the same layout: **{r['redump_game']}**: {sum(per)}/{len(per)} tracks identical")
+        if not r.get("redump_exact") and not r["bad_sectors"]:
+            L.append("- Every sector of this copy is proven, so the difference is real: most likely a version or "
+                     "pressing redump.org does not have yet.")
+    else:
+        L.append("- No redump.org entry has this track layout.")
+    if r.get("notes"):
+        L += ["", "## Notes", ""] + [f"- {n}" for n in r["notes"]]
+    L += ["", "Every step is in `read_log.jsonl`."]
+    open(os.path.join(ddir, "READ_REPORT.md"), "w", encoding="utf-8").write("\n".join(L) + "\n")
+
+
+def cmd_deep(a):
+    """Image with direct drive reads: raw sectors + C2, per-sector EDC proof, ECC repair, re-read rounds."""
+    import deepread
+    import iso9660
+    pkg = norm(a.package)
+    nn = f"{a.disc:02d}"
+    base = f"{pkg}_Disc_{nn}"
+    ddir = os.path.join(ROOT, pkg, f"Disc_{nn}")
+    os.makedirs(ddir, exist_ok=True)
+    if any(f.startswith(base + ".") or f.startswith(base + " (") for f in os.listdir(ddir)):
+        print(f"EXISTS: {ddir} already holds an image. Not overwriting.")
+        sys.exit(3)
+    vi = volume_info() or {"label": "", "serial": "", "filesystem": ""}
+    log_session(f"START deep read {pkg} disc {nn} (label {vi['label']}, serial {vi['serial']}, plan {a.plan})")
+    t0 = time.time()
+
+    def find_games(sizes):
+        g = redump.load()[0]
+        return [(c, g[c]) for c in redump.candidates(sizes)]
+    deepread.MAP_FILE = os.path.join(LIB, ".readmap.json")
+    deepread.LOG = os.path.join(ddir, "read_log.jsonl")
+    try:
+        r = deepread.image(DRIVE, ddir, base, progress=lambda m: stage(base, m), find_games=find_games,
+                           plan=a.plan, budget_min=a.budget)
+    except Exception as e:
+        applog(f"{base}: deep read failed: {e!r}", "ERROR")
+        log_session(f"FAILED deep read {pkg} disc {nn}: {e}")
+        stage(base, f"Stopped: {e}")
+        print(f"ERROR {e}", flush=True)
+        sys.exit(6)
+    stage(base, "Hashing and checking the image")
+    hs = write_hash_manifest(ddir, base, r["files"], a.title)
+    iso = r.get("iso")
+    bad = [x["lba"] for x in r["unrecovered"]]
+    bin1 = r["files"][1]
+    try:
+        imp = iso9660.impact(bin1, bad) if bad else {"files": [], "outside": 0}
+    except Exception as e:
+        imp = {"files": [], "outside": len(bad), "error": str(e)}
+    stage(base, "Mount test: comparing the ISO's files with the disc")
+    mt = mount_test(iso) if iso else {"ok": True, "summary": "no data track"}
+    r["mount_test"] = mt["summary"]
+    status = "VERIFIED" if r["verified"] and (mt["ok"] or "could not run" in mt["summary"]) else "COMPLETED_WITH_ERRORS"
+    verdict = _verdict(r, imp)
+    rec = sum(t.get("recovered", 0) for t in r["tracks"])
+    notes = [verdict, mt["summary"]] + r.get("notes", []) + ([a.notes] if a.notes else [])
+    per = r.get("redump_tracks") or []
+    with open(os.path.join(ddir, "read_result.json"), "w", encoding="utf-8") as fo:
+        json.dump({**{k: v for k, v in r.items() if k != "files"}, "impact": imp, "status": status, "verdict": verdict}, fo, indent=1, default=str)
+    write_read_report(ddir, base, a.title, r, imp, status, verdict)
+    real = [f for f in imp.get("files", []) if not f["path"].endswith("\\")]
+    row = {k: "" for k in FIELDS}
+    row.update({"software_package": pkg, "title": a.title, "disc_number": a.disc, "disc_kind": a.kind,
+                "volume_label": vi["label"], "volume_serial": vi["serial"], "drive_letter": DRIVE,
+                "image_filename": os.path.basename(r["files"][0]), "image_format": "BIN/CUE (raw) + ISO",
+                "image_size_bytes": sum(os.path.getsize(f) for f in r["files"]),
+                "sha256": hs[os.path.basename(iso)]["sha256"] if iso else "", "imaging_date": now(),
+                "verification_status": status, "read_errors": r["bad_sectors"], "retry_limit": a.plan,
+                "redump": (f"{r['redump_game']}: {sum(per)}/{len(per)} tracks" if r.get("redump_game") else "no entry with this layout"),
+                "notes": "; ".join(notes), "read_engine": "deep read", "repaired_sectors": rec,
+                "proven_sectors": r["tracks"][0]["proven"],
+                "impact": ("none" if not bad else f"{len(real)} file(s)" if real else "outside files"),
+                "copies": "original"})
+    append_inventory(row)
+    update_pkg_md(pkg, a.title)
+    log_session(f"END deep read {pkg} disc {nn}: {status}, {r['bad_sectors']} unproven, {rec} repaired, {int(time.time() - t0)} s")
+    cmd_report(None)
+    stage(base, f"Finished: {status}")
+    print("RESULT", json.dumps({**row, "dir": ddir, "redump_tracks": per, "mount": mt["summary"], "verdict": verdict,
+                                "impact": imp, "recovered": rec}, default=str), flush=True)
+    if a.eject:
+        try:
+            import scsi
+            with scsi.Drive(DRIVE) as d:
+                d.eject()
+            log_session(f"EJECT drive {DRIVE} after the read")
+        except Exception as e:
+            applog(f"eject failed: {e}", "WARN")
+
+
+def _disc_dirs(pkg, disc):
+    nn = f"{disc:02d}"
+    return (f"{pkg}_Disc_{nn}", os.path.join(ROOT, pkg, f"Disc_{nn}"), os.path.join(FIXED_ROOT, pkg, f"Disc_{nn}"),
+            os.path.join(PATCHED_ROOT, pkg, f"Disc_{nn}"))
+
+
+def cmd_repair(a):
+    """Build the fixed copy: fill unproven sectors from byte-proven copies of the damaged files."""
+    import repair
+    pkg = norm(a.package)
+    base, odir, fdir, _ = _disc_dirs(pkg, a.disc)
+    res = json.load(open(os.path.join(odir, "read_result.json"), encoding="utf-8"))
+    bad = [x["lba"] for x in res.get("unrecovered", [])]
+    log_session(f"START repair {pkg} disc {a.disc:02d}: {len(bad)} unproven sectors; sources {a.source + ['archive.org/' + i for i in a.ia]}")
+    rep = repair.make_fixed(odir, fdir, base, bad, a.source, say=lambda m: stage(base, m), ia_items=a.ia)
+    n = len(rep.get("repaired", []))
+    if n:
+        row = next((r for r in rows() if r["software_package"] == pkg and str(r["disc_number"]) == str(a.disc)), None)
+        if row:
+            row["copies"] = ",".join(sorted(set((row.get("copies") or "original").split(",")) | {"fixed"}))
+            row["notes"] = (row.get("notes") or "") + f"; fixed copy: {n} file(s) repaired from proven sources"
+            if not rep.get("still_damaged"):
+                row["verification_status"] = "REPAIRED"
+            append_inventory(row)
+            update_pkg_md(pkg, row["title"])
+            cmd_report(None)
+    log_session(f"END repair {pkg} disc {a.disc:02d}: {n} repaired, still damaged {rep.get('still_damaged', [])}")
+    stage(base, f"Finished: repair, {n} file(s) repaired" + (f", {len(rep.get('still_damaged', []))} still damaged" if rep.get("still_damaged") else ""))
+    print("REPAIR", json.dumps(rep, default=str), flush=True)
+
+
+def cmd_patch(a):
+    import repair
+    pkg = norm(a.package)
+    base, odir, fdir, pdir = _disc_dirs(pkg, a.disc)
+    src_dir = fdir if os.path.isdir(fdir) else odir
+    iso = os.path.join(src_dir, base + ".iso")
+    vi = (next((r for r in rows() if r["software_package"] == pkg and str(r["disc_number"]) == str(a.disc)), {}) or {})
+    log_session(f"START patch {pkg} disc {a.disc:02d} with {a.patch}")
+    rep = repair.make_patched(iso, a.patch, pdir, base, vi.get("volume_label") or pkg, say=lambda m: stage(base, m))
+    write_hash_manifest(pdir, base, [rep["iso"]], (vi.get("title") or pkg) + " (patched)")
+    row = next((r for r in rows() if r["software_package"] == pkg and str(r["disc_number"]) == str(a.disc)), None)
+    if row:
+        row["copies"] = ",".join(sorted(set((row.get("copies") or "original").split(",")) | {"patched"}))
+        append_inventory(row)
+    log_session(f"END patch {pkg} disc {a.disc:02d}: {len(rep['replaced'])} replaced, {len(rep['added'])} added")
+    stage(base, f"Finished: patched copy, {len(rep['replaced'])} file(s) replaced")
+    print("PATCH", json.dumps(rep, default=str), flush=True)
+
+
+def cmd_extract(a):
+    """Copy the files out of the disc image (no disc needed) into files\\<game>\\Disc_NN."""
+    import iso9660
+    pkg = norm(a.package)
+    base, odir, fdir, pdir = _disc_dirs(pkg, a.disc)
+    src = {"original": odir, "fixed": fdir, "patched": pdir}[a.copy]
+    iso = os.path.join(src, base + ".iso")
+    dest = files_dest(pkg, a.disc)
+    if os.path.exists(dest) and os.listdir(dest):
+        print(f"EXISTS: {dest} already has files. Not overwriting.")
+        sys.exit(3)
+    n = iso9660.extract(iso, dest, progress=lambda p, pct: stage(base, f"Extracting files {pct}%: {p}"))
+    log_session(f"EXTRACT {pkg} disc {a.disc:02d} ({a.copy}) -> {dest}: {n} files")
+    stage(base, f"Finished: {n} files extracted")
+    print("EXTRACT", json.dumps({"files": n, "dest": dest}), flush=True)
+
+
 
 def cmd_salvage(a):
     if not media_present():
@@ -600,7 +840,7 @@ def _start_drive_watchdog(proc):
     stopping mid-dump would throw away everything read so far."""
     import threading
     state = {"stop": False, "peak": 0}
-    warn = os.path.join(ROOT, ".drivewarn")
+    warn = os.path.join(LIB, ".drivewarn")
     def loop():
         while not state["stop"] and proc.poll() is None:
             n = drive_errors(5)
@@ -732,10 +972,17 @@ def redump_verify(work, base, text, run, forced, notes):
 
 
 
+_last_stage = [""]
+
+
 def stage(base, msg):
     """Tell the GUI which phase is running (shown under the progress bar)."""
+    key = re.sub(r"[\d.,]+", "#", msg)[:60]
+    if key != _last_stage[0]:          # log each new kind of message, not every percent
+        _last_stage[0] = key
+        applog(f"{base}: {msg}")
     try:
-        with open(os.path.join(ROOT, ".progress"), "w", encoding="utf-8") as pf:
+        with open(os.path.join(LIB, ".progress"), "w", encoding="utf-8") as pf:
             pf.write(f"{base}|STAGE {msg}")
     except OSError:
         pass
@@ -953,7 +1200,7 @@ def rows():
         return list(csv.DictReader(f))
 
 
-BADGE = {"VERIFIED": "✅ VERIFIED", "COMPLETED_WITH_ERRORS": "⚠️ COMPLETED_WITH_ERRORS",
+BADGE = {"VERIFIED": "✅ VERIFIED", "REPAIRED": "🛠️ REPAIRED", "COMPLETED_WITH_ERRORS": "⚠️ COMPLETED_WITH_ERRORS",
          "PARTIAL": "🟧 PARTIAL", "FAILED": "❌ FAILED", "FILES_ONLY": "🗂️ FILES ONLY"}
 
 
@@ -1017,15 +1264,15 @@ def cmd_report(a):
          "", "## System", "", "| Item | Value |", "|---|---|",
          f"| Computer | {os.environ.get('COMPUTERNAME')} |", f"| Windows | {osv} |",
          f"| Optical drive | {DRIVE} {drive} |",
-         f"| Imaging software | {REDUMPER_VER} (primary, CLI); AnyBurn 6.9 (GUI fallback) |",
-         f"| Archive location | `{ROOT}` |",
+         f"| Imaging software | CD Archive Station {APP_VERSION} deep read (raw sectors + C2 + ECC repair); {REDUMPER_VER} for drives with scrambled reads |",
+         f"| Archive location | `{LIB}` (original\\, fixed\\, patched\\, files\\) |",
          f"| Archive size | {total / 1073741824:.2f} GB |",
          f"| C: free | {du.free / 1073741824:.1f} GB of {du.total / 1073741824:.1f} GB |",
          "", "## Packages", "", "| Package | Discs | Formats | Statuses | Package state |", "|---|---|---|---|---|"]
     for p, prs in pk.items():
         sf = os.path.join(ROOT, p, ".package_state.json")
         state = json.load(open(sf))["status"] if os.path.exists(sf) else "IN_PROGRESS"
-        L.append(f"| [{p}]({p}/SOFTWARE_METADATA.md) | {len(prs)} | "
+        L.append(f"| [{p}](original/{p}/SOFTWARE_METADATA.md) | {len(prs)} | "
                  f"{', '.join(sorted({r['image_format'] for r in prs}))} | "
                  f"{', '.join(BADGE.get(r['verification_status'], '') for r in prs)} | {state} |")
     bad = [r for r in rs if r["verification_status"] != "VERIFIED"]
@@ -1096,10 +1343,25 @@ def main():
     ad.add_argument("--format", choices=["auto", "iso", "bincue", "zip"], default="auto"); ad.add_argument("--deep", action="store_true")
     f = sp.add_parser("finish"); f.add_argument("--package", required=True)
     f.add_argument("--expected", type=int)
+    dp = sp.add_parser("deep", help="direct drive reads: raw + C2, per-sector proof, ECC repair, re-read rounds")
+    dp.add_argument("--package", required=True); dp.add_argument("--disc", type=int, required=True)
+    dp.add_argument("--title", required=True); dp.add_argument("--kind", default="install"); dp.add_argument("--notes", default="")
+    dp.add_argument("--plan", choices=["quick", "deep", "max"], default="deep")
+    dp.add_argument("--budget", type=int, default=90, help="minutes allowed for re-read rounds")
+    dp.add_argument("--eject", action="store_true")
+    rp = sp.add_parser("repair", help="fixed copy: fill unproven sectors from byte-proven copies of the files")
+    rp.add_argument("--package", required=True); rp.add_argument("--disc", type=int, required=True)
+    rp.add_argument("--source", action="append", default=[]); rp.add_argument("--ia", action="append", default=[])
+    pt = sp.add_parser("patch", help="patched copy: apply an official patch's files and build a new ISO")
+    pt.add_argument("--package", required=True); pt.add_argument("--disc", type=int, required=True); pt.add_argument("--patch", required=True)
+    ex = sp.add_parser("extract", help="copy the files out of a disc image into files\\")
+    ex.add_argument("--package", required=True); ex.add_argument("--disc", type=int, required=True)
+    ex.add_argument("--copy", choices=["original", "fixed", "patched"], default="original")
     sp.add_parser("report"); sp.add_parser("eject"); sp.add_parser("redump-update")
     a = ap.parse_args()
     {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
-     "finish": cmd_finish, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill, "report": cmd_report, "eject": cmd_eject,
+     "finish": cmd_finish, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill,
+     "deep": cmd_deep, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject,
      "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c](a)
 
 

@@ -11,8 +11,8 @@
 | 0.2.0 | ✅ Shipped | Dark GUI, redump.org matching, audio offset |
 | 0.3.0 | ✅ Shipped | Output choice (ISO / BIN+CUE / ZIP), preflight, deep recovery, hash manifests, mount test |
 | 0.4.x | ✅ Shipped | Standard-read imager, file salvage, installer |
-| 0.5.x | 🛠️ Now | Modern UI, GitHub Releases, in-app updater |
-| 0.6.0 | 💿 Planned | Virtual CD mounter (Mount tab) |
+| 0.5.x | ✅ Shipped | Modern UI, GitHub Releases, in-app updater |
+| 0.6.0 | 🛠️ Now | Deep read (C2 + EDC/ECC repair), repair/patch, Mount & Play, logs |
 | 1.0.0 | 🎯 Goal | All ~20 game CDs archived, stable release |
 
 ## 🛠️ 0.4.0 — Reverse prompting
@@ -46,12 +46,19 @@ flowchart LR
 - [ ] **Update check**: compares `VERSION` with the latest GitHub release
 - [ ] Code signing (optional, needs a certificate)
 
-## 💿 0.6.0 — Mount tab (after the ~20 CDs)
+## 💿 0.6.0 — Deep read, repair, Mount & Play
 
-- [ ] Mount / unmount ISO natively (`Mount-DiskImage`)
-- [ ] BIN/CUE mounting through a virtual drive driver (evaluate WinCDEmu and others)
-- [ ] One-click **Mount** from the archive list
-- [ ] Shows the mounted drive letter + autorun preview
+- [x] Raw READ CD with C2 pointers through SCSI pass-through (no admin)
+- [x] EDC proof per sector, RS P/Q ECC repair with C2 erasures, re-read rounds, byte voting
+- [x] Unproven sectors mapped to files, plain-English verdict
+- [x] Repair from patches / other copies / archive.org (byte-proven only) → `fixed`
+- [x] Patched copy → `patched`
+- [x] Mount / unmount ISO natively (`Mount-DiskImage`), image re-test
+- [x] DOSBox Staging install / play with the CD image as D:
+- [x] BIN/CUE with music through WinCDEmu (optional driver)
+- [ ] Sub-channel (Q) capture into `.sub` for copy-protected discs
+- [ ] Second drive: merge reads from two drives
+- [ ] Known patch catalogue per game (official patch download + checksum)
 
 ## 💡 Ideas backlog
 
