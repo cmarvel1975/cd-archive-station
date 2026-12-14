@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.6.4"
+APP_VERSION = "0.6.5"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -439,6 +439,7 @@ def state():
                                                "github_token_set": bool(c.get("github_token_dpapi") or c.get("github_token")),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
             "update": dict(UPDATE), "tools": dict(TOOLS_STATE), "import": dict(IMPORT_STATE),
+            "helpers": helpers_banner(c),
             "drive": DRIVE.state, "job": {**JOB.info, "running": JOB.running(), "log": list(JOB.log)[-150:]},
             "progress": read_progress(), "map": read_map() if JOB.running() else None, "disk": disk,
             "computer": os.environ.get("COMPUTERNAME", ""),
@@ -448,6 +449,23 @@ def state():
 
 # ---------------------------------------------------------------- Mount & Play, helper programs, logs
 TOOLS_STATE = {"stage": None, "message": ""}
+_HELPERS = {"t": 0, "st": {}}
+HELPER_NAMES = {"wincdemu": "WinCDEmu", "directx": "DirectX 9 runtime", "directplay": "DirectPlay"}
+
+
+def helpers_banner(c):
+    """Which game helpers are missing (checked at most every 30 s), and whether the bar was put off
+    for this version (it comes back after each update until they are installed)."""
+    import tools
+    if os.name != "nt":
+        return {"missing": [], "dismissed": True}
+    if time.time() - _HELPERS["t"] > 30 or TOOLS_STATE.get("stage") == "working":
+        try:
+            _HELPERS.update(t=time.time(), st=tools.helpers_status())
+        except Exception:                              # noqa: BLE001  never block the page on this
+            _HELPERS.update(t=time.time(), st={})
+    return {"missing": [HELPER_NAMES[k] for k, v in _HELPERS["st"].items() if k in HELPER_NAMES and not v],
+            "dismissed": c.get("helpers_dismissed_version") == APP_VERSION}
 
 
 def _bg_tool(name, fn):
@@ -913,6 +931,17 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/run":
             ok, msg = run_action(d)
             return self._send(200 if ok else 409, {"ok": ok, "message": msg})
+        if p == "/api/helpers":
+            import tools
+            if d.get("op") == "dismiss":
+                c = cfg()
+                c["helpers_dismissed_version"] = APP_VERSION
+                save_cfg(c)
+                return self._send(200, {"ok": True})
+            _HELPERS["t"] = 0
+            ok = _bg_tool("Game helpers", tools.install_helpers)
+            return self._send(200 if ok else 409, {"ok": ok, "message": "Downloading, then Windows asks for permission once."
+                                                   if ok else "Already working on it."})
         if p == "/api/import":
             try:
                 ok, msg = import_op(d)

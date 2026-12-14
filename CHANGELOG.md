@@ -5,6 +5,11 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.6.5] - 2026-12-14
+
+### Added
+- 🎮 **Game helpers bar.** When WinCDEmu, the DirectX 9 runtime or DirectPlay is missing, a bar at the top of the app says which ones and offers **Install** (one Windows permission prompt) or **Not now**. *Not now* hides it until the next update, so after a fresh install or any update the question comes back until they are installed.
+
 ## [0.6.4] - 2026-12-14
 
 ### Added
