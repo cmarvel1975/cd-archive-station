@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.6.2"
+APP_VERSION = "0.6.3"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -441,7 +441,9 @@ def state():
             "update": dict(UPDATE), "tools": dict(TOOLS_STATE),
             "drive": DRIVE.state, "job": {**JOB.info, "running": JOB.running(), "log": list(JOB.log)[-150:]},
             "progress": read_progress(), "map": read_map() if JOB.running() else None, "disk": disk,
-            "computer": os.environ.get("COMPUTERNAME", "")}
+            "computer": os.environ.get("COMPUTERNAME", ""),
+            "share": ({"status": SHARE.status, "pending": sum(1 for r in SHARE.state["requests"] if r["status"] == "pending")}
+                      if SHARE else {"status": "off", "pending": 0})}
 
 
 # ---------------------------------------------------------------- Mount & Play, helper programs, logs
@@ -567,6 +569,71 @@ def logs_view(pkg=None, disc=None):
             except OSError:
                 out[key] = ""
     return out
+
+
+# ---------------------------------------------------------------- library sharing (share.py)
+def share_catalogue():
+    """The library as the guest page sees it (folders stay on this side; guests only get names and sizes)."""
+    out = []
+    for p in library():
+        nums = {int(r["disc_number"]) for r in p["discs"] if str(r.get("disc_number", "")).isdigit()}
+        for c in COPIES:
+            try:
+                nums |= {int(n[5:]) for n in os.listdir(os.path.join(copy_root(c), p["package"]))
+                         if re.fullmatch(r"Disc_\d+", n)}
+            except OSError:
+                pass
+        discs = []
+        for n in sorted(nums):
+            info = disc_info(p["package"], n)
+            if not info["copies"]:
+                continue
+            row = next((r for r in p["discs"] if str(r.get("disc_number")) == str(n)), {})
+            discs.append({"disc": n, "status": row.get("verification_status") or info.get("status"),
+                          "verdict": info.get("verdict"), "redump": row.get("redump"),
+                          "copies": {c: v["dir"] for c, v in info["copies"].items()},
+                          "sizes": {c: v["size"] for c, v in info["copies"].items()}})
+        if discs:
+            out.append({"package": p["package"], "title": (p["title"] if p["title"] and p["title"] != p["package"] else p["package"].replace("_", " ")), "discs": discs})
+    return out
+
+
+def _share():
+    global SHARE
+    if SHARE is None:
+        import share
+        import tools
+        SHARE = share.Share(os.path.join(HERE, "share_state.json"), share_catalogue,
+                            os.path.join(library_root(), "logs"), tools.cloudflared)
+    return SHARE
+
+
+SHARE = None
+
+
+def share_op(d):
+    S = _share()
+    op = d.get("op")
+    if op == "start":
+        S.start()
+        return True, "starting"
+    if op == "stop":
+        S.stop()
+        return True, "stopped"
+    if op == "invite":
+        scope = d.get("scope")
+        if isinstance(scope, list):
+            scope = [str(x) for x in scope if isinstance(x, str)][:500]
+            if not scope:
+                return False, "Pick at least one game, or share the whole library."
+        else:
+            scope = "all"
+        return True, S.create_invite(d.get("name", ""), d.get("days", 7), scope)
+    if op == "revoke":
+        return S.revoke(str(d.get("id", ""))), "revoked"
+    if op in ("approve", "deny"):
+        return S.decide(str(d.get("id", "")), op == "approve"), op
+    return False, "unknown operation"
 
 
 # ---------------------------------------------------------------- updates from GitHub Releases
@@ -763,6 +830,12 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "files": repair.ia_files(ident)[:2000]})
             except Exception as e:
                 return self._send(200, {"ok": False, "message": str(e)})
+        if u.path == "/api/share":
+            v = _share().owner_view()
+            import tools
+            v["tool_ready"] = tools.status().get("cloudflared", False)
+            v["games"] = [{"package": p["package"], "title": p["title"]} for p in library()]
+            return self._send(200, v)
         if u.path == "/api/update/check":
             try:
                 return self._send(200, check_update())
@@ -813,6 +886,12 @@ class H(BaseHTTPRequestHandler):
                         w.writeheader()
                         w.writerows(rs)
             return self._send(200, {"ok": True, "deleted": gone})
+        if p == "/api/share":
+            try:
+                ok, msg = share_op(d)
+            except Exception as e:                    # noqa: BLE001
+                ok, msg = False, str(e)
+            return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
         if p == "/api/cancel":
             return self._send(200, {"ok": JOB.cancel()})
         if p == "/api/token":
@@ -919,7 +998,7 @@ def main():
     def reaper():   # exit when the window has been closed for a minute and nothing is running
         while True:
             time.sleep(10)
-            if time.time() - LAST_PING[0] > 60 and not JOB.running():
+            if time.time() - LAST_PING[0] > 60 and not JOB.running() and not (SHARE and SHARE.active):
                 try:
                     os.remove(PORT_FILE)
                 except OSError:

@@ -162,5 +162,5 @@ if ($LASTEXITCODE -ne 0) { $ok = $false }
 $rv = (& $redumper.FullName --help 2>&1 | Select-Object -First 1) -join ''
 Note "redumper: $rv"
 Remove-Item $tmp -Recurse -Force -EA 0
-if ($ok) { Step "SETUP OK: CD Archive Station $Version. Start it from the Desktop or Start menu shortcut." }
+if ($ok) { Step "SETUP OK: CD Archive Station $Version. Start it from the Desktop or Start menu shortcut."; exit 0 }
 else { Step "SETUP FINISHED WITH PROBLEMS: see $LogPath"; exit 2 }
