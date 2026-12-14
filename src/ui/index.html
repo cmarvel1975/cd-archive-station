@@ -434,7 +434,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
               <div><label class="f" for="mv-disc">Disc</label><input class="in" id="mv-disc" type="number" min="1" max="99" placeholder="auto"></div></div>
             <div class="fone"><label class="f" for="mv-quality">Quality</label><select class="in" id="mv-quality">
               <option value="best" selected>Best quality (recommended · larger files)</option><option value="high">High quality</option><option value="good">Balanced</option><option value="small">Smaller files</option></select></div>
-            <label class="check"><input type="checkbox" id="mv-keep" checked> Also keep the original disc files (an exact copy of the disc)</label>
+            <p class="muted" style="font-size:13px;margin:10px 0 0">The exact original disc files are always retained alongside the MP4. If encoding fails, the saved original copy is kept so you can retry without rereading the disc.</p>
             <button class="btn primary" id="mv-go" style="width:100%;margin-top:14px">Back it up</button>
           </div>
           <div class="card glass" id="mv-prog" style="display:none"><h2>Backing up <span class="sub" id="mv-ptitle"></span></h2>
@@ -607,7 +607,7 @@ $('#mv-go').onclick = async () => {
   if (!MV.scan) return;
   const items = [...document.querySelectorAll('#mv-items input:checked')].map(x => x.value);
   if (!items.length) { toast('Tick at least one video.'); return; }
-  try { await mvOp({op:'start', source:MV.scan.source, items, title:$('#mv-title').value, disc:$('#mv-disc').value, quality:$('#mv-quality').value, keep:$('#mv-keep').checked});
+  try { await mvOp({op:'start', source:MV.scan.source, items, title:$('#mv-title').value, disc:$('#mv-disc').value, quality:$('#mv-quality').value});
     MV.watch = true; $('#mv-setup').style.display = 'none'; }
   catch (e) { toast(e.message); }
 };
