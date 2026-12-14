@@ -51,6 +51,13 @@ class ProtectionReadTests(unittest.TestCase):
         self.assertEqual(p["areas"][0], [AREA[0], AREA[1]])
         self.assertTrue(all(b - a >= 64 for a, b in p["areas"]))
 
+    def test_names_the_exact_safedisc_version_from_the_program(self):
+        import struct
+        exe = b"MZ" + bytes(5000) + b"BoG_ *90.0&!!  Yy>" + bytes(2) + struct.pack("<3i", 2, 70, 30) + bytes(3000)
+        files = FILES + [("GAME.EXE", 2932, 5)]
+        d = FakeDrive(COUNT + 10, files, clock=Clock(), content={"GAME.EXE": exe})
+        self.assertEqual(deepread.detect_protection(d, COUNT + 10)["name"], "SafeDisc 2.70.030")
+
     def test_no_markers_means_no_protection(self):
         d = FakeDrive(COUNT, PLAIN, clock=Clock())
         self.assertIsNone(deepread.detect_protection(d, COUNT))

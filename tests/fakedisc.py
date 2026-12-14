@@ -29,13 +29,20 @@ def dir_record(name, lba, size, is_dir=False):
     return bytes(r)
 
 
-def build_iso(count, files):
-    """files: [(name, lba, sectors)] in the root folder. Returns {lba: 2048 bytes} (missing = zeros)."""
+def build_iso(count, files, content=None):
+    """files: [(name, lba, sectors)] in the root folder; content: {name: bytes} for chosen files.
+    Returns {lba: 2048 bytes} (missing = zeros)."""
+    content = content or {}
     sec = {}
     root_lba = 20
     root = dir_record(b"\x00", root_lba, 2048, True) + dir_record(b"\x01", root_lba, 2048, True)
     for name, lba, n in files:
         root += dir_record(name + ";1", lba, n * 2048)
+        if name in content:
+            blob = content[name].ljust(n * 2048, b"\0")
+            for k in range(n):
+                sec[lba + k] = blob[k * 2048:(k + 1) * 2048]
+            continue
         for k in range(n):
             sec[lba + k] = ((name.encode() + lba.to_bytes(4, "little") + k.to_bytes(4, "little")) * 200)[:2048]
     p = bytearray(2048)
@@ -72,9 +79,9 @@ class FakeDrive:
     BAD_COST = 10.0       # s per unreadable sector (the drive's own retries)
     TIMEOUT = 60.0        # SPTD timeout of a READ CD
 
-    def __init__(self, count, files, bad=(), clock=None):
+    def __init__(self, count, files, bad=(), clock=None, content=None):
         self.count = count
-        self.user = build_iso(count, files)
+        self.user = build_iso(count, files, content)
         self.bad = set(bad)
         self.clock = clock or Clock()
         self.use_c2, self.c2_checked = True, True

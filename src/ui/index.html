@@ -529,7 +529,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
         </div>
         <div class="frow" style="grid-template-columns:1fr 1fr">
           <div><label class="f" for="c-plan">How hard to try on damage</label>
-            <select class="in" id="c-plan"><option value="quick">Quick: 3 re-reads per bad sector</option><option value="deep">Deep: up to 24 re-reads at 4 speeds</option><option value="max">Maximum: up to 62 re-reads at 6 speeds</option></select></div>
+            <select class="in" id="c-plan"><option value="quick" title="3 re-reads per bad sector; 1 minute on a copy-protection area">Quick</option><option value="deep" title="Up to 24 re-reads at 4 speeds; 5 minutes on a copy-protection area">Deep (recommended)</option><option value="max" title="Up to 62 re-reads at 6 speeds; up to 2 hours on a copy-protection area (a full read there may match redump)">Maximum (slow)</option></select></div>
           <div><label class="f" for="c-min">Time limit for re-reads (minutes)</label><input class="in" id="c-min" type="number" min="5" max="1440"></div>
         </div>
         <label class="check" style="margin-bottom:14px"><input type="checkbox" id="c-eject"> Eject the disc when the read is finished</label>

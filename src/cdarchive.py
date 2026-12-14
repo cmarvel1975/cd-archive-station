@@ -659,7 +659,15 @@ def write_read_report(ddir, base, title, r, imp, status, verdict):
                   f"- Read and proven there: {p.get('read', 0):,}; unreadable on purpose: {p.get('unreadable', 0):,}; "
                   f"skipped as predicted unreadable: {p.get('not_read', 0):,}; time spent: {int(p.get('seconds', 0))} s",
                   "- Unreadable protection sectors are never re-read in repair rounds: each failed read costs the "
-                  "drive about 10 seconds and they are made that way on the pressed disc."]
+                  "drive about 10 seconds and they are made that way on the pressed disc. They are stored the way "
+                  "redump.info stores them (sync, address, then 0x55 bytes).",
+                  "- The image matches redump only if every readable sector of the area was read; the \"Max\" read "
+                  "plan gives the area up to 2 hours for that."]
+        if "SecuROM" in p["name"]:
+            L.append("- SecuROM marks discs in ways a BIN/CUE copy cannot hold (subchannel and physical position "
+                     "checks): the data is preserved, the physical protection layout is not captured.")
+        if "LaserLock" in p["name"]:
+            L.append("- LaserLock: check the disc for a physical ring; that mark cannot be captured in an image.")
     for t in r["tracks"][1:]:
         L += ["", "## Music tracks", "", f"- Passes: {t['passes_read']}, identical: {'yes' if t['passes_agree'] else 'NO'}",
               f"- Proven by redump.org: {'yes' if t.get('proven_by_redump') else 'no'}",

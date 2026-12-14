@@ -199,8 +199,41 @@ def detect_protection(d, count):
         if count - pos >= AREA_MIN:
             areas.append([pos, count])
         areas = [x for x in areas if x[0] < count and x[1] > x[0]]
-    return {"name": " + ".join(n for n, _ in found), "markers": [h for _, hs in found for h in hs][:20],
-            "areas": areas}
+    name = " + ".join(n for n, _ in found)
+    if any(n == "SafeDisc" for n, _ in found):
+        ver = _safedisc_version(img, entries)
+        if ver:
+            name = name.replace("SafeDisc", ver, 1)
+    return {"name": name, "markers": [h for _, hs in found for h in hs][:20], "areas": areas}
+
+
+BOG = b"BoG_ *90.0&!!  Yy>"
+SAFECAST = {"2.11.010", "2.11.020", "2.11.060", "2.16.050", "2.20.030", "2.41.000", "2.60.030", "2.66.000", "2.67.010"}
+
+
+def _safedisc_version(img, entries, budget=20000):
+    """Exact SafeDisc version from the version block in the protected program (the way BinaryObjectScanner,
+    used by redump's MPF, names it, e.g. "SafeDisc 2.70.030"). Reads only .EXE/.ICD files, at most `budget`
+    sectors in all, largest program first."""
+    progs = sorted((e for e in entries if not e["dir"] and e["path"].upper().endswith((".EXE", ".ICD"))
+                    and 0 < e["sectors"] <= 10000 and e["path"].count("\\") <= 2), key=lambda e: -e["sectors"])
+    for e in progs:
+        if e["sectors"] > budget:
+            continue
+        budget -= e["sectors"]
+        try:
+            data = img.read(e["lba"], e["size"])
+        except Exception:       # noqa: BLE001  unreadable program: try the next one
+            continue
+        i = data.find(BOG)
+        if i < 0:
+            continue
+        for off in (20, 32):
+            v = [int.from_bytes(data[i + off + 4 * k:i + off + 4 * k + 4], "little") for k in range(3)]
+            if v[0] and len(data) >= i + off + 12 and v[0] < 10 and v[1] < 100 and v[2] < 1000:
+                ver = f"{v[0]}.{v[1]:02d}.{v[2]:03d}"
+                return ("SafeCast " if ver in SAFECAST else "CDS-300 " if ver == "2.90.044" else "SafeDisc ") + ver
+    return None
 
 
 def _protection_fill(lba, mode):
