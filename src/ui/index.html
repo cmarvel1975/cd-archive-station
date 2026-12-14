@@ -432,10 +432,14 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
             <div id="mv-items" style="margin-bottom:12px"></div>
             <div class="frow"><div><label class="f" for="mv-title">Movie title (detected from disc when available)</label><input class="in" id="mv-title" placeholder="e.g. Christmas 1994" maxlength="80"></div>
               <div><label class="f" for="mv-disc">Disc</label><input class="in" id="mv-disc" type="number" min="1" max="99" placeholder="auto"></div></div>
-            <div class="fone"><label class="f" for="mv-quality">Quality</label><select class="in" id="mv-quality">
-              <option value="best" selected>Best quality (recommended · larger files)</option><option value="high">High quality</option><option value="good">Balanced</option><option value="small">Smaller files</option></select></div>
-            <p class="muted" style="font-size:13px;margin:10px 0 0">The exact original disc files are always retained alongside the MP4. If encoding fails, the original copy is retained for recovery; a new backup attempt still requires the source to be available.</p>
-            <button class="btn primary" id="mv-go" style="width:100%;margin-top:14px">Back it up</button>
+            <div class="frow"><div><label class="f" for="mv-encoder">Encoding device</label><select class="in" id="mv-encoder">
+              <option value="auto" selected>Automatic · NVIDIA GPU first, CPU fallback</option><option value="gpu">NVIDIA GPU</option><option value="cpu">CPU · x264</option></select></div>
+              <div><label class="f" for="mv-quality">Quality</label><select class="in" id="mv-quality">
+              <option value="best" selected>Best quality</option><option value="high">High quality</option><option value="good">Balanced</option><option value="small">Smaller files</option></select></div></div>
+            <div class="fone"><label class="f" for="mv-split">Split into smaller MP4 files (optional)</label><select class="in" id="mv-split">
+              <option value="0" selected>Off · one continuous movie</option><option value="680">CD-R · about 680 MB per part</option><option value="1024">1 GB per part</option><option value="2048">2 GB per part</option><option value="4300">DVD-sized · about 4.3 GB per part</option></select></div>
+            <p class="muted" style="font-size:13px;margin:10px 0 0">One continuous MP4 is the default. Optional splitting creates numbered MP4 parts. Original disc files are always retained unchanged.</p>
+            <button class="btn primary" id="mv-go" style="width:100%;margin-top:14px">Create movie MP4</button>
           </div>
           <div class="card glass" id="mv-prog" style="display:none"><h2>Backing up <span class="sub" id="mv-ptitle"></span></h2>
             <div id="mv-msg"></div><div class="mvbar"><i id="mv-fill"></i></div></div>
@@ -590,7 +594,7 @@ function mvShow(r) {
   const kind = {dvd:'DVD-Video', vcd:'Video CD', svcd:'Super Video CD', files:'video files'}[r.kind] || r.kind;
   $('#mv-found').innerHTML = `Found <b>${esc(kind)}</b> in <code>${esc(r.source)}</code>${r.whole_disc ? ' (the whole disc is copied as the original)' : ''}.`;
   const big = r.items.reduce((a, i) => i.size > a.size ? i : a, r.items[0]);
-  $('#mv-items').innerHTML = '<label class="f">Videos to turn into MP4</label>' + r.items.map(i => `<label class="check" style="font-size:14px;padding:3px 0"><input type="checkbox" value="${esc(i.id)}" ${r.kind !== 'dvd' || i === big ? 'checked' : ''}> ${esc(i.name)} <span class="muted">· ${fmtB(i.size)}</span></label>`).join('');
+  $('#mv-items').innerHTML = '<label class="f">Title sets / video segments to combine into one MP4</label>' + r.items.map(i => `<label class="check" style="font-size:14px;padding:3px 0"><input type="checkbox" value="${esc(i.id)}" ${r.kind !== 'dvd' || i === big ? 'checked' : ''}> ${esc(i.name)} <span class="muted">· ${fmtB(i.size)}</span></label>`).join('');
   if (!$('#mv-title').value) $('#mv-title').value = /^[A-Z]:\\?$/i.test(r.label) ? '' : r.label.replace(/_/g, ' ');
   $('#mv-setup').style.display = '';
 }
@@ -607,7 +611,7 @@ $('#mv-go').onclick = async () => {
   if (!MV.scan) return;
   const items = [...document.querySelectorAll('#mv-items input:checked')].map(x => x.value);
   if (!items.length) { toast('Tick at least one video.'); return; }
-  try { await mvOp({op:'start', source:MV.scan.source, items, title:$('#mv-title').value, disc:$('#mv-disc').value, quality:$('#mv-quality').value});
+  try { await mvOp({op:'start', source:MV.scan.source, items, title:$('#mv-title').value, disc:$('#mv-disc').value, quality:$('#mv-quality').value, encoder:$('#mv-encoder').value, split_mb:Number($('#mv-split').value || 0)});
     MV.watch = true; $('#mv-setup').style.display = 'none'; }
   catch (e) { toast(e.message); }
 };
