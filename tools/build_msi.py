@@ -23,6 +23,8 @@ def guid(name):
 
 # The setup window: one page that asks where the app goes, where the library (ISOs and everything else)
 # goes, and whether to install the game helpers. Fresh installs only; an upgrade keeps both folders.
+# wixl ignores Indirect="yes", so each folder gets its own Browse dialog.
+# wixl only accepts <UI> inside a <Fragment>, so it is referenced from the Product with <UIRef>.
 BTN = 'Width="56" Height="17"'
 UI_XML = f"""    <UI Id="CDASUI">
       <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
@@ -49,14 +51,12 @@ UI_XML = f"""    <UI Id="CDASUI">
         <Control Id="AppLabel" Type="Text" X="20" Y="58" Width="330" Height="12" NoPrefix="yes" Text="Install the app in this folder:" />
         <Control Id="AppPath" Type="PathEdit" X="20" Y="72" Width="268" Height="18" Property="INSTALLDIR" />
         <Control Id="AppBrowse" Type="PushButton" X="294" Y="72" {BTN} Text="Browse...">
-          <Publish Property="_BrowseProperty" Value="INSTALLDIR">1</Publish>
-          <Publish Event="SpawnDialog" Value="BrowseDlg">1</Publish>
+          <Publish Event="SpawnDialog" Value="BrowseAppDlg">1</Publish>
         </Control>
         <Control Id="LibLabel" Type="Text" X="20" Y="102" Width="330" Height="22" NoPrefix="yes" Text="Keep the library here: disc images (ISO, BIN/CUE), fixed and patched copies, logs and installed games." />
         <Control Id="LibPath" Type="PathEdit" X="20" Y="126" Width="268" Height="18" Property="LIBRARYDIR" />
         <Control Id="LibBrowse" Type="PushButton" X="294" Y="126" {BTN} Text="Browse...">
-          <Publish Property="_BrowseProperty" Value="LIBRARYDIR">1</Publish>
-          <Publish Event="SpawnDialog" Value="BrowseDlg">1</Publish>
+          <Publish Event="SpawnDialog" Value="BrowseLibDlg">1</Publish>
         </Control>
         <Control Id="Helpers" Type="CheckBox" X="20" Y="160" Width="330" Height="18" Property="HELPERS" CheckBoxValue="1" Text="Also install the game helpers: WinCDEmu, DirectX 9 runtime and DirectPlay" />
         <Control Id="HelpersNote" Type="Text" X="33" Y="178" Width="317" Height="40" NoPrefix="yes" Text="They let old games mount and run. They come from the official sources and are signature-checked. The first time the app starts, Windows asks for permission once." />
@@ -70,22 +70,45 @@ UI_XML = f"""    <UI Id="CDASUI">
           <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
         </Control>
       </Dialog>
-      <Dialog Id="BrowseDlg" Width="370" Height="270" Title="[ProductName] Setup">
+      <Dialog Id="BrowseAppDlg" Width="370" Height="270" Title="[ProductName] Setup">
         <Control Id="Text" Type="Text" X="20" Y="14" Width="330" Height="15" NoPrefix="yes" Text="{{\\WixUI_Font_Title}}Pick a folder" />
         <Control Id="ComboLabel" Type="Text" X="20" Y="40" Width="44" Height="14" TabSkip="no" Text="Look in:" />
-        <Control Id="DirectoryCombo" Type="DirectoryCombo" X="66" Y="37" Width="224" Height="80" Property="_BrowseProperty" Indirect="yes" Fixed="yes" Remote="yes" />
+        <Control Id="DirectoryCombo" Type="DirectoryCombo" X="66" Y="37" Width="224" Height="80" Property="INSTALLDIR" Fixed="yes" Remote="yes" />
         <Control Id="Up" Type="PushButton" X="298" Y="37" Width="19" Height="19" ToolTip="Up one level" Icon="yes" FixedSize="yes" IconSize="16" Text="WixUI_Bmp_Up">
           <Publish Event="DirectoryListUp" Value="0">1</Publish>
         </Control>
         <Control Id="NewFolder" Type="PushButton" X="325" Y="37" Width="19" Height="19" ToolTip="New folder" Icon="yes" FixedSize="yes" IconSize="16" Text="WixUI_Bmp_New">
           <Publish Event="DirectoryListNew" Value="0">1</Publish>
         </Control>
-        <Control Id="DirectoryList" Type="DirectoryList" X="20" Y="62" Width="324" Height="118" Property="_BrowseProperty" Sunken="yes" Indirect="yes" TabSkip="no" />
+        <Control Id="DirectoryList" Type="DirectoryList" X="20" Y="62" Width="324" Height="118" Property="INSTALLDIR" Sunken="yes" TabSkip="no" />
         <Control Id="PathLabel" Type="Text" X="20" Y="188" Width="330" Height="10" TabSkip="no" Text="Folder:" />
-        <Control Id="PathEdit" Type="PathEdit" X="20" Y="200" Width="324" Height="18" Property="_BrowseProperty" Indirect="yes" />
+        <Control Id="PathEdit" Type="PathEdit" X="20" Y="200" Width="324" Height="18" Property="INSTALLDIR" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="OK" Type="PushButton" X="236" Y="243" {BTN} Default="yes" Text="OK">
-          <Publish Event="SetTargetPath" Value="[_BrowseProperty]">1</Publish>
+          <Publish Event="SetTargetPath" Value="INSTALLDIR">1</Publish>
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" {BTN} Cancel="yes" Text="Cancel">
+          <Publish Event="Reset" Value="0">1</Publish>
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
+      </Dialog>
+      <Dialog Id="BrowseLibDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="Text" Type="Text" X="20" Y="14" Width="330" Height="15" NoPrefix="yes" Text="{{\\WixUI_Font_Title}}Pick a folder" />
+        <Control Id="ComboLabel" Type="Text" X="20" Y="40" Width="44" Height="14" TabSkip="no" Text="Look in:" />
+        <Control Id="DirectoryCombo" Type="DirectoryCombo" X="66" Y="37" Width="224" Height="80" Property="LIBRARYDIR" Fixed="yes" Remote="yes" />
+        <Control Id="Up" Type="PushButton" X="298" Y="37" Width="19" Height="19" ToolTip="Up one level" Icon="yes" FixedSize="yes" IconSize="16" Text="WixUI_Bmp_Up">
+          <Publish Event="DirectoryListUp" Value="0">1</Publish>
+        </Control>
+        <Control Id="NewFolder" Type="PushButton" X="325" Y="37" Width="19" Height="19" ToolTip="New folder" Icon="yes" FixedSize="yes" IconSize="16" Text="WixUI_Bmp_New">
+          <Publish Event="DirectoryListNew" Value="0">1</Publish>
+        </Control>
+        <Control Id="DirectoryList" Type="DirectoryList" X="20" Y="62" Width="324" Height="118" Property="LIBRARYDIR" Sunken="yes" TabSkip="no" />
+        <Control Id="PathLabel" Type="Text" X="20" Y="188" Width="330" Height="10" TabSkip="no" Text="Folder:" />
+        <Control Id="PathEdit" Type="PathEdit" X="20" Y="200" Width="324" Height="18" Property="LIBRARYDIR" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="OK" Type="PushButton" X="236" Y="243" {BTN} Default="yes" Text="OK">
+          <Publish Event="SetTargetPath" Value="LIBRARYDIR">1</Publish>
           <Publish Event="EndDialog" Value="Return">1</Publish>
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" {BTN} Cancel="yes" Text="Cancel">
@@ -182,11 +205,14 @@ def main():
       <ComponentRef Id="UI" />
       <ComponentRef Id="Shortcuts" />
     </Feature>
-{UI_XML}
+    <UIRef Id="CDASUI" />
     <InstallExecuteSequence>
       <RemoveExistingProducts After="InstallInitialize" />
     </InstallExecuteSequence>
   </Product>
+  <Fragment>
+{UI_XML}
+  </Fragment>
 </Wix>
 '''
     wxs_path = os.path.join(build, "CDArchiveStation.wxs")
