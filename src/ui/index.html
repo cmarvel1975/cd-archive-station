@@ -238,6 +238,18 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
 .shclear{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px;font-size:12.5px}
 .mvbar{height:8px;border-radius:8px;background:var(--todo);overflow:hidden;margin-top:12px}
 .mvbar i{display:block;height:100%;width:0;border-radius:8px;background:linear-gradient(90deg,var(--ok),var(--accent),var(--accent2));transition:width .6s ease}
+.pkg img.cover{width:64px;height:84px;object-fit:cover;border-radius:10px;box-shadow:0 8px 20px -10px #000}
+.mvitem.hasart{grid-template-columns:54px 1fr auto}
+.mvitem img.cover{width:54px;height:72px;object-fit:cover;border-radius:8px}
+.artbox{display:grid;grid-template-columns:120px 1fr;gap:16px;align-items:start;margin:14px 0 4px}
+.artbox .now{width:120px;height:160px;border-radius:12px;border:1px dashed var(--line2);display:grid;place-items:center;overflow:hidden;color:var(--muted);font-size:12.5px;text-align:center}
+.artbox .now img{width:100%;height:100%;object-fit:cover}
+.artacts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.artsug{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px;margin-top:12px}
+.artsug button{all:unset;cursor:pointer;border:1px solid var(--line2);border-radius:12px;overflow:hidden;background:var(--panel2);display:flex;flex-direction:column}
+.artsug button:hover,.artsug button:focus-visible{border-color:var(--accent);box-shadow:0 0 0 3px var(--info-bg)}
+.artsug img{width:100%;height:140px;object-fit:cover;display:block}
+.artsug span{font-size:12px;padding:6px 8px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mvitem{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
 .mvitem:last-child{border-bottom:0}
 .gamepick{max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:6px 10px;margin-top:8px}
@@ -586,11 +598,12 @@ async function loadMovies() {
   $('#mv-root').textContent = r.root;
   const n = r.movies.reduce((a, p) => a + p.discs.length, 0);
   $('#mv-count').textContent = n ? n + ' disc' + (n > 1 ? 's' : '') : '';
-  $('#mv-list').innerHTML = r.movies.length ? r.movies.map(p => p.discs.map(d => `<div class="mvitem"><div style="min-width:0"><b>${esc(p.title)}</b> <span class="muted">disc ${d.disc}</span>
+  $('#mv-list').innerHTML = r.movies.length ? r.movies.map(p => p.discs.map(d => `<div class="mvitem${p.art ? ' hasart' : ''}">${p.art ? `<img class="cover" alt="" src="${artUrl('movies', p.package, p.art)}">` : ''}<div style="min-width:0"><b>${esc(p.title)}</b> <span class="muted">disc ${d.disc}</span>
       <div class="copies" style="margin-top:6px"><span class="cp movie on">MP4 · ${fmtB(d.sizes.movie)}</span>${d.original ? ` <span class="cp original on">original · ${fmtB(d.sizes.original)}</span>` : ''}${d.unreadable ? ` <span class="badge b-warn">${d.unreadable} blank spot(s)</span>` : ''}</div>
       ${d.movies.map(m => `<div class="muted" style="font-size:13px;margin-top:4px"><a href="#" data-mvplay="${esc(p.package)}|${d.disc}|${esc(m.file)}">▶ ${esc(m.file)}</a>${m.seconds ? ' · ' + fmtDur(m.seconds) : ''}</div>`).join('')}</div>
-      <div><button class="iconbtn" data-mvopen="${esc(p.package)}|${d.disc}" title="Open the folder" aria-label="Open the folder"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></div></div>`).join('')).join('') : 'No movies yet.';
+      <div class="artacts"><button class="iconbtn" data-mvart="${esc(p.package)}" data-title="${esc(p.title)}" title="Cover picture" aria-label="Cover picture"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg></button><button class="iconbtn" data-mvopen="${esc(p.package)}|${d.disc}" title="Open the folder" aria-label="Open the folder"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></div></div>`).join('')).join('') : 'No movies yet.';
   document.querySelectorAll('[data-mvplay]').forEach(a => a.onclick = e => { e.preventDefault(); const [package, disc, file] = a.dataset.mvplay.split('|'); mvOp({op:'play', package, disc, file}).catch(x => toast(x.message)); });
+  document.querySelectorAll('[data-mvart]').forEach(b => b.onclick = () => artDialog('movies', b.dataset.mvart, b.dataset.title));
   document.querySelectorAll('[data-mvopen]').forEach(b => b.onclick = () => { const [package, disc] = b.dataset.mvopen.split('|'); mvOp({op:'open', package, disc}).catch(x => toast(x.message)); });
 }
 function mvShow(r) {
@@ -894,6 +907,42 @@ $('#logbox').addEventListener('toggle', e => e.target.querySelector('summary').f
 
 /* library */
 let LIB = [];
+/* cover art */
+const artUrl = (kind, pkg, v) => `/api/art?kind=${kind}&package=${encodeURIComponent(pkg)}&t=${encodeURIComponent(T)}&v=${v || 0}`;
+function artPanel(el, kind, pkg, title, stamp) {
+  el.innerHTML = `<h3 style="margin:22px 0 4px">Cover picture</h3><div class="artbox"><div class="now">${stamp ? `<img alt="Cover of ${esc(title)}" src="${artUrl(kind, pkg, stamp)}">` : 'No cover yet'}</div>
+    <div><div class="artacts">
+      <button class="btn" data-a="suggest"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>${kind === 'games' ? 'Find box art' : 'Pick a frame'}</button>
+      <button class="iconbtn" data-a="pick" title="Use a picture from this PC" aria-label="Use a picture from this PC"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg></button>
+      ${stamp ? `<button class="iconbtn" data-a="remove" title="Remove the cover" aria-label="Remove the cover"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg></button>` : ''}</div>
+      <div class="muted" style="font-size:12.5px;margin-top:8px;line-height:1.45">${kind === 'games' ? 'Suggestions come from Wikipedia. Nothing is saved until you click one.' : 'Stills from the movie itself. Nothing is saved until you click one.'} The picture is kept in <b>artwork</b> in your library, never inside the disc copies.</div>
+      <div class="artmsg muted" style="font-size:13px;margin-top:8px"></div></div></div><div class="artsug"></div>`;
+  const msg = el.querySelector('.artmsg'), sug = el.querySelector('.artsug');
+  const done = async a => { toast(a ? 'Cover saved' : 'Cover removed'); if (kind === 'games') { await loadLibrary(); const q = LIB.find(x => x.package === pkg); artPanel(el, kind, pkg, title, q && q.art); } else { loadMovies(); artPanel(el, kind, pkg, title, a && a.mtime); } };
+  el.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
+    const a = b.dataset.a;
+    try {
+      if (a === 'pick') { const r = (await api('/api/art', {op:'pick', kind, package:pkg})).result; if (!r.cancelled) done(r.art); }
+      if (a === 'remove') { if (!confirm('Remove the cover picture?')) return; await api('/api/art', {op:'remove', kind, package:pkg}); done(null); }
+      if (a === 'suggest') {
+        msg.textContent = kind === 'games' ? 'Looking on Wikipedia…' : 'Taking pictures from the movie…'; sug.innerHTML = '';
+        const items = (await api('/api/art', {op:'suggest', kind, package:pkg, title})).result.items;
+        msg.textContent = items.length ? 'Click the right one to use it.' : (kind === 'games' ? 'Nothing found. Use a picture from this PC instead.' : 'No pictures could be taken from this movie.');
+        sug.innerHTML = items.map((x, i) => `<button data-i="${i}" title="${esc(x.label)}"><img alt="${esc(x.label)}" src="${x.preview}"><span>${esc(x.label)}</span></button>`).join('');
+        sug.querySelectorAll('button').forEach(c => c.onclick = async () => {
+          const x = items[+c.dataset.i]; msg.textContent = 'Saving…';
+          try { done((await api('/api/art', {op:'choose', kind, package:pkg, id:x.id, page:x.page || ''})).result.art); } catch (e) { msg.textContent = e.message; }
+        });
+      }
+    } catch (e) { msg.textContent = e.message; }
+  });
+}
+function artDialog(kind, pkg, title) {
+  closeDrawer();
+  $('#drawer').innerHTML = `<div style="display:flex;align-items:center;gap:12px"><h2 style="font-size:24px">${esc(title)}</h2><button class="iconbtn" style="margin-left:auto" onclick="closeDrawer()" title="Close" aria-label="Close">✕</button></div><div id="mv-art"></div>`;
+  $('#drawer').classList.add('open'); $('#scrim').classList.add('open');
+  api('/api/movies', {op:'list'}).then(r => { const p = (r.result || r).movies.find(x => x.package === pkg); artPanel($('#mv-art'), kind, pkg, title, p && p.art); }).catch(() => artPanel($('#mv-art'), kind, pkg, title, null));
+}
 async function loadLibrary() { try { LIB = await api('/api/library'); drawLib(); } catch (e) { toast(e.message); } }
 function pkgStatus(p) {
   const st = p.discs.map(d => d.verification_status);
@@ -905,7 +954,7 @@ function drawLib() {
   const q = $('#libq').value.toLowerCase();
   const items = LIB.filter(p => !q || (p.title + ' ' + p.package).toLowerCase().includes(q));
   $('#libsum').textContent = `${LIB.length} game${LIB.length === 1 ? '' : 's'} · ${LIB.reduce((a, p) => a + p.discs.length, 0)} disc images · ${fmtB(LIB.reduce((a, p) => a + p.size, 0))}`;
-  $('#lib').innerHTML = items.length ? items.map((p, n) => `<div class="card glass pkg" data-p="${esc(p.package)}"><div class="art" style="--a:${(n * 67) % 360}deg"></div><div style="min-width:0">
+  $('#lib').innerHTML = items.length ? items.map((p, n) => `<div class="card glass pkg" data-p="${esc(p.package)}">${p.art ? `<img class="cover" alt="" src="${artUrl('games', p.package, p.art)}">` : `<div class="art" style="--a:${(n * 67) % 360}deg"></div>`}<div style="min-width:0">
       <h3>${esc(p.title)}</h3><div class="meta">${esc(p.package)} · ${p.discs.length} disc${p.discs.length === 1 ? '' : 's'}${p.size ? ' · ' + fmtB(p.size) : ''}</div>
       <div class="row">${badge(pkgStatus(p))}${p.state === 'COMPLETE' ? '<span class="badge b-ok">Closed</span>' : '<span class="badge b-info">In progress</span>'}</div><div class="copies" style="margin-top:8px">${copyChips(p.copies)}</div></div></div>`).join('')
     : `<div class="empty">Nothing archived yet.</div>`;
@@ -948,13 +997,21 @@ async function openPkg(name) {
   const infos = {};
   await Promise.all(discs.map(async n => { try { infos[n] = await api(`/api/disc?package=${encodeURIComponent(name)}&disc=${n}`); } catch (e) { infos[n] = {copies:{}}; } }));
   DR = {name, p, infos};
-  $('#drawer').innerHTML = `<div style="display:flex;align-items:center;gap:12px"><h2 style="font-size:24px">${esc(p.title)}</h2><button class="iconbtn" style="margin-left:auto" onclick="closeDrawer()">✕</button></div>
+  $('#drawer').innerHTML = `<div style="display:flex;align-items:center;gap:12px"><h2 style="font-size:24px">${esc(p.title)}</h2><button class="iconbtn" style="margin-left:auto" onclick="closeDrawer()" title="Close" aria-label="Close">✕</button></div>
     <div class="muted" style="margin:4px 0 6px">${esc(p.package)}</div>
+    ${p.state === 'COMPLETE' ? '' : `<div class="verdict" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:10px 0"><span style="flex:1;min-width:220px">Still open. Close it once every disc is read: only closed games can be shared.</span><button class="btn primary" id="dr-close">Close game</button></div>`}
+    <div id="dr-art"></div>
     ${discs.length ? discs.map(n => discBox(name, n, infos[n], p.discs.find(d => String(+d.disc_number) === n))).join('') : '<p class="muted">No disc yet.</p>'}
     ${COPIES.map(c => (t[c] || []).length ? `<h3 style="margin:24px 0 8px;display:flex;align-items:center;gap:10px"><span class="cp ${c} on">${c}</span><span class="muted" style="font-size:13px;font-weight:400">${COPY_TXT[c]}</span>
       <button class="iconbtn" data-open="1" data-pkg="${esc(name)}" data-root="${c}" data-rel="" title="Open in Explorer" aria-label="Open in Explorer" style="margin-left:auto"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></h3>
       <div class="tree">${treeHtml(t[c], name, c)}</div>` : '').join('')}`;
   $('#drawer').classList.add('open'); $('#scrim').classList.add('open');
+  if ($('#dr-close')) $('#dr-close').onclick = async () => {
+    const n = prompt('How many discs does ' + p.title + ' have?', String(Math.max(1, discs.length)));
+    if (n === null) return;
+    try { await api('/api/run', {action:'finish', package:name, title:p.title, expected:n}); toast('Closing ' + p.title); setTimeout(async () => { await loadLibrary(); openPkg(name); }, 2500); } catch (e) { toast(e.message); }
+  };
+  artPanel($('#dr-art'), 'games', name, p.title, p.art);
 }
 function discBox(pkg, n, info, row) {
   const cs = Object.keys(info.copies || {}); const st = row ? row.verification_status : info.status;
