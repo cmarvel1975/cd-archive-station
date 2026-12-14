@@ -16,6 +16,7 @@ be checked at all is refused.
 import hashlib
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.error
@@ -95,7 +96,8 @@ def _mpcmdrun():
 
 
 def defender_scan(path):
-    """{'ran': bool, 'threat': bool}. MpCmdRun exit code 0 = no threat, 2 = threat found."""
+    """{'ran': bool, 'threat': bool, 'name'?, 'error'?}. MpCmdRun exits 0 when clean and 2 both when it found
+    a threat and when the scan itself failed ("CmdTool: Failed with hr = 0x..."), so the text decides."""
     exe = _mpcmdrun()
     if not exe:
         return {"ran": False}
@@ -104,9 +106,15 @@ def defender_scan(path):
                            capture_output=True, timeout=300, creationflags=0x08000000 if os.name == "nt" else 0)
     except (OSError, subprocess.SubprocessError):
         return {"ran": False}
-    if r.returncode not in (0, 2):
-        return {"ran": False}
-    return {"ran": True, "threat": r.returncode == 2}
+    text = (r.stdout or b"").decode("utf-8", "replace") + (r.stderr or b"").decode("utf-8", "replace")
+    found = re.search(r"found (\d+) threats?", text, re.I)
+    if r.returncode == 0 and not (found and int(found.group(1))):
+        return {"ran": True, "threat": False}
+    if (found and int(found.group(1))) or "Threat information" in text:
+        name = re.search(r"^Threat\s*:\s*(.+)$", text, re.M)
+        return {"ran": True, "threat": True, "name": name.group(1).strip() if name else ""}
+    err = re.search(r"Failed with (hr = 0x[0-9A-Fa-f]+)", text)
+    return {"ran": False, "error": err.group(1) if err else f"exit code {r.returncode}"}
 
 
 def check(path, vt_key):
@@ -121,7 +129,7 @@ def check(path, vt_key):
     df = defender_scan(path)
     out = {"sha256": sha, "virustotal": vt or ({"error": vt_err} if vt_err else None), "defender": df}
     if df.get("ran") and df.get("threat"):
-        return {**out, "ok": False, "verdict": "Windows Defender found a threat"}
+        return {**out, "ok": False, "verdict": "Windows Defender found a threat" + (f" ({df['name']})" if df.get("name") else "")}
     if vt and not vt.get("unknown") and vt["malicious"] >= VT_REFUSE:
         return {**out, "ok": False, "verdict": f"VirusTotal: {vt['malicious']} of {vt['total']} scanners call it malicious"}
     parts = []
@@ -137,7 +145,8 @@ def check(path, vt_key):
         parts.append(f"VirusTotal lookup failed ({vt_err})")
     else:
         parts.append("no VirusTotal key")
-    parts.append("Windows Defender: clean" if df.get("ran") else "Windows Defender did not run")
+    parts.append("Windows Defender: clean" if df.get("ran") else
+                 f"Windows Defender could not scan it ({df['error']})" if df.get("error") else "Windows Defender did not run")
     checked = df.get("ran") or (vt and not vt.get("unknown"))
     if not checked:
         return {**out, "ok": False, "verdict": "could not be checked for viruses (" + "; ".join(parts) + ")"}
