@@ -198,6 +198,29 @@ def iter_range(parts, start, end, chunk=1 << 20):
             break
 
 
+def merge_range(ranges, a, b):
+    """Add the byte range a..b (inclusive) to a sorted list of disjoint [start, end] ranges, merging neighbours."""
+    out = []
+    for x, y in sorted(ranges + [[a, b]]):
+        if out and x <= out[-1][1] + 1:
+            out[-1][1] = max(out[-1][1], y)
+        else:
+            out.append([x, y])
+    return out
+
+
+def download_name(r):
+    """File name the guest's browser saves an approved disc under."""
+    safe = re.sub(r"[^A-Za-z0-9._ ()-]", "_", r["title"]).strip(" ._") or "CD-Archive"
+    return f"{safe} - Disc {int(r['disc']):02d}.zip"
+
+
+def layout_etag(lay):
+    """Identity of a prepared ZIP: it changes when any file of the copy changes, so a half-finished download
+    in a guest's browser knows to start over instead of mixing old and new bytes."""
+    return '"' + hashlib.sha256(repr(lay["sig"]).encode()).hexdigest()[:24] + '"'
+
+
 def parse_range(h, total):
     """(start, end) from a 'bytes=a-b' / 'bytes=a-' / 'bytes=-n' header, None for no header, False if unusable."""
     if not h:
@@ -349,9 +372,21 @@ class Share:
             names = {i["id"]: i["name"] for i in self.state["invites"]}
             return {"status": self.status, "url": self.url, "error": self.error,
                     "invites": sorted(invs, key=lambda i: -i["created"]),
-                    "requests": sorted(({**r, "who": names.get(r["invite"], "?")} for r in reqs), key=lambda r: -r["created"]),
+                    "requests": sorted((self._owner_request(r, names) for r in reqs), key=lambda r: -r["created"]),
                     "activity": self.state["activity"][-80:][::-1],
                     "online": len({v["invite"] for v in self.sessions.values() if v["exp"] > now})}
+
+    def _owner_request(self, r, names):
+        e = {k: v for k, v in r.items() if k != "sent"}
+        e["who"] = names.get(r["invite"], "?")
+        lay = self.layouts.get(r["id"])
+        if lay:
+            e["total_bytes"] = lay["size"]
+        if r.get("sent"):
+            e["sent_bytes"] = sum(y - x + 1 for x, y in r["sent"])
+        if r["id"] in self.preparing:
+            e["preparing"] = round(self.preparing[r["id"]], 3)
+        return e
 
     # ------------------------------------------------------------------ guest helpers
     def visible(self, inv):
@@ -502,8 +537,11 @@ class Share:
             e["status"] = st
             if st == "approved":
                 e["until"] = r["until"]
+                e["filename"] = download_name(r)
                 lay = self.layout_for(r)
                 e["ready"] = bool(lay)
+                if lay:
+                    e["etag"] = layout_etag(lay)
                 e["download_size"] = lay["size"] if lay else sum(s for _, s, _ in self.files_for(r))
                 if not lay and r["id"] in self.preparing:
                     e["preparing"] = round(self.preparing[r["id"]], 3)
@@ -599,7 +637,7 @@ class GuestHandler(BaseHTTPRequestHandler):
         csp = "default-src 'none'; connect-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; " \
               "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
         if nonce:
-            csp += f"; script-src 'nonce-{nonce}'"
+            csp += f"; script-src 'nonce-{nonce}'; worker-src 'self'"
         self.send_header("Content-Security-Policy", csp)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Frame-Options", "DENY")
@@ -633,6 +671,8 @@ class GuestHandler(BaseHTTPRequestHandler):
             self._security_headers(nonce)
             self.end_headers()
             return self.wfile.write(body)
+        if path == "/dl-worker.js":                 # the download manager's worker: static, holds no secrets
+            return self._send(200, DOWNLOAD_WORKER, "text/javascript; charset=utf-8")
         inv = S.session(self._cookie_sid())
         if path == "/api/me":
             return self._send(200, {"signed_in": bool(inv), "name": inv["name"] if inv else ""})
@@ -715,14 +755,13 @@ class GuestHandler(BaseHTTPRequestHandler):
         if rng is False:
             return self._send(416, {"error": "bad range"}, extra={"Content-Range": f"bytes */{total}"})
         a, b = rng if rng else (0, total - 1)
-        safe = re.sub(r"[^A-Za-z0-9._ ()-]", "_", r["title"]).strip(" ._") or "CD-Archive"
-        filename = f"{safe} - Disc {int(r['disc']):02d}.zip"
+        filename = download_name(r)
         self.send_response(206 if rng else 200)
         self.send_header("Content-Type", "application/zip")
         self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.send_header("Content-Length", str(b - a + 1))
         self.send_header("Accept-Ranges", "bytes")
-        self.send_header("ETag", '"' + hashlib.sha256(repr(lay["sig"]).encode()).hexdigest()[:24] + '"')
+        self.send_header("ETag", layout_etag(lay))
         if rng:
             self.send_header("Content-Range", f"bytes {a}-{b}/{total}")
         self._security_headers()
@@ -741,7 +780,7 @@ class GuestHandler(BaseHTTPRequestHandler):
                 sent += len(chunk)
             self.wfile.flush()
             with S.lock:
-                r["served_to"] = max(r.get("served_to", 0), b + 1)
+                r["sent"] = merge_range(r.get("sent") or [], a, b)
             if last:
                 S.log(inv["name"], f"finished downloading {r['title']} disc {r['disc']} ({total} bytes)")
         except (ConnectionError, OSError, ValueError):
@@ -774,6 +813,18 @@ a.btn{display:inline-block;text-decoration:none}
 select{padding:8px;border-radius:10px;background:#0f131c;color:var(--text);border:1px solid var(--line)}
 table{width:100%;border-collapse:collapse;font-size:14px}td{padding:6px 4px;border-top:1px solid var(--line)}
 a{color:var(--acc)}#msg{min-height:22px;margin-top:10px}
+.rq{border-top:1px solid var(--line);padding:12px 0}.rq:first-child{border-top:0}
+.rq-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-height:28px}.rq-top b{color:var(--text)}
+.dm{display:flex;gap:12px;align-items:center;margin-top:8px;min-height:40px}
+.ib{width:36px;height:36px;flex:none;display:inline-grid;place-items:center;border-radius:10px;border:1px solid var(--line);background:#1c2232;color:var(--text);cursor:pointer;padding:0}
+.ib svg{width:16px;height:16px;fill:currentColor}.ib:hover:not(:disabled){border-color:var(--acc)}
+.ib:disabled{color:#5d6679;background:#141927;cursor:default}.ib.p:not(:disabled){background:linear-gradient(120deg,var(--acc),var(--acc2));border:0;color:#06101d}
+.btns{display:flex;gap:6px;flex:none}
+.prog{flex:1;min-width:0}.bar{height:8px;border-radius:99px;background:#0f131c;border:1px solid var(--line);overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .3s linear}
+.dt{font-size:13px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;height:20px}
+.dn{font-size:13px;min-height:20px;margin-top:4px}
+@media(max-width:560px){.dm{flex-wrap:wrap}.prog{flex-basis:100%}}
 </style></head><body><div class="wrap">
 <h1>💿 Shared CD library</h1><div class="muted" id="sub">Private page. You need the code you were given.</div>
 <div class="card" id="login" style="display:none">
@@ -802,14 +853,195 @@ function draw(){const q=$('#q').value.toLowerCase();const items=LIB.filter(p=>!q
  ${d.verdict?`<div class="muted" style="font-size:13px">${esc(d.verdict)}</div>`:''}
  <div class="row"><select data-p="${esc(p.package)}" data-d="${esc(d.disc)}">${d.copies.map(c=>`<option value="${esc(c)}">${esc(COPY_LABEL[c]||'Completed archive')}${d.sizes&&d.sizes[c]?' · '+fmtB(d.sizes[c]):''}</option>`).join('')}</select><button class="btn" data-req>Request download</button></div>`}).join('')}</div></div>`).join(''):'<p class="muted">Nothing shared yet.</p>';
  document.querySelectorAll('[data-req]').forEach(b=>b.onclick=async()=>{const s=b.previousElementSibling;b.disabled=true;try{await api('/api/request',{package:s.dataset.p,disc:s.dataset.d,copy:s.value});b.textContent='Requested';reqs()}catch(e){b.textContent=e.message}});}
+const ICON={start:'<path d="M5 3l12 7-12 7z"/>',pause:'<path d="M5 3h4v14H5zM11 3h4v14h-4z"/>',stop:'<path d="M4 4h12v12H4z"/>',
+ restart:'<path d="M10 3a7 7 0 1 1-6.6 4.7l1.9.6A5 5 0 1 0 10 5v3L6 4l4-4z"/>',save:'<path d="M9 2h2v9l3-3 1.4 1.4L10 14.8 4.6 9.4 6 8l3 3zM3 16h14v2H3z"/>'};
+const TIP={start:'Start or continue the download',pause:'Pause (keeps what has arrived)',stop:'Stop and delete what has arrived',
+ restart:'Start again from the beginning',save:'Save the ZIP file to your computer'};
+const SEG=8*1048576, DL={}, ROWS={};
+let CAN=null;
+function probe(){return new Promise(res=>{try{const w=new Worker('/dl-worker.js');const t=setTimeout(()=>{w.terminate();res(false)},4000);
+ w.onmessage=e=>{clearTimeout(t);w.terminate();res(!!e.data.ok)};w.onerror=()=>{clearTimeout(t);res(false)};w.postMessage({cmd:'probe'})}catch(e){res(false)}})}
+const KEY=id=>'cdas-dl-'+id, STORE=id=>'cdas-'+id+'.zip';
+function mem(id){try{return JSON.parse(localStorage.getItem(KEY(id)))}catch(e){return null}}
+function keep(id,m){if(m)localStorage.setItem(KEY(id),JSON.stringify(m));else localStorage.removeItem(KEY(id))}
+const fmtT=s=>!isFinite(s)||s<=0?'':s<90?Math.ceil(s)+' s left':s<5400?Math.ceil(s/60)+' min left':(s/3600).toFixed(1)+' h left';
+function dl(x){let d=DL[x.id];if(!d){d=DL[x.id]={id:x.id,st:'idle',got:0,msg:'',note:'',samples:[]};const m=mem(x.id);
+  if(m){d.m=m;d.got=gotOf(m);d.st=m.finished?'done':'paused';if(m.running&&!m.finished)d.resume=true}}
+ d.x=x;return d}
+function gotOf(m){let g=0;const n=Math.ceil(m.size/SEG);for(let i=0;i<n;i++)g+=m.done[i]==='1'?Math.min(SEG,m.size-i*SEG):((m.part||{})[i]||0);return g}
+function btn(k,cls){return `<button class="ib${cls||''}" data-k="${k}" title="${TIP[k]}" aria-label="${TIP[k]}"><svg viewBox="0 0 20 20" aria-hidden="true">${ICON[k]}</svg></button>`}
+const STATUS={pending:'<span class="b info">Waiting for approval</span>',approved:'<span class="b ok">Approved</span>',denied:'<span class="b bad">Declined</span>',expired:'<span class="b warn">Expired</span>',revoked:'<span class="b bad">Withdrawn</span>'};
 async function reqs(){let r=[];try{r=await api('/api/requests')}catch(e){return}
- $('#reqs').innerHTML=r.length?'<table>'+r.map(x=>`<tr><td><b>${esc(x.title)}</b> disc ${esc(x.disc)}</td><td>${{pending:'<span class="b info">Waiting for approval</span>',approved:'<span class="b ok">Approved</span>',denied:'<span class="b bad">Declined</span>',expired:'<span class="b warn">Expired</span>',revoked:'<span class="b bad">Withdrawn</span>'}[x.status]||esc(x.status)}</td><td>${x.status==='approved'&&x.ready?`<a class="btn" href="/dl/${esc(x.id)}" download>Download · ${fmtB(x.download_size)}</a> <span class="muted" style="font-size:13px">One ZIP file. Your browser shows the progress and can cancel it.</span>`:''}</td></tr>`).join('')+'</table>':'None yet.';
-}
+ const box=$('#reqs');if(!r.length){box.textContent='None yet.';return}
+ if(!box.querySelector('.rq'))box.innerHTML='';
+ if(CAN===null)CAN=await probe();
+ r.forEach((x,i)=>{let row=ROWS[x.id];
+  if(!row){row=ROWS[x.id]=document.createElement('div');row.className='rq';
+   row.innerHTML=`<div class="rq-top"><b>${esc(x.title)}</b><span class="muted">disc ${esc(x.disc)}</span><span data-s></span></div><div data-dm></div>`}
+  if(box.children[i]!==row)box.insertBefore(row,box.children[i]||null);
+  row.querySelector('[data-s]').innerHTML=STATUS[x.status]||esc(x.status);
+  const dmBox=row.querySelector('[data-dm]');
+  const local=!!mem(x.id)||(DL[x.id]&&DL[x.id].st!=='idle');
+  if(x.status!=='approved'&&!local){dmBox.innerHTML='';return}
+  if(!CAN){dmBox.innerHTML=x.status==='approved'&&x.ready?`<div class="dm"><a class="btn" href="/dl/${esc(x.id)}" download>Download · ${fmtB(x.download_size)}</a><span class="muted" style="font-size:13px">One ZIP file. Your browser's download list can pause and resume it.</span></div>`:(x.status==='approved'?'<div class="dn muted">Getting the download ready…</div>':'');return}
+  const d=dl(x);
+  if(!dmBox.firstChild){dmBox.innerHTML=`<div class="dm"><div class="btns">${btn('start',' p')}${btn('pause')}${btn('stop')}${btn('restart')}${btn('save')}</div><div class="prog"><div class="bar"><i></i></div><div class="dt muted"></div></div></div><div class="dn muted"></div>`;
+   dmBox.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>act(d,b.dataset.k));d.el=dmBox}
+  paint(d);
+  if(d.resume&&x.status==='approved'&&x.ready){d.resume=false;dlStart(d)}});
+ for(const id in ROWS)if(!r.some(x=>x.id===id)){ROWS[id].remove();delete ROWS[id]}}
+function paint(d){if(!d.el)return;const x=d.x,size=(d.m&&d.m.size)||x.download_size||0,ok=x.status==='approved';
+ const on={start:ok&&x.ready&&(d.st==='idle'||d.st==='paused'||d.st==='error'),pause:d.st==='run',
+  stop:d.st!=='idle'&&d.st!=='stopping',restart:ok&&x.ready&&d.st!=='idle'&&d.st!=='stopping',save:d.st==='done'};
+ d.el.querySelectorAll('[data-k]').forEach(b=>{b.disabled=!on[b.dataset.k];if(b.dataset.k==='stop'){const t=d.st==='done'?'Remove the downloaded copy from this browser':TIP.stop;b.title=t;b.setAttribute('aria-label',t)}});
+ const pct=size?Math.min(100,d.got/size*100):0;d.el.querySelector('.bar i').style.width=pct.toFixed(1)+'%';
+ let t;
+ if(d.st==='run'){const sp=speed(d);t=`${pct.toFixed(0)}% · ${fmtB(d.got)} of ${fmtB(size)}${sp?' · '+fmtB(sp)+'/s · '+fmtT((size-d.got)/sp):''}`}
+ else if(d.st==='paused')t=`Paused at ${pct.toFixed(0)}% · ${fmtB(d.got)} of ${fmtB(size)}`;
+ else if(d.st==='done')t=`Downloaded · ${fmtB(size)} · press Save to keep the ZIP`;
+ else if(d.st==='stopping')t='Stopping…';
+ else if(d.st==='error')t=`Stopped at ${pct.toFixed(0)}% · press Start to try again`;
+ else if(!ok)t='';
+ else if(!x.ready)t=x.preparing!=null?`Getting the download ready · ${Math.round(x.preparing*100)}%`:'Getting the download ready…';
+ else t=`${fmtB(size)} · one ZIP file · press Start`;
+ d.el.querySelector('.dt').textContent=t;
+ d.el.querySelector('.dn').textContent=d.msg||(d.st==='done'?'The copy stays in this browser until you remove it with the stop button.':ok?'':'This approval has ended; ask again to download the rest.')}
+function speed(d){const s=d.samples;if(s.length<2)return 0;const a=s[0],b=s[s.length-1];return b.t>a.t?(b.g-a.g)/((b.t-a.t)/1000):0}
+async function act(d,k){
+ if(k==='start')return dlStart(d);
+ if(k==='pause'){if(d.w){d.w.postMessage({cmd:'pause'})}return}
+ if(k==='stop')return dlStop(d);
+ if(k==='restart'){await dlStop(d);return dlStart(d)}
+ if(k==='save')return dlSave(d)}
+async function dlStart(d){if(d.st==='run'||!d.x.ready)return;const x=d.x;
+ if(d.m&&(d.m.etag!==x.etag||d.m.size!==x.download_size)){await dlStop(d);d.msg='The shared copy changed, so the download starts over.'}
+ if(!d.m){try{const e=await navigator.storage.estimate();const room=(e.quota||0)-(e.usage||0);
+   if(room&&room<x.download_size+64*1048576){d.st='error';d.msg=`This browser can store ${fmtB(room)} more, but this disc needs ${fmtB(x.download_size)}. Free some disk space and press Start again.`;return paint(d)}}catch(e){}
+  try{await navigator.storage.persist()}catch(e){}
+  d.m={size:x.download_size,etag:x.etag,done:'0'.repeat(Math.ceil(x.download_size/SEG)),name:x.filename};d.got=0}
+ d.m.running=true;keep(d.id,d.m);d.st='run';d.samples=[{t:Date.now(),g:d.got}];if(!d.msg.startsWith('The shared'))d.msg='';paint(d);
+ const w=d.w=new Worker('/dl-worker.js');
+ w.onmessage=e=>{const m=e.data;
+  if(m.type==='bytes'){d.got+=m.n;const now=Date.now();d.samples.push({t:now,g:d.got});while(d.samples.length>2&&now-d.samples[0].t>6000)d.samples.shift();if(!d.pt||now-d.pt>250){d.pt=now;paint(d)}}
+  else if(m.type==='seg'){d.m.done=d.m.done.slice(0,m.i)+'1'+d.m.done.slice(m.i+1);if(d.m.part)delete d.m.part[m.i];keep(d.id,d.m)}
+  else if(m.type==='part'){(d.m.part=d.m.part||{})[m.i]=m.got;keep(d.id,d.m)}
+  else if(m.type==='retry'){d.msg=`Connection trouble (${m.msg}); trying again in ${m.wait} s.`;paint(d)}
+  else{w.terminate();d.w=null;d.m.running=false;d.got=gotOf(d.m);
+   if(m.type==='done'){d.m.finished=true;d.st='done';d.msg='';keep(d.id,d.m);paint(d);dlSave(d)}
+   else if(m.type==='paused'){keep(d.id,d.m);d.st=d.stopping?'stopping':'paused';d.msg='';paint(d)}
+   else if(m.type==='changed'){keep(d.id,d.m);d.st='paused';dlStop(d).then(()=>{d.msg='The shared copy changed, so the download starts over.';dlStart(d)})}
+   else{keep(d.id,d.m);d.st='error';d.msg='Stopped: '+m.msg+'.';paint(d)}
+   if(d.onend){const f=d.onend;d.onend=null;f()}}};
+ w.onerror=e=>{e.preventDefault&&e.preventDefault();if(d.w===w){w.terminate();d.w=null;d.m.running=false;keep(d.id,d.m);d.st='error';d.msg='The download helper stopped unexpectedly.';paint(d);if(d.onend){const f=d.onend;d.onend=null;f()}}};
+ w.postMessage({cmd:'start',url:'/dl/'+d.id,store:STORE(d.id),size:d.m.size,seg:SEG,etag:d.m.etag,done:d.m.done,part:d.m.part||{}})}
+async function dlStop(d){if(d.w){d.stopping=true;d.st='stopping';paint(d);await new Promise(r=>{d.onend=r;d.w.postMessage({cmd:'pause'})});d.stopping=false}
+ try{const root=await navigator.storage.getDirectory();await root.removeEntry(STORE(d.id))}catch(e){}
+ if(d.url){URL.revokeObjectURL(d.url);d.url=null}
+ keep(d.id,null);d.m=null;d.got=0;d.st='idle';d.msg='';paint(d)}
+async function dlSave(d){try{const root=await navigator.storage.getDirectory();const f=await (await root.getFileHandle(STORE(d.id))).getFile();
+  if(d.url)URL.revokeObjectURL(d.url);d.url=URL.createObjectURL(f);const a=document.createElement('a');a.href=d.url;a.download=(d.m&&d.m.name)||'download.zip';document.body.appendChild(a);a.click();a.remove()}
+ catch(e){d.msg='Could not save the file: '+e.message;paint(d)}}
 $('#go').onclick=async()=>{$('#msg').textContent='Checking…';try{await api('/api/login',{code:$('#code').value});$('#msg').textContent='';start()}catch(e){$('#msg').textContent=e.message}};
 $('#code').addEventListener('keydown',e=>{if(e.key==='Enter')$('#go').click()});
 $('#out').onclick=async()=>{await api('/api/logout',{});location.reload()};
 $('#q').oninput=draw;
-setInterval(()=>{if($('#main').style.display==='')reqs()},10000);
+setInterval(()=>{if($('#main').style.display==='')reqs()},5000);
 start().catch(e=>{$('#sub').textContent=e.message});
 </script></body></html>
+"""
+
+
+# The download manager's worker. It owns one download at a time: fetches 8 MiB segments with Range requests,
+# three at once, and writes each straight to its place in a file in the browser's private storage (OPFS,
+# through a sync access handle, so nothing is copied and nothing is held in memory). A segment counts as done
+# only after its bytes are flushed, so a closed tab or a crash costs at most the segments that were in flight.
+DOWNLOAD_WORKER = r"""'use strict';
+let job = null;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+onmessage = e => {
+  const m = e.data || {};
+  if (m.cmd === 'probe') {
+    postMessage({type: 'probe', ok: !!(self.navigator && navigator.storage && navigator.storage.getDirectory &&
+      self.FileSystemFileHandle && 'createSyncAccessHandle' in FileSystemFileHandle.prototype)});
+  } else if (m.cmd === 'start' && !job) {
+    job = {stop: false, ctl: new AbortController()};
+    run(m, job).catch(err => postMessage({type: 'error', msg: String(err && err.message || err)}))
+               .finally(() => { job = null; });
+  } else if (m.cmd === 'pause' && job) {
+    job.stop = true; job.ctl.abort();
+  }
+};
+async function run(m, j) {
+  const root = await navigator.storage.getDirectory();
+  const fh = await root.getFileHandle(m.store, {create: true});
+  const h = await fh.createSyncAccessHandle();
+  let fatal = null;
+  try {
+    if (h.getSize() !== m.size) h.truncate(m.size);
+    const n = Math.ceil(m.size / m.seg);
+    const queue = [];
+    for (let i = 0; i < n; i++) if (m.done[i] !== '1') queue.push(i);
+    const lane = async () => {
+      while (!j.stop && !fatal && queue.length) {
+        const i = queue.shift();
+        try { await segment(i); } catch (err) {
+          if (!j.stop) { fatal = err; j.stop = true; j.ctl.abort(); }   // one hard error stops every lane
+        }
+      }
+    };
+    const segment = async i => {
+      const a = i * m.seg, b = Math.min(m.size, a + m.seg) - 1;
+      let got = Math.min((m.part && m.part[i]) || 0, b - a + 1), saved = got;   // goes on where it stopped
+      const mark = () => { h.flush(); saved = got; postMessage({type: 'part', i: i, got: got}); };
+      for (let tries = 0; ; tries++) {
+        if (j.stop) return;
+        try {
+          if (got > b - a) { h.flush(); postMessage({type: 'seg', i: i}); return; }
+          const from = a + got;
+          const r = await fetch(m.url, {headers: {Range: 'bytes=' + from + '-' + b}, credentials: 'same-origin',
+                                        cache: 'no-store', signal: j.ctl.signal});
+          if (r.status === 403 || r.status === 404) {
+            const t = await r.json().catch(() => ({}));
+            throw Object.assign(new Error(t.error || ('HTTP ' + r.status)), {final: true});
+          }
+          if (r.status === 503) { await sleep(5000); tries--; continue; }
+          if (r.status !== 206) throw new Error('the server answered HTTP ' + r.status);
+          const tag = r.headers.get('ETag');
+          if (m.etag && tag && tag !== m.etag) throw Object.assign(new Error('changed'), {final: true, changed: true});
+          if (r.headers.get('Content-Range') !== 'bytes ' + from + '-' + b + '/' + m.size)
+            throw new Error('the server sent the wrong part of the file');
+          const rd = r.body.getReader();
+          for (;;) {
+            const {done, value} = await rd.read();
+            if (done) break;
+            if (got + value.length > b - a + 1) throw new Error('the server sent too much');
+            h.write(value, {at: a + got});
+            got += value.length;
+            postMessage({type: 'bytes', n: value.length});
+            if (got - saved >= 1048576) mark();          // every MiB is kept, even if the tab is closed
+          }
+          if (got !== b - a + 1) throw new Error('the connection dropped in the middle of a segment');
+          h.flush();
+          postMessage({type: 'seg', i: i});
+          return;
+        } catch (err) {
+          if (got > saved) mark();                         // what arrived is good: keep it for the next try
+          if (j.stop || err.final) throw err;
+          if (tries >= 7) throw new Error('the connection keeps dropping (' + (err.message || err) + ')');
+          const wait = Math.min(60, 2 ** (tries + 1));
+          postMessage({type: 'retry', wait: wait, msg: String(err.message || err)});
+          await sleep(wait * 1000);
+        }
+      }
+    };
+    await Promise.all([lane(), lane(), lane()]);
+    h.flush();
+  } finally {
+    h.close();
+  }
+  if (fatal && fatal.changed) postMessage({type: 'changed'});
+  else if (fatal) postMessage({type: 'error', msg: String(fatal.message || fatal), final: !!fatal.final});
+  else if (j.stop) postMessage({type: 'paused'});
+  else postMessage({type: 'done'});
+}
 """

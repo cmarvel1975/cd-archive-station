@@ -265,6 +265,9 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
 .sharelink{font:14px var(--mono);padding:10px 12px;border-radius:12px;border:1px solid var(--line2);background:color-mix(in srgb,var(--bg) 55%,transparent);word-break:break-all}
 .codebox{font:700 26px/1.2 var(--mono);letter-spacing:.12em;padding:14px;border-radius:14px;text-align:center;background:var(--ok-bg);color:var(--ok);border:1px dashed color-mix(in srgb,var(--ok) 50%,transparent)}
 .req{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.rprog{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:12.5px;height:18px;font-variant-numeric:tabular-nums}
+.rprog .bar{flex:0 0 160px;height:6px;border-radius:6px;background:var(--todo);overflow:hidden}
+.rprog .bar i{display:block;height:100%;border-radius:6px;background:linear-gradient(90deg,var(--ok),var(--accent));transition:width .8s ease}
 .shclear{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px;font-size:12.5px}
 .mvbar{height:8px;border-radius:8px;background:var(--todo);overflow:hidden;margin-top:12px}
 .mvbar i{display:block;height:100%;width:0;border-radius:8px;background:linear-gradient(90deg,var(--ok),var(--accent),var(--accent2));transition:width .6s ease}
@@ -941,7 +944,8 @@ function render(s) {
   const sh = s.share || {}; const bd = $('#sharebadge'); bd.style.display = sh.pending ? '' : 'none'; bd.textContent = sh.pending || '';
   if (sh.pending > (render.lastPending ?? sh.pending)) toast('New download request: see Sharing');
   render.lastPending = sh.pending;
-  if (document.querySelector('#v-share.on') && (sh.status !== render.lastShare || sh.pending !== render.lastPend2)) loadShare();
+  const shOn = document.querySelector('#v-share.on'), live = SH && SH.requests.some(r => r.status === 'approved' && (r.until || 0) > Date.now() / 1000);
+  if (shOn && (sh.status !== render.lastShare || sh.pending !== render.lastPend2 || (live && Date.now() - (render.lastShLoad || 0) > 4000))) { render.lastShLoad = Date.now(); loadShare(); }
   render.lastShare = sh.status; render.lastPend2 = sh.pending;
 }
 function showIdent(r) {
@@ -1320,6 +1324,13 @@ $('#p-pick').onchange = () => { PLAY.key = $('#p-pick').value; PLAY.copy = null;
 let SH = null, SHNEW = null;
 const ago = t => { const s = Date.now() / 1000 - t; return s < 60 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
 const when = t => new Date(t * 1000).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
+function reqProg(r) {
+  if (r.status !== 'approved' || (r.until || 0) < Date.now() / 1000) return '';
+  if (r.preparing != null) return `<div class="rprog muted"><div class="bar" aria-hidden="true"><i style="width:${(r.preparing * 100).toFixed(1)}%"></i></div>Getting the download ready · ${Math.round(r.preparing * 100)}%</div>`;
+  if (!r.total_bytes) return '<div class="rprog muted">Approved · waiting for them to start</div>';
+  const pct = Math.min(100, (r.sent_bytes || 0) / r.total_bytes * 100);
+  return `<div class="rprog muted"><div class="bar" aria-hidden="true"><i style="width:${pct.toFixed(1)}%"></i></div>${pct >= 100 ? 'All sent · ' + fmtB(r.total_bytes) : r.sent_bytes ? `Sent ${pct.toFixed(0)}% · ${fmtB(r.sent_bytes)} of ${fmtB(r.total_bytes)}` : 'Ready · not started yet · ' + fmtB(r.total_bytes)}</div>`;
+}
 async function loadShare() {
   try { SH = await api('/api/share'); } catch (e) { toast(e.message); return; }
   const st = SH.status;
@@ -1331,7 +1342,7 @@ async function loadShare() {
   const pend = SH.requests.filter(r => r.status === 'pending');
   $('#sh-reqcount').textContent = pend.length ? pend.length + ' waiting' : '';
   $('#sh-reqs').innerHTML = SH.requests.length ? SH.requests.slice(0, 40).map(r => `<div class="req"><div><b>${esc(r.who)}</b> wants <b>${esc(r.title)}</b> disc ${esc(r.disc)} <span class="cp ${esc(r.copy)} on">${esc(r.copy)}</span>
-      <div class="muted" style="font-size:12.5px">${ago(r.created)}${r.note ? ' · “' + esc(r.note) + '”' : ''}${r.downloads ? ' · downloaded ' + r.downloads + '×' : ''}</div></div>
+      <div class="muted" style="font-size:12.5px">${ago(r.created)}${r.note ? ' · “' + esc(r.note) + '”' : ''}${r.downloads ? ' · downloaded ' + r.downloads + '×' : ''}</div>${reqProg(r)}</div>
       <div>${r.status === 'pending' ? `<button class="btn primary" data-dec="approve" data-id="${esc(r.id)}">Approve</button> <button class="btn danger" data-dec="deny" data-id="${esc(r.id)}">Deny</button>`
         : r.status === 'approved' && (r.until || 0) < Date.now() / 1000 ? '<span class="badge b-info">expired</span>' : `<span class="badge ${r.status === 'approved' ? 'b-ok' : r.status === 'denied' || r.status === 'revoked' ? 'b-bad' : 'b-info'}">${esc(r.status)}</span>`}</div></div>`).join('') : 'No requests yet.';
   document.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => shareOp({op:b.dataset.dec, id:b.dataset.id}));

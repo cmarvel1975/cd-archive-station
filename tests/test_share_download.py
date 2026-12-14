@@ -55,6 +55,16 @@ class ShareDownloadTests(unittest.TestCase):
         r = c.getresponse()
         return r.status, dict(r.getheaders()), r.read()
 
+    def approve(self, rid):
+        """Approve and wait for the ZIP layout (CRCs are worked out in the background after approval)."""
+        import time
+        self.S.decide(rid, True)
+        for _ in range(500):
+            if rid in self.S.layouts and rid not in self.S.preparing:
+                return
+            time.sleep(0.01)
+        self.fail("the download was never prepared")
+
     def ask_and_approve(self):
         st, _, b = self.req("POST", "/api/request", {"package": "Game", "disc": "1", "copy": "original"})
         self.assertEqual(st, 200, b)
@@ -69,7 +79,7 @@ class ShareDownloadTests(unittest.TestCase):
 
     def test_zip_keeps_paths_and_hides_diagnostics(self):
         rid = self.ask_and_approve()
-        self.S.decide(rid, True)
+        self.approve(rid)
         reqs = json.loads(self.req("GET", "/api/requests")[2])
         self.assertTrue(reqs[0]["ready"])
         self.assertNotIn("files", reqs[0])                     # no file names reach the guest
@@ -83,7 +93,7 @@ class ShareDownloadTests(unittest.TestCase):
 
     def test_unfinished_disc_disappears(self):
         rid = self.ask_and_approve()
-        self.S.decide(rid, True)
+        self.approve(rid)
         self.status = "COMPLETED_WITH_ERRORS"
         self.assertEqual(json.loads(self.req("GET", "/api/library")[2]), [])
         self.assertEqual(self.req("GET", f"/dl/{rid}")[0], 200)  # approved copy still exists in catalogue()…
@@ -93,7 +103,7 @@ class ShareDownloadTests(unittest.TestCase):
     def test_cancel_mid_stream_is_logged(self):
         (self.disc / "big.bin").write_bytes(os.urandom(20_000_000))
         rid = self.ask_and_approve()
-        self.S.decide(rid, True)
+        self.approve(rid)
         import socket
         sk = socket.create_connection(("127.0.0.1", self.port))
         sk.sendall(f"GET /dl/{rid} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {self.cookie}\r\n\r\n".encode())
@@ -131,7 +141,7 @@ class SegmentedDownloadTests(ShareDownloadTests):
 
     def approved(self):
         rid = self.ask_and_approve()
-        self.S.decide(rid, True)
+        self.approve(rid)
         return rid
 
     def get_range(self, rid, rng):
@@ -202,3 +212,64 @@ class Zip64LayoutTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DownloadManagerServingTests(ShareDownloadTests):
+    """The guest page's Start / Pause / Stop / Restart manager runs in a worker that writes into the browser's
+    private storage; the server only has to serve that worker and tell the page the exact size and identity."""
+
+    def test_worker_script_is_served_as_javascript_without_sign_in(self):
+        self.cookie = None
+        st, hdr, body = self.req("GET", "/dl-worker.js")
+        self.assertEqual(st, 200)
+        self.assertTrue(hdr["Content-Type"].startswith("text/javascript"))
+        self.assertIn("createSyncAccessHandle", body.decode())
+        self.assertIn("connect-src 'self'", hdr["Content-Security-Policy"])
+
+    def test_page_allows_only_its_own_worker(self):
+        st, hdr, _ = self.req("GET", "/")
+        self.assertIn("worker-src 'self'", hdr["Content-Security-Policy"])
+
+    def test_requests_name_the_file_and_its_identity(self):
+        rid = self.ask_and_approve()
+        self.approve(rid)
+        e = json.loads(self.req("GET", "/api/requests")[2])[0]
+        self.assertEqual(e["filename"], "Game - Disc 01.zip")
+        st, hdr, _ = self.req("GET", f"/dl/{rid}")
+        self.assertEqual(hdr["ETag"], e["etag"])
+        (self.disc / "sub" / "readme.txt").write_text("changed!")    # the owner's copy changed: new identity
+        self.S.prepare(self.S.state["requests"][-1])
+        for _ in range(200):
+            e2 = json.loads(self.req("GET", "/api/requests")[2])[0]
+            if e2.get("ready"):
+                break
+            import time
+            time.sleep(0.02)
+        self.assertNotEqual(e2["etag"], e["etag"])
+
+
+class OwnerProgressTests(ShareDownloadTests):
+    """The owner sees how far each guest download has got, and that a download is being prepared."""
+
+    def test_owner_sees_the_share_of_the_zip_that_went_out(self):
+        rid = self.ask_and_approve()
+        self.approve(rid)
+        total = json.loads(self.req("GET", "/api/requests")[2])[0]["download_size"]
+        half = total // 2
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        for rng in (f"bytes=0-{half - 1}", f"bytes=0-99"):             # the same bytes twice count once
+            c.request("GET", f"/dl/{rid}", headers={"Host": "127.0.0.1", "Cookie": self.cookie, "Range": rng})
+            c.getresponse().read()
+        r = next(x for x in self.S.owner_view()["requests"] if x["id"] == rid)
+        self.assertEqual(r["sent_bytes"], half)
+        self.assertEqual(r["total_bytes"], total)
+        c.request("GET", f"/dl/{rid}", headers={"Host": "127.0.0.1", "Cookie": self.cookie, "Range": f"bytes={half}-"})
+        c.getresponse().read()
+        r = next(x for x in self.S.owner_view()["requests"] if x["id"] == rid)
+        self.assertEqual(r["sent_bytes"], total)
+        self.assertNotIn("sent", r)                                     # raw byte ranges stay internal
+
+    def test_merge_ranges(self):
+        self.assertEqual(share.merge_range([[0, 9], [20, 29]], 10, 19), [[0, 29]])
+        self.assertEqual(share.merge_range([[0, 9]], 30, 39), [[0, 9], [30, 39]])
+        self.assertEqual(share.merge_range([[5, 9]], 0, 4), [[0, 9]])
