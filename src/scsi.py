@@ -99,6 +99,8 @@ class Drive:
         self.max_sectors = 24        # 24 x (2352+294) = 63.5 KB: below the 64 KB limit of USB bridges
         self.commands = 0
         self.errors = 0
+        self.use_c2 = True           # turned off for drives that refuse C2 error pointers
+        self.c2_checked = False
 
     def close(self):
         if self.h:
@@ -198,7 +200,24 @@ class Drive:
 
     # ------------------------------------------------------------------ reading
     def read_cd(self, lba, count, c2=True, audio=False):
-        """READ CD: count raw sectors. Returns [(raw2352, c2_294_or_None)]. audio=True reads CD-DA."""
+        """READ CD: count raw sectors. Returns [(raw2352, c2_294_or_None)]. audio=True reads CD-DA.
+
+        A drive that rejects the C2 field (ILLEGAL REQUEST on the first C2 read) is switched to plain raw
+        reads for the rest of the session: every data sector is still proven by its EDC."""
+        c2 = c2 and self.use_c2
+        if c2 and not self.c2_checked:
+            try:
+                r = self._read_cd(lba, count, True, audio)
+                self.c2_checked = True
+                return r
+            except ScsiError as e:
+                if e.key != 0x05 or e.out_of_range:
+                    raise
+                self.use_c2, self.c2_checked = False, True
+                c2 = False
+        return self._read_cd(lba, count, c2, audio)
+
+    def _read_cd(self, lba, count, c2, audio):
         flags = (0x10 if audio else 0xF8) | (0x02 if c2 else 0)
         per = RAW + (C2_LEN if c2 else 0)
         cdb = [0xBE, 0x04 if audio else 0, (lba >> 24) & 255, (lba >> 16) & 255, (lba >> 8) & 255, lba & 255,

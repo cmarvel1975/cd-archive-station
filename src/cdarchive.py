@@ -23,7 +23,7 @@ _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) e
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.6.1"
+APP_VERSION = "0.6.2"
 
 
 def library_root(c):
@@ -686,6 +686,20 @@ def cmd_deep(a):
                            plan=a.plan, budget_min=a.budget)
     except Exception as e:
         applog(f"{base}: deep read failed: {e!r}", "ERROR")
+        got = sum(os.path.getsize(os.path.join(ddir, f)) for f in os.listdir(ddir) if f.startswith(base))
+        if got < (8 << 20):
+            # The drive (or Windows) refused direct reads before any real data came in: use standard reads instead,
+            # so a tester's PC with an unusual drive still gets an image.
+            applog(f"{base}: falling back to standard reads ({got} bytes from the deep read)", "WARN")
+            stage(base, "This drive refused direct raw reads: switching to standard reads")
+            for f in os.listdir(ddir):
+                if f.startswith(base):
+                    os.remove(os.path.join(ddir, f))
+            if os.path.exists(deepread.LOG):
+                os.replace(deepread.LOG, os.path.join(ddir, "deep_read_attempt.jsonl"))
+            a.format, a.deep, a.force = "auto", False, False
+            a.notes = ((a.notes + "; ") if a.notes else "") + f"deep read not possible on this drive ({e}); standard reads used"
+            return cmd_standard(a)
         log_session(f"FAILED deep read {pkg} disc {nn}: {e}")
         stage(base, f"Stopped: {e}")
         print(f"ERROR {e}", flush=True)
