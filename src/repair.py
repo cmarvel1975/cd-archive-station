@@ -27,6 +27,7 @@ import urllib.request
 import iso9660
 import isowrite
 import rawgen
+import safety
 import tools
 
 UA = {"User-Agent": "CDArchiveStation/0.6 (disc repair)"}
@@ -188,6 +189,8 @@ def ia_candidates(identifier, want_names, want_sizes, work, say=lambda m: None, 
     dl = os.path.join(work, "ia_" + re.sub(r"\W+", "_", identifier)[:40])
     for f in files:
         n = f["name"]
+        if not safety.allowed_name(n):
+            continue
         base = os.path.basename(n).lower()
         if base in names or f["size"] in want_sizes:
             say(f"archive.org: fetching {n}")
@@ -209,7 +212,105 @@ def ia_candidates(identifier, want_names, want_sizes, work, say=lambda m: None, 
 
 
 # ---------------------------------------------------------------- build the fixed copy
-def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None, ia_items=()):
+def url_fetch(url, dest_dir, max_bytes=800 << 20):
+    """Download one http/https/ftp link into dest_dir (refuses torrents and magnet links)."""
+    ok, why = safety.allowed_url(url)
+    if not ok:
+        raise RuntimeError(why)
+    os.makedirs(dest_dir, exist_ok=True)
+    name = os.path.basename(urllib.parse.urlparse(url).path) or "download"
+    out = os.path.join(dest_dir, re.sub(r"[^\w.\-]+", "_", urllib.parse.unquote(name))[-120:])
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r, open(out, "wb") as fo:
+        got = 0
+        while True:
+            b = r.read(1 << 20)
+            if not b:
+                break
+            got += len(b)
+            if got > max_bytes:
+                raise RuntimeError("download larger than the limit")
+            fo.write(b)
+    return out
+
+
+def ftp_listing(url):
+    """Names in a public FTP folder (anonymous), from urllib's plain listing."""
+    text = urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60).read().decode("latin-1", "replace")
+    names = []
+    for line in text.splitlines():
+        parts = line.split()
+        if parts and not line.startswith("d"):
+            names.append(parts[-1])
+    return names
+
+
+ARCHIVE_EXT = (".zip", ".7z", ".rar", ".lzh", ".lha", ".arj", ".cab", ".exe", ".gz", ".tar")
+
+
+def url_candidates(url, want_names, want_sizes, work, say=lambda m: None):
+    """A link: one file (downloaded, then searched like a file on this PC), or a public FTP folder ending in /
+    (only files with a wanted name, or archives under 100 MB, are fetched)."""
+    names = {n.lower() for n in want_names}
+    dl = os.path.join(work, "url_" + hashlib.md5(url.encode()).hexdigest()[:8])
+    if url.lower().startswith("ftp://") and url.endswith("/"):
+        for n in ftp_listing(url):
+            if not safety.allowed_name(n):
+                continue
+            if n.lower() in names or n.lower().endswith(ARCHIVE_EXT):
+                say(f"FTP: fetching {n}")
+                try:
+                    p = url_fetch(url + urllib.parse.quote(n), dl, 100 << 20)
+                except Exception:
+                    continue
+                for lbl, q in local_candidates(p, want_names, want_sizes, work):
+                    yield url + n + ("" if q == p else ":" + lbl), q
+        return
+    say(f"Downloading {url}")
+    p = url_fetch(url, dl)
+    for lbl, q in local_candidates(p, want_names, want_sizes, work):
+        yield url + ("" if q == p else ":" + os.path.basename(lbl)), q
+
+
+GENERIC_DIRS = {"setup", "install", "data", "disk1", "disk2", "disk3", "disc1", "disc2", "cd", "cdrom", "bin", "sys",
+                "system", "drivers", "driver", "directx", "dx", "sound", "music", "video", "movies", "extras", "docs",
+                "manual", "patch", "patches", "update", "redist", "support", "win", "win95", "dos", "temp", "tmp", "files"}
+
+
+def search_titles(title, damaged_paths):
+    """What to search for: the disc's title (unless it is only a date/number label), then the top folder of each
+    damaged file, which on a disc of many games is usually the game's name ("\\WING_COM\\WC.EXE" -> "Wing Com")."""
+    out = []
+    t = (title or "").strip()
+    if t and re.search(r"[A-Za-z]{3}", t):
+        out.append(t)
+    for p in damaged_paths:
+        parts = [x for x in p.replace("/", "\\").split("\\") if x]
+        if len(parts) < 2 or parts[0].lower() in GENERIC_DIRS:
+            continue
+        name = re.sub(r"[_\-]+", " ", parts[0]).strip()
+        name = " ".join(w.capitalize() if w.isupper() or w.islower() else w for w in name.split())
+        if re.search(r"[A-Za-z]{3}", name) and name.lower() not in (x.lower() for x in out):
+            out.append(name)
+    return out
+
+
+def auto_items(title, limit=8):
+    """Internet Archive items worth a look for a game: its own items, then its patches/updates."""
+    words = re.sub(r"[^\w\s.'-]", " ", title or "").strip()
+    if not words:
+        return []
+    ids = []
+    for q in (f"title:({words}) AND mediatype:software", f"title:({words}) AND (patch OR update OR fix)"):
+        try:
+            for it in ia_search(q, rows=limit):
+                if it.get("id") and it["id"] not in ids:
+                    ids.append(it["id"])
+        except Exception:
+            continue
+    return ids[:limit]
+
+
+def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None, ia_items=(), check=None):
     """Try every source for every damaged file; write the fixed image if anything was repaired.
     Returns a report dict (also written to FIXES.json / FIXES.md in fixed_dir)."""
     bins = sorted(f for f in os.listdir(orig_dir) if f.endswith(".bin"))
@@ -241,12 +342,21 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
                 if len(cand) != d["size"]:
                     continue
                 ok, nproven = proves(cand, data, kn)
+                vc = None
+                if ok and check:
+                    say(f"Virus check: {os.path.basename(p)} from {label}")
+                    vc = check(path, label)
+                    if not vc.get("ok"):
+                        report["rejected"].append({"path": p, "source": label, "reason": "virus check: " + vc.get("verdict", "refused")})
+                        say(f"Refused {label}: {vc.get('verdict')}")
+                        continue
                 if ok:
                     for lba in d["bad"]:
                         i = lba - d["lba"]
                         fills[lba] = cand[i * 2048:(i + 1) * 2048].ljust(2048, b"\0")
                     report["repaired"].append({"path": p, "source": label, "sha256": hashlib.sha256(cand).hexdigest(),
-                                               "proven_bytes": nproven, "filled_sectors": len(d["bad"])})
+                                               "proven_bytes": nproven, "filled_sectors": len(d["bad"]),
+                                               **({"virus_check": vc.get("verdict")} if vc else {})})
                     say(f"Repaired {p} from {label} ({nproven:,} known bytes all match)")
                     del todo[p]
                 else:
@@ -258,6 +368,19 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
             if not todo:
                 break
             say(f"Looking for the damaged files in {s}")
+            if "://" in s or s.strip().lower().startswith(("magnet:", "javascript:")):
+                ok, why = safety.allowed_url(s)
+                if not ok:
+                    report["rejected"].append({"path": "*", "source": s, "reason": why})
+                    continue
+                try:
+                    for label, path in url_candidates(s.strip(), want_names, want_sizes, work, say):
+                        consider(label, path)
+                        if not todo:
+                            break
+                except Exception as e:
+                    report["rejected"].append({"path": "*", "source": s, "reason": f"download failed: {e}"})
+                continue
             for label, path in local_candidates(s, want_names, want_sizes, work):
                 consider(label, path)
                 if not todo:
@@ -302,9 +425,9 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
         with open(os.path.join(fixed_dir, "FIXES.md"), "w", encoding="utf-8") as f:
             f.write(f"# Fixed copy of {base}\n\nThe original image is in the `original` folder and was not changed.\n\n"
                     "Every repair below copies bytes from a source file that equals the disc's file in **every byte "
-                    "that could be read**; only the unreadable sectors were filled in.\n\n| File | Source | Proven bytes | Sectors filled |\n|---|---|---|---|\n")
+                    "that could be read**; only the unreadable sectors were filled in. Every source file was virus-checked first.\n\n| File | Source | Proven bytes | Sectors filled | Virus check |\n|---|---|---|---|---|\n")
             for r in report["repaired"]:
-                f.write(f"| `{r['path']}` | {r['source']} | {r['proven_bytes']:,} | {r['filled_sectors']} |\n")
+                f.write(f"| `{r['path']}` | {r['source']} | {r['proven_bytes']:,} | {r['filled_sectors']} | {r.get('virus_check', 'not checked')} |\n")
             if report["still_damaged"]:
                 f.write("\n## Still damaged\n\n" + "\n".join(f"- `{p}`" for p in report["still_damaged"]) + "\n")
         return report

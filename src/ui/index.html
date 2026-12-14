@@ -1100,8 +1100,9 @@ function discBox(pkg, n, info, row) {
       <button class="btn primary" style="margin-top:10px" onclick="runMove('${esc(pkg)}','${n}','${id}')">Move disc</button>
     </div>
     <div class="subform" id="${id}r">
-      <b>Repair damaged files</b><p class="muted" style="font-size:13px;margin:4px 0 10px">Point at anything that may hold the same files: a patch, another disc image, a folder, a ZIP/7z/RAR. A file is used only if every byte the disc read cleanly matches it. The result goes to <b>fixed</b>; the original is never changed.</p>
-      <label class="f">Files or folders on this PC (one per line)</label><textarea class="in" id="${id}rs" rows="3" placeholder="D:\\Downloads\\algpatch.zip"></textarea>
+      <b>Repair damaged files</b><p class="muted" style="font-size:13px;margin:4px 0 10px">Point at anything that may hold the same files: a patch, another disc image, a folder, a ZIP/7z/RAR, or a download link. A file is used only if every byte the disc read cleanly matches it, and every file is virus-checked first (VirusTotal by fingerprint and Windows Defender). Torrents are never used. The result goes to <b>fixed</b>; the original is never changed.</p>
+      <label class="check" style="margin-bottom:10px"><input type="checkbox" id="${id}ra" checked> Search the Internet Archive for this game automatically</label>
+      <label class="f">Files, folders or links (http, https, public FTP), one per line</label><textarea class="in" id="${id}rs" rows="3" placeholder="D:\\Downloads\\algpatch.zip&#10;ftp://ftp.example.org/pub/patches/"></textarea>
       <label class="f" style="margin-top:10px">Search archive.org</label>
       <div style="display:flex;gap:8px"><input class="in" id="${id}rq" value="${esc((DR && DR.p.title) || pkg)}"><button class="btn" onclick="iaSearch('${id}')">Search</button></div>
       <div class="iares" id="${id}ri"></div>
@@ -1157,8 +1158,9 @@ async function iaSearch(id) {
 function runRepair(pkg, disc, id) {
   const sources = document.getElementById(id + 'rs').value.split('\n').map(x => x.trim()).filter(Boolean);
   const ia = [...document.querySelectorAll(`#${id}ri input:checked`)].map(x => x.value);
-  if (!sources.length && !ia.length) return toast('Add a file or folder, or tick an archive.org result.');
-  doAction('repair', pkg, disc, {sources, ia});
+  const auto = document.getElementById(id + 'ra').checked;
+  if (!sources.length && !ia.length && !auto) return toast('Add a file, folder or link, tick an archive.org result, or turn on the automatic search.');
+  doAction('repair', pkg, disc, {sources, ia, auto});
 }
 function runPatch(pkg, disc, id) { const v = document.getElementById(id + 'pp').value.trim(); if (!v) return toast('Enter where the patch is.'); doAction('patch', pkg, disc, {patch:v}); }
 async function delCopy(pkg, disc, copy) {

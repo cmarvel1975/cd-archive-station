@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.7.13"
+APP_VERSION = "0.7.14"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -222,7 +222,7 @@ class Job:
     def running(self):
         return self.proc is not None and self.proc.poll() is None
 
-    def start(self, action, args, meta=None):
+    def start(self, action, args, meta=None, env=None):
         with self.lock:
             if self.running():
                 return False, "Another task is still running."
@@ -231,8 +231,12 @@ class Job:
             cmd = [python_exe(), "-u", os.path.join(HERE, "cdarchive.py")] + args
             self.log.clear()
             self.log.append(f"> {action}: {' '.join(args)}")
+            penv = None
+            if env:
+                penv = dict(os.environ)
+                penv.update({k: v for k, v in env.items() if v})
             self.proc = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                         stdin=subprocess.DEVNULL, creationflags=NO_WINDOW,
+                                         stdin=subprocess.DEVNULL, creationflags=NO_WINDOW, env=penv,
                                          encoding="utf-8", errors="replace", bufsize=1)
             keep_ident = self.info.get("identify") if action != "identify" else None
             self.info = {"action": action, "running": True, "started": time.time(), "ended": None,
@@ -358,9 +362,11 @@ def run_action(d):
         for i in d.get("ia", []):
             if re.fullmatch(r"[\w.\-]{1,120}", str(i)):
                 args += ["--ia", str(i)]
+        if d.get("auto"):
+            args.append("--auto")
         if len(args) == 5:
-            return False, "Add at least one place to look (a file, folder, archive, disc image or archive.org item)."
-        return JOB.start("repair", args, meta)
+            return False, "Add at least one place to look (a file, folder, archive, disc image, link or archive.org item)."
+        return JOB.start("repair", args, meta, env={"CDAS_VT_KEY": get_secret("virustotal_key")})
     if a == "patch":
         if not (pkg and disc.isdigit() and str(d.get("patch", "")).strip()):
             return False, "Choose the patch file or folder."
