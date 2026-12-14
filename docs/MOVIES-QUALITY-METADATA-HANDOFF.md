@@ -13,7 +13,7 @@ This draft extends the existing Movies page in CD Archive Station. The repositor
 ## Important existing behavior
 - DVD title sets are currently detected from `VIDEO_TS/VTS_nn_[1-9].VOB` segments.
 - The UI currently checks the largest title set by total VOB bytes by default. This is only a heuristic, not a verified main-feature detector.
-- The current FFmpeg pipeline encodes one output per selected title set and preserves the exact copied DVD files separately. If encoding fails after the original copy completes, the original is retained and the derived movie output is cleared for a safe retry.
+- The current FFmpeg pipeline encodes one output per selected title set and preserves the exact copied DVD files separately. If encoding fails after the original copy completes, the original is retained and the derived movie output is cleared for recovery. A new backup attempt still starts from the source, so the disc or source folder must remain available.
 - Disc label metadata is not the same thing as a verified commercial movie title. The user can edit the prefilled title.
 
 ## Claude follow-up work
