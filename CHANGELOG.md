@@ -5,6 +5,11 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.6.1] - 2026-12-14
+
+### Fixed
+- 💿 **New disc, new details.** Putting in another disc clears the last disc's title, folder name, notes and file summary, and identifies the new disc automatically. *Identify* now always fills in the new title and folder name instead of keeping the old ones.
+
 ## [0.6.0] - 2026-12-14
 
 > [!IMPORTANT]

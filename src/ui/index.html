@@ -239,7 +239,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
   <aside class="side">
     <div class="brand">
       <div class="logo" aria-hidden="true"></div>
-      <div><b>CD Archive Station</b><small id="ver">v0.6.0</small></div>
+      <div><b>CD Archive Station</b><small id="ver">v0.6.1</small></div>
     </div>
     <button class="nav on" data-view="station"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>Station</button>
     <button class="nav" data-view="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="12" y="4" width="4" height="16" rx="1"/><path d="M18 5l3 .6-2.6 14.6-3-.6"/></svg>Library</button>
@@ -568,7 +568,11 @@ new ResizeObserver(() => { const main = document.querySelector('main'); if (main
 
 
 /* state polling */
-let S = null, prevRunning = false, identShown = null;
+let S = null, prevRunning = false, identShown = null, discKey = null;
+function clearDisc() {
+  identShown = null; $('#identbox').style.display = 'none'; $('#identbox').innerHTML = ''; $('#cands').innerHTML = '';
+  ['#f-title', '#f-pkg', '#f-notes'].forEach(x => $(x).value = ''); $('#f-disc').value = 1; delete $('#f-pkg').dataset.touched;
+}
 async function poll() {
   try { S = await api('/api/state'); render(S); renderUpdate(S.update); } catch (e) { $('#stitle').textContent = 'Lost contact with the app'; $('#ssub').textContent = String(e.message); }
   setTimeout(poll, 1000);
@@ -631,8 +635,15 @@ function render(s) {
   // log
   const lg = job.log || []; const pre = $('#log'); const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
   pre.textContent = lg.join('\n'); if (atEnd) pre.scrollTop = pre.scrollHeight; $('#logcount').textContent = lg.length ? `(${lg.length} lines)` : '';
-  // identify result
-  if (job.identify && identShown !== job.identify) { identShown = job.identify; showIdent(job.identify); }
+  // new disc in the drive: forget the last disc's details and identify the new one
+  const key = d.ready ? (d.label || '') + '|' + (d.size || 0) : '';
+  if (key !== discKey) {
+    const first = discKey === null; discKey = key;
+    if (!first || !run) { clearDisc(); if (key && !run) { identShown = 'pending'; run_('identify'); } }
+  }
+  // identify result (only for the disc in the drive now)
+  const idk = job.identify ? JSON.stringify(job.identify) : null;
+  if (idk && identShown !== idk && identShown !== 'skip' && (identShown === 'pending' ? job.action === 'identify' && !run : true)) { identShown = idk; if (job.identify.error || !d.label || String((job.identify.volume || {}).label || '').toLowerCase() === String(d.label).toLowerCase()) showIdent(job.identify); }
   // result
   renderResult(job);
   if (prevRunning && !run) { toast(job.exit === 0 ? 'Task finished' : 'Task ended with a problem. See the activity log.'); }
@@ -644,8 +655,8 @@ function showIdent(r) {
   b.style.display = 'block';
   b.innerHTML = `<b>${esc(r.volume?.label || 'No label')}</b> · ${(r.file_count || 0).toLocaleString()} files · ${fmtB(r.content_bytes)}<br>` +
     `<span class="muted">Top level:</span> ${esc((r.top_level || []).slice(0, 10).join(', '))}`;
-  if (!$('#f-title').value) $('#f-title').value = r.suggested_title || '';
-  if (!$('#f-pkg').value) $('#f-pkg').value = r.suggested_package || '';
+  // a fresh identify always replaces the previous disc's title and folder
+  $('#f-title').value = r.suggested_title || ''; $('#f-pkg').value = r.suggested_package || ''; delete $('#f-pkg').dataset.touched;
   $('#f-disc').value = r.label_disc_hint || r.next_disc || 1;
   $('#cands').innerHTML = (r.redump_candidates || []).map(c => `<button class="cand" title="Use this redump.org title">${esc(c)}</button>`).join('');
   document.querySelectorAll('.cand').forEach(c => c.onclick = () => { $('#f-title').value = c.textContent; });
@@ -683,11 +694,12 @@ async function openPath(pkg, root, rel) { try { await api('/api/open', {package:
 const form = () => ({title:$('#f-title').value.trim(), package:$('#f-pkg').value.trim(), disc:$('#f-disc').value, kind:$('#f-kind').value, notes:$('#f-notes').value.trim()});
 $('#f-title').addEventListener('input', () => { if (!$('#f-pkg').dataset.touched) $('#f-pkg').value = $('#f-title').value.replace(/\(.*?\)/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, ''); });
 $('#f-pkg').addEventListener('input', () => $('#f-pkg').dataset.touched = 1);
+const run_ = (a, x) => run(a, x);
 async function run(action, extra) {
   try { const f = form(); await api('/api/run', {action, ...f, ...(extra || {})}); toast({identify:'Identifying…', image:'Imaging started', salvage:'Copying files', eject:'Ejecting', finish:'Closing game'}[action] || 'Started'); }
   catch (e) { toast(e.message); }
 }
-$('#b-ident').onclick = () => { identShown = null; $('#identbox').style.display = 'none'; run('identify'); };
+$('#b-ident').onclick = () => { clearDisc(); identShown = 'pending'; run('identify'); };
 $('#b-image').onclick = () => { const f = form(); if (!f.title || !f.package) return toast('Enter the title first (or press Identify).'); run('image'); };
 $('#b-salv').onclick = () => { const f = form(); if (!f.title || !f.package) return toast('Enter the title first (or press Identify).'); run('salvage'); };
 $('#b-eject').onclick = () => run('eject');
