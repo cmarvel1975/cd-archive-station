@@ -23,7 +23,7 @@ This draft extends the existing Movies page in CD Archive Station. The repositor
 - Keep the frontend's existing title-prefill behavior, which now receives a meaningful DVD volume label instead of only a drive letter for labeled discs. The title remains editable.
 - Add a Best quality encoding preset (x264 CRF 16, slow preset) and make it the UI and backend default.
 - Keep High (CRF 18 / slow), Balanced (CRF 21 / medium), and Smaller (CRF 24 / medium) options.
-- Preserve the original-disc-copy workflow and CSS detection. Original files are mandatory and are never deleted by a UI option. This draft does not bypass commercial DVD copy protection.
+- Preserve the original-disc-copy workflow. Original files are mandatory and are never deleted by a UI option.
 
 ## Important existing behavior
 
