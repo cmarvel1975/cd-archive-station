@@ -2,6 +2,8 @@
 
 * 7-Zip 26.06       opens patch archives: ZIP, CAB, LZH/LHA, ARJ, RAR, 7z, self-extracting EXE, MSI, ISO
 * DOSBox Staging    runs DOS games and their installers with the CD image mounted (music tracks included)
+* cloudflared       Cloudflare's tunnel program: gives library sharing a private https link without
+                    port forwarding (a "quick tunnel": no Cloudflare account, nothing stored on a server)
 * WinCDEmu          optional virtual drive for BIN/CUE images with music tracks in Windows itself
                     (installs a signed driver, so Windows asks for permission once)
 
@@ -27,6 +29,7 @@ SEVENZIP = {"tag": "26.06", "repo": "ip7z/7zip",
 WINCDEMU = {"url": "https://github.com/sysprogs/WinCDEmu/releases/download/v4.1/WinCDEmu-4.1.exe",
             "sha256": "c47763631d20120057766f2f71f781bf958e22712da4ac933b21db0d615dc93c"}
 DOSBOX_REPO = "dosbox-staging/dosbox-staging"
+CLOUDFLARED_REPO = "cloudflare/cloudflared"
 
 
 def _get(url, timeout=120):
@@ -116,6 +119,45 @@ def dosbox():
     return dosbox()
 
 
+def _authenticode_ok(path, subject):
+    """True if Windows says the file carries a valid signature from `subject`."""
+    ps = (f"$s = Get-AuthenticodeSignature -LiteralPath '{path}'; "
+          "if ($s.Status -eq 'Valid') { $s.SignerCertificate.Subject }")
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                       timeout=60, creationflags=NO_WINDOW)
+    return subject.lower() in (r.stdout or "").lower()
+
+
+def cloudflared():
+    """Path to cloudflared.exe, downloading the newest official release on first use.
+
+    Checked twice: GitHub's published SHA-256 for the file, and Cloudflare's code signature."""
+    root = os.path.join(TOOLS, "cloudflared")
+    exe = os.path.join(root, "cloudflared.exe")
+    if os.path.exists(exe):
+        return exe
+    rel = json.loads(_get(f"https://api.github.com/repos/{CLOUDFLARED_REPO}/releases/latest", 30))
+    asset = next((a for a in rel.get("assets", []) if a["name"] == "cloudflared-windows-amd64.exe"), None)
+    if not asset:
+        raise RuntimeError("no Windows download in the newest cloudflared release")
+    want = str(asset.get("digest") or "").replace("sha256:", "")
+    if not want:
+        raise RuntimeError("GitHub published no checksum for cloudflared; not installing an unchecked download")
+    data = _get(asset["browser_download_url"], 600)
+    _check(data, want, "cloudflared")
+    os.makedirs(root, exist_ok=True)
+    tmp = exe + ".download"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    if not _authenticode_ok(tmp, "Cloudflare"):
+        os.remove(tmp)
+        raise RuntimeError("cloudflared is not signed by Cloudflare; not installing it")
+    os.replace(tmp, exe)
+    with open(os.path.join(root, "VERSION.txt"), "w") as f:
+        f.write(rel.get("tag_name", ""))
+    return exe
+
+
 def wincdemu_batchmnt():
     for base in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", "")):
         for n in ("batchmnt64.exe", "batchmnt.exe"):
@@ -145,4 +187,5 @@ def status():
             db = dp
             break
     return {"sevenzip": has(os.path.join(TOOLS, "7zip", "7z.exe")), "dosbox": bool(db),
-            "wincdemu": bool(wincdemu_batchmnt())}
+            "wincdemu": bool(wincdemu_batchmnt()),
+            "cloudflared": has(os.path.join(TOOLS, "cloudflared", "cloudflared.exe"))}

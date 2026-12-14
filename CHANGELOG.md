@@ -5,6 +5,14 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.6.3] - 2026-12-14
+
+### Added
+- 🤝 **Share your library with a friend.** Open **Sharing**, start the share link and make an invite code for one person (for 1 to 30 days, all games or only the ones you pick). They open the link, type the code and see your library. They can ask for a download; nothing leaves your PC until you press **Approve**, and an approval lasts 48 hours. Revoke a code any time and they are signed out at once. The link runs through a free Cloudflare tunnel (no port forwarding, no account); `cloudflared` is downloaded from Cloudflare's official GitHub release and checked against GitHub's digest and Cloudflare's signature. Codes are stored only as hashes, wrong codes are rate-limited, and every sign-in, request, approval and download is logged in `logs\sharing.log`.
+
+### Fixed
+- 🪟 Setup no longer shows "Setup had problems" after a successful setup (it now reports success to Windows explicitly).
+
 ## [0.6.2] - 2026-12-14
 
 Ready for testers on other PCs.

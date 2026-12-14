@@ -230,6 +230,11 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
 .imgrow code{font:12.5px var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
 .check{display:flex;align-items:center;gap:9px;font-size:14.5px;cursor:pointer}
 .check input{width:18px;height:18px;accent-color:var(--accent)}
+.navbadge{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--bad);color:#fff;font-size:12px;font-weight:700;display:grid;place-items:center}
+.sharelink{font:14px var(--mono);padding:10px 12px;border-radius:12px;border:1px solid var(--line2);background:color-mix(in srgb,var(--bg) 55%,transparent);word-break:break-all}
+.codebox{font:700 26px/1.2 var(--mono);letter-spacing:.12em;padding:14px;border-radius:14px;text-align:center;background:var(--ok-bg);color:var(--ok);border:1px dashed color-mix(in srgb,var(--ok) 50%,transparent)}
+.req{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.gamepick{max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:6px 10px;margin-top:8px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -239,11 +244,12 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
   <aside class="side">
     <div class="brand">
       <div class="logo" aria-hidden="true"></div>
-      <div><b>CD Archive Station</b><small id="ver">v0.6.2</small></div>
+      <div><b>CD Archive Station</b><small id="ver">v0.6.3</small></div>
     </div>
     <button class="nav on" data-view="station"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>Station</button>
     <button class="nav" data-view="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="12" y="4" width="4" height="16" rx="1"/><path d="M18 5l3 .6-2.6 14.6-3-.6"/></svg>Library</button>
     <button class="nav" data-view="play"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="5" width="19" height="13" rx="2.5"/><path d="M10 9l5 2.5-5 2.5z" fill="currentColor"/><path d="M8 21h8"/></svg>Mount &amp; Play</button>
+    <button class="nav" data-view="share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>Sharing<span class="navbadge" id="sharebadge" style="display:none"></span></button>
     <button class="nav" data-view="logs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 11h7M9 15h7M9 19h4"/></svg>Logs</button>
     <button class="nav" data-view="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
     <div class="spacer"></div>
@@ -389,6 +395,42 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
       </div>
     </section>
 
+    <!-- SHARING -->
+    <section class="view" id="v-share">
+      <div class="top"><div><h1>Sharing</h1><p>Let someone you trust browse your library with a private link and a code. Nothing downloads until you approve it.</p></div></div>
+      <div class="grid">
+        <div class="stack">
+          <div class="card glass"><h2>Share link <span class="sub" id="sh-online"></span></h2>
+            <div id="sh-status" class="muted">Sharing is off.</div>
+            <div id="sh-linkbox" style="display:none;margin-top:10px"><div class="sharelink" id="sh-link"></div>
+              <div class="acts"><button class="btn" id="sh-copylink">Copy link</button></div></div>
+            <div class="acts"><button class="btn primary" id="sh-start">Start sharing</button><button class="btn danger" id="sh-stop" style="display:none">Stop sharing</button></div>
+            <p class="muted" style="font-size:13px;margin:10px 0 0">The link is a private Cloudflare tunnel straight to this PC: no port forwarding, and nothing is uploaded or stored anywhere. It works while this app is open, and it changes every time you start sharing.</p>
+          </div>
+          <div class="card glass"><h2>Requests <span class="sub" id="sh-reqcount"></span></h2><div id="sh-reqs" class="muted">No requests yet.</div></div>
+          <div class="card glass"><h2>Activity</h2><div id="sh-act" class="muted" style="font-size:13.5px;max-height:260px;overflow:auto">Nothing yet.</div></div>
+        </div>
+        <div class="stack">
+          <div class="card glass"><h2>Invite someone</h2>
+            <div class="fone"><label class="f" for="sh-name">Their name</label><input class="in" id="sh-name" placeholder="e.g. Mike" maxlength="60"></div>
+            <div class="frow" style="grid-template-columns:1fr 1fr"><div><label class="f" for="sh-days">Code works for</label>
+              <select class="in" id="sh-days"><option value="1">1 day</option><option value="3">3 days</option><option value="7" selected>7 days</option><option value="30">30 days</option></select></div>
+              <div><label class="f" for="sh-scope">They can see</label><select class="in" id="sh-scope"><option value="all">The whole library</option><option value="pick">Only games I pick</option></select></div></div>
+            <div class="gamepick" id="sh-games" style="display:none"></div>
+            <button class="btn primary" id="sh-create" style="width:100%;margin-top:10px">Create invite code</button>
+            <div id="sh-new" style="display:none;margin-top:14px"><div class="muted" style="font-size:13px;margin-bottom:6px">Send this code to <b id="sh-newname"></b>. It is shown <b>only once</b>.</div>
+              <div class="codebox" id="sh-code"></div><button class="btn" id="sh-copymsg" style="width:100%;margin-top:8px">Copy link + code as a message</button></div>
+          </div>
+          <div class="card glass"><h2>Invites</h2><div id="sh-invites" class="muted">None yet.</div></div>
+          <div class="card glass how"><h2 style="color:var(--text)">How it stays private</h2>
+            <ul><li><span>1</span><div>Codes are long and random, stored only as a hash, and wrong guesses are <b>rate limited</b>.</div></li>
+            <li><span>2</span><div>Guests see titles, discs and sizes, <b>never your folders</b>. Each download needs <b>your approval</b> and expires after 48 hours.</div></li>
+            <li><span>3</span><div><b>Revoke</b> an invite to sign that person out at once. Everything is logged in <b>logs\sharing.log</b>.</div></li></ul>
+            <p style="margin:10px 0 0">Only share games you have the right to share.</p></div>
+        </div>
+      </div>
+    </section>
+
     <!-- LOGS -->
     <section class="view" id="v-logs">
       <div class="top"><div><h1>Logs</h1><p>Everything the station did, and every step of every read.</p></div>
@@ -463,6 +505,7 @@ document.querySelectorAll('.nav').forEach(b => b.onclick = () => {
   if (b.dataset.view === 'settings') { fillSettings(); fillUpdates(); }
   if (b.dataset.view === 'play') loadPlay();
   if (b.dataset.view === 'logs') loadLogs();
+  if (b.dataset.view === 'share') loadShare();
   refit();
 });
 
@@ -648,6 +691,11 @@ function render(s) {
   renderResult(job);
   if (prevRunning && !run) { toast(job.exit === 0 ? 'Task finished' : 'Task ended with a problem. See the activity log.'); }
   prevRunning = run;
+  const sh = s.share || {}; const bd = $('#sharebadge'); bd.style.display = sh.pending ? '' : 'none'; bd.textContent = sh.pending || '';
+  if (sh.pending > (render.lastPending ?? sh.pending)) toast('New download request: see Sharing');
+  render.lastPending = sh.pending;
+  if (document.querySelector('#v-share.on') && (sh.status !== render.lastShare || sh.pending !== render.lastPend2)) loadShare();
+  render.lastShare = sh.status; render.lastPend2 = sh.pending;
 }
 function showIdent(r) {
   const b = $('#identbox');
@@ -864,6 +912,51 @@ async function playOp(op) {
 }
 document.querySelectorAll('[data-op]').forEach(b => b.onclick = () => playOp(b.dataset.op));
 $('#p-pick').onchange = () => { PLAY.key = $('#p-pick').value; PLAY.copy = null; loadPlay(); };
+
+/* sharing */
+let SH = null, SHNEW = null;
+const ago = t => { const s = Date.now() / 1000 - t; return s < 60 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
+const when = t => new Date(t * 1000).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
+async function loadShare() {
+  try { SH = await api('/api/share'); } catch (e) { toast(e.message); return; }
+  const st = SH.status;
+  $('#sh-status').innerHTML = {off:'Sharing is off.', starting:(SH.tool_ready ? 'Opening the private link…' : 'Downloading cloudflared (Cloudflare\'s official tunnel program, checked against its checksum and signature)…'),
+    on:'<span class="badge b-ok">● Sharing is on</span>', error:'<span class="badge b-bad">Stopped</span> ' + esc(SH.error)}[st] || esc(st);
+  $('#sh-start').style.display = st === 'on' || st === 'starting' ? 'none' : ''; $('#sh-stop').style.display = st === 'on' || st === 'starting' ? '' : 'none';
+  $('#sh-linkbox').style.display = SH.url ? '' : 'none'; $('#sh-link').textContent = SH.url || '';
+  $('#sh-online').textContent = st === 'on' ? (SH.online ? SH.online + ' guest(s) signed in' : 'no guests signed in') : '';
+  const pend = SH.requests.filter(r => r.status === 'pending');
+  $('#sh-reqcount').textContent = pend.length ? pend.length + ' waiting' : '';
+  $('#sh-reqs').innerHTML = SH.requests.length ? SH.requests.slice(0, 40).map(r => `<div class="req"><div><b>${esc(r.who)}</b> wants <b>${esc(r.title)}</b> disc ${esc(r.disc)} <span class="cp ${esc(r.copy)} on">${esc(r.copy)}</span>
+      <div class="muted" style="font-size:12.5px">${ago(r.created)}${r.note ? ' · “' + esc(r.note) + '”' : ''}${r.downloads ? ' · downloaded ' + r.downloads + '×' : ''}</div></div>
+      <div>${r.status === 'pending' ? `<button class="btn primary" data-dec="approve" data-id="${esc(r.id)}">Approve</button> <button class="btn danger" data-dec="deny" data-id="${esc(r.id)}">Deny</button>`
+        : `<span class="badge ${r.status === 'approved' ? 'b-ok' : r.status === 'denied' || r.status === 'revoked' ? 'b-bad' : 'b-info'}">${esc(r.status)}</span>`}</div></div>`).join('') : 'No requests yet.';
+  document.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => shareOp({op:b.dataset.dec, id:b.dataset.id}));
+  const now = Date.now() / 1000;
+  $('#sh-invites').innerHTML = SH.invites.length ? SH.invites.map(i => {
+    const live = !i.revoked && i.expires > now;
+    return `<div class="req"><div><b>${esc(i.name)}</b> <span class="muted" style="font-size:12.5px">· ${i.scope === 'all' ? 'whole library' : (i.scope || []).length + ' game(s)'} · ${i.revoked ? 'revoked' : live ? 'until ' + when(i.expires) : 'expired'}${i.last_seen ? ' · last seen ' + ago(i.last_seen) : ' · not used yet'}</span></div>
+      <div>${live ? `<button class="btn danger" data-rev="${esc(i.id)}">Revoke</button>` : ''}</div></div>`; }).join('') : 'None yet.';
+  document.querySelectorAll('[data-rev]').forEach(b => b.onclick = () => { if (confirm('Revoke this invite? They are signed out at once and their approved downloads stop.')) shareOp({op:'revoke', id:b.dataset.rev}); });
+  $('#sh-act').innerHTML = SH.activity.length ? SH.activity.map(a => `<div style="padding:3px 0"><span class="muted">${when(a.t)}</span> · <b>${esc(a.who)}</b> ${esc(a.what)}</div>`).join('') : 'Nothing yet.';
+  if (!$('#sh-games').dataset.filled) { $('#sh-games').innerHTML = SH.games.map(g => `<label class="check" style="font-size:14px;padding:3px 0"><input type="checkbox" value="${esc(g.package)}"> ${esc(g.title)}</label>`).join('') || '<span class="muted">No games yet.</span>'; $('#sh-games').dataset.filled = 1; }
+}
+async function shareOp(body) { try { const r = await api('/api/share', body); await loadShare(); return r; } catch (e) { toast(e.message); } }
+$('#sh-start').onclick = () => shareOp({op:'start'});
+$('#sh-stop').onclick = () => shareOp({op:'stop'});
+$('#sh-scope').onchange = () => $('#sh-games').style.display = $('#sh-scope').value === 'pick' ? '' : 'none';
+$('#sh-create').onclick = async () => {
+  const name = $('#sh-name').value.trim(); if (!name) return toast('Enter their name first.');
+  const scope = $('#sh-scope').value === 'pick' ? [...document.querySelectorAll('#sh-games input:checked')].map(x => x.value) : 'all';
+  const r = await shareOp({op:'invite', name, days:+$('#sh-days').value, scope});
+  if (r && r.result) { SHNEW = r.result; $('#sh-new').style.display = ''; $('#sh-code').textContent = r.result.code; $('#sh-newname').textContent = r.result.name; $('#sh-name').value = ''; }
+};
+const copyText = async t => { try { await navigator.clipboard.writeText(t); toast('Copied'); } catch (e) { prompt('Copy this:', t); } };
+$('#sh-copylink').onclick = () => copyText(SH && SH.url || '');
+$('#sh-copymsg').onclick = () => {
+  if (!SHNEW) return; const url = SH && SH.url;
+  copyText(`Here's my CD library: ${url || '(link coming: I will send it when sharing is on)'}\nYour code: ${SHNEW.code}\nThe code works until ${when(SHNEW.expires)}. Open the link, type the code, and request what you want; I approve each download.`);
+};
 
 /* logs */
 const LOGS = {key:'', tab:'app', data:null};
