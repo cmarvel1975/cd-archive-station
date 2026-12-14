@@ -5,6 +5,13 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.6.4] - 2026-12-14
+
+### Added
+- 📂 **Setup asks where things go.** The installer's window asks where to install the app and where to keep the library (disc images like ISO and BIN/CUE, fixed and patched copies, logs and installed games), each with a Browse button. Upgrades keep both folders.
+- 🎮 **Game helpers.** WinCDEmu (mounts BIN/CUE with music tracks), the DirectX 9 June 2010 runtime and Windows' DirectPlay feature, installed together behind one Windows permission prompt, from setup (a tick box) or from Mount & Play at any time. Downloads come from the official sources and are checked against a pinned SHA-256 and the publisher's signature, and checked again right before they run. Setup also gets DOSBox Staging up front.
+- ➕ **Add a downloaded game.** In Library, pick the `.cue` or `.iso` a friend shared: it is copied into your library with its BIN tracks and hash list, and every file is checked against that list, so an incomplete download shows up straight away.
+
 ## [0.6.3] - 2026-12-14
 
 ### Added

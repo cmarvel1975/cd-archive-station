@@ -4,17 +4,22 @@
 * DOSBox Staging    runs DOS games and their installers with the CD image mounted (music tracks included)
 * cloudflared       Cloudflare's tunnel program: gives library sharing a private https link without
                     port forwarding (a "quick tunnel": no Cloudflare account, nothing stored on a server)
-* WinCDEmu          optional virtual drive for BIN/CUE images with music tracks in Windows itself
-                    (installs a signed driver, so Windows asks for permission once)
+* Game helpers      need admin, so they are installed together behind ONE Windows permission prompt:
+  - WinCDEmu        virtual drive for BIN/CUE images with music tracks in Windows itself (signed driver)
+  - DirectX 9       Microsoft's June 2010 runtime (d3dx9, xinput, xaudio): many 1998-2010 games need it
+  - DirectPlay      Windows' own optional feature for late-90s games (mostly multiplayer)
 
 Every download is compared with a SHA-256: GitHub's published digest where there is one, otherwise the
 hash pinned below. A mismatch stops with nothing installed.
 """
+import base64
 import hashlib
 import json
 import os
 import shutil
 import subprocess
+import sys
+import time
 import urllib.request
 import zipfile
 
@@ -27,7 +32,10 @@ SEVENZIP = {"tag": "26.06", "repo": "ip7z/7zip",
             "sevenzr": ("7zr.exe", "e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc"),
             "full": ("7z2606-x64.exe", "9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec")}
 WINCDEMU = {"url": "https://github.com/sysprogs/WinCDEmu/releases/download/v4.1/WinCDEmu-4.1.exe",
-            "sha256": "c47763631d20120057766f2f71f781bf958e22712da4ac933b21db0d615dc93c"}
+            "sha256": "c47763631d20120057766f2f71f781bf958e22712da4ac933b21db0d615dc93c", "signer": "Sysprogs OU"}
+DIRECTX = {"url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe",
+           "sha256": "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b", "signer": "Microsoft Corporation"}
+HELPERS = ("wincdemu", "directx", "directplay")
 DOSBOX_REPO = "dosbox-staging/dosbox-staging"
 CLOUDFLARED_REPO = "cloudflare/cloudflared"
 
@@ -167,15 +175,110 @@ def wincdemu_batchmnt():
     return None
 
 
-def install_wincdemu():
-    """Download the signed WinCDEmu installer and start it (Windows shows its permission prompt)."""
-    data = _get(WINCDEMU["url"], 120)
-    _check(data, WINCDEMU["sha256"], "WinCDEmu")
-    os.makedirs(TOOLS, exist_ok=True)
-    p = os.path.join(TOOLS, "WinCDEmu-4.1.exe")
-    open(p, "wb").write(data)
-    os.startfile(p)
+def _sys_x86():
+    w = os.environ.get("SystemRoot", r"C:\Windows")
+    return os.path.join(w, "SysWOW64") if os.path.isdir(os.path.join(w, "SysWOW64")) else os.path.join(w, "System32")
+
+
+def directx9_ok():
+    """The DirectX 9 extras old games load (Windows itself does not ship them)."""
+    return all(os.path.exists(os.path.join(_sys_x86(), d))
+               for d in ("d3dx9_24.dll", "d3dx9_43.dll", "xinput1_3.dll", "xaudio2_7.dll", "d3dx9_30.dll"))
+
+
+_DP = {"t": 0, "ok": False}
+
+
+def directplay_ok():
+    """Windows' DirectPlay feature (read without admin; cached for a minute)."""
+    if time.time() - _DP["t"] < 60:
+        return _DP["ok"]
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            "(Get-CimInstance Win32_OptionalFeature -Filter \"Name='DirectPlay'\").InstallState"],
+                           capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
+        _DP.update(t=time.time(), ok=r.stdout.strip() == "1")
+    except Exception:                                  # noqa: BLE001  unknown = not installed
+        _DP.update(t=time.time(), ok=False)
+    return _DP["ok"]
+
+
+def helpers_status():
+    return {"wincdemu": bool(wincdemu_batchmnt()), "directx": directx9_ok(), "directplay": directplay_ok()}
+
+
+def _fetch_signed(spec, name):
+    """Download into tools\\helpers, check the pinned SHA-256 and the publisher's signature."""
+    d = os.path.join(TOOLS, "helpers")
+    os.makedirs(d, exist_ok=True)
+    p = os.path.join(d, name)
+    if not (os.path.exists(p) and _check(open(p, "rb").read(), None, name) == spec["sha256"]):
+        data = _get(spec["url"], 900)
+        _check(data, spec["sha256"], name)
+        with open(p + ".download", "wb") as f:
+            f.write(data)
+        os.replace(p + ".download", p)
+    if not _authenticode_ok(p, spec["signer"]):
+        os.remove(p)
+        raise RuntimeError(f"{name} is not signed by {spec['signer']}; not installing it")
     return p
+
+
+def install_helpers(items=None, log=print):
+    """Install the missing game helpers behind one Windows permission prompt.
+
+    Downloads and checks happen here, without admin. The elevated part gets the file hashes and
+    checks them again right before running anything, so a file swapped in between is refused."""
+    st = helpers_status()
+    items = [i for i in (items or HELPERS) if i in HELPERS and not st.get(i)]
+    if not items:
+        return "Everything is already installed."
+    files = {}
+    if "wincdemu" in items:
+        log("Downloading WinCDEmu 4.1 (sysprogs, GitHub)...")
+        files["wincdemu"] = _fetch_signed(WINCDEMU, "WinCDEmu-4.1.exe")
+    if "directx" in items:
+        log("Downloading the DirectX 9 June 2010 runtime from Microsoft (about 96 MB)...")
+        files["directx"] = _fetch_signed(DIRECTX, "directx_Jun2010_redist.exe")
+    logf = os.path.join(TOOLS, "helpers", "helpers.log")
+    q = lambda x: x.replace("'", "''")
+    lines = ["$ErrorActionPreference = 'Continue'", f"$log = '{q(logf)}'",
+             "function L($m) { \"$(Get-Date -Format s)  $m\" | Out-File $log -Append -Encoding utf8 }",
+             "function Same($p, $h) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -eq $h }"]
+    if "wincdemu" in items:
+        lines += [f"$f = '{q(files['wincdemu'])}'",
+                  f"if (Same $f '{WINCDEMU['sha256'].upper()}') {{ L 'WinCDEmu: installing'; "
+                  "$p = Start-Process $f -ArgumentList '/UNATTENDED' -Wait -PassThru; L \"WinCDEmu: exit $($p.ExitCode)\" }"
+                  " else { L 'WinCDEmu: file changed after download, refused' }"]
+    if "directx" in items:
+        lines += [f"$f = '{q(files['directx'])}'", "$t = Join-Path $env:TEMP ('cdas-dx-' + [guid]::NewGuid())",
+                  f"if (Same $f '{DIRECTX['sha256'].upper()}') {{ L 'DirectX 9: unpacking'; "
+                  "Start-Process $f -ArgumentList \"/Q /T:`\"$t`\"\" -Wait | Out-Null; "
+                  "$p = Start-Process (Join-Path $t 'DXSETUP.exe') -ArgumentList '/silent' -Wait -PassThru; "
+                  "L \"DirectX 9: exit $($p.ExitCode)\"; Remove-Item $t -Recurse -Force -EA 0 }"
+                  " else { L 'DirectX 9: file changed after download, refused' }"]
+    if "directplay" in items:
+        lines += ["L 'DirectPlay: enabling'", "& dism.exe /online /enable-feature /featurename:DirectPlay /all /norestart /quiet | Out-Null",
+                  "L \"DirectPlay: exit $LASTEXITCODE\""]
+    enc = base64.b64encode("\n".join(lines).encode("utf-16-le")).decode()
+    log("Windows will now ask for permission once, to install: " + ", ".join(items))
+    outer = ("try { Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
+             f"-ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','{enc}' -EA Stop; 'ok' }} "
+             "catch { 'declined: ' + $_.Exception.Message }")
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", outer], capture_output=True, text=True,
+                       timeout=1800, creationflags=NO_WINDOW)
+    if "declined" in r.stdout or r.returncode:
+        raise RuntimeError("Windows' permission prompt was declined, so nothing was installed.")
+    _DP["t"] = 0
+    after = helpers_status()
+    missing = [i for i in items if not after.get(i)]
+    if missing:
+        raise RuntimeError("Not installed: " + ", ".join(missing) + f" (details in {logf})")
+    return "Installed: " + ", ".join(items)
+
+
+def install_wincdemu():
+    return install_helpers(["wincdemu"])
 
 
 def status():
@@ -187,5 +290,22 @@ def status():
             db = dp
             break
     return {"sevenzip": has(os.path.join(TOOLS, "7zip", "7z.exe")), "dosbox": bool(db),
-            "wincdemu": bool(wincdemu_batchmnt()),
+            **helpers_status(),
             "cloudflared": has(os.path.join(TOOLS, "cloudflared", "cloudflared.exe"))}
+
+
+if __name__ == "__main__":
+    # Used by setup:  python tools.py status | dosbox | helpers [wincdemu directx directplay]
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
+    try:
+        if cmd == "status":
+            print(json.dumps(status()))
+        elif cmd == "dosbox":
+            print(dosbox())
+        elif cmd == "helpers":
+            print(install_helpers(sys.argv[2:] or None))
+        else:
+            sys.exit("usage: tools.py status | dosbox | helpers [wincdemu directx directplay]")
+    except Exception as e:                             # noqa: BLE001  shown in the setup window
+        print("ERROR: " + str(e))
+        sys.exit(1)
