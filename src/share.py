@@ -36,14 +36,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"        # no 0/O, 1/I/L
 COPIES = ("original", "fixed", "patched", "files", "movie")   # "movie" = the MP4s of a movie disc
-NO_WINDOW = 0x08000000
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 SESSION_HOURS = 12
 APPROVAL_HOURS = 48
 
 
 def _kill_with_app(proc):
-    """Put a child process in a job object that closes with this app, so the tunnel never outlives it."""
+    """Put a child process in a job object that closes with this app, so the tunnel never outlives it.
+    (Linux: the tunnel is started with a parent-death signal instead, see _die_with_parent.)"""
+    if os.name != "nt":
+        return None
     try:
         import ctypes
         from ctypes import wintypes
@@ -71,6 +74,15 @@ def _kill_with_app(proc):
         return job                                          # keep the handle alive as long as the app runs
     except Exception:                                       # noqa: BLE001  not on Windows: nothing to do
         return None
+
+
+def _die_with_parent():
+    """Linux: the kernel ends the tunnel when the app ends (PR_SET_PDEATHSIG = SIGTERM)."""
+    try:
+        import ctypes
+        ctypes.CDLL(None).prctl(1, 15)
+    except (OSError, AttributeError):
+        pass
 
 
 def new_code():
@@ -364,7 +376,8 @@ class Share:
             exe = self.tool_path()
             self.proc = subprocess.Popen([exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"],
                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                         creationflags=NO_WINDOW if os.name == "nt" else 0)
+                                         creationflags=NO_WINDOW,
+                                         preexec_fn=_die_with_parent if os.name != "nt" else None)
             self._job = _kill_with_app(self.proc)
             for line in self.proc.stdout:
                 m = URL_RE.search(line)

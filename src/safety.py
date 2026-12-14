@@ -118,6 +118,9 @@ def defender_scan(path):
     a threat and when the scan itself failed ("CmdTool: Failed with hr = 0x..."), so the text decides."""
     exe = _mpcmdrun()
     if not exe:
+        if os.name != "nt":                         # Linux: ClamAV answers in the same shape
+            import hostos
+            return hostos.clamav_scan(path)
         return {"ran": False}
     try:
         r = subprocess.run([exe, "-Scan", "-ScanType", "3", "-File", os.path.abspath(path), "-DisableRemediation"],
@@ -149,9 +152,13 @@ def check(path, vt_key):
         except Exception as e:        # noqa: BLE001 - a lookup failure is reported, Defender still decides
             vt_err = str(e)
     df = defender_scan(path)
+    av = "ClamAV" if str(df.get("scanner", "")).startswith("clam") else ("Windows Defender" if os.name == "nt" or "scanner" not in df
+                                                                     else "the virus scanner")
+    if os.name != "nt" and not df.get("ran") and "scanner" not in df and not df.get("error"):
+        av = "ClamAV"
     out = {"sha256": sha, "virustotal": vt or ({"error": vt_err} if vt_err else None), "defender": df, "known": known}
     if df.get("ran") and df.get("threat"):
-        return {**out, "ok": False, "verdict": "Windows Defender found a threat" + (f" ({df['name']})" if df.get("name") else "")}
+        return {**out, "ok": False, "verdict": f"{av} found a threat" + (f" ({df['name']})" if df.get("name") else "")}
     if vt and not vt.get("unknown") and vt["malicious"] >= VT_REFUSE:
         return {**out, "ok": False, "verdict": f"VirusTotal: {vt['malicious']} of {vt['total']} scanners call it malicious"}
     parts = []
@@ -169,11 +176,12 @@ def check(path, vt_key):
         parts.append(f"VirusTotal lookup failed ({vt_err})")
     else:
         parts.append("no VirusTotal key")
-    parts.append("Windows Defender: clean" if df.get("ran") else
-                 f"Windows Defender could not scan it ({df['error']})" if df.get("error") else "Windows Defender did not run")
+    parts.append(f"{av}: clean" if df.get("ran") else
+                 f"{av} could not scan it ({df['error']})" if df.get("error") else
+                 (f"{av} did not run" if os.name == "nt" else "ClamAV is not installed (sudo apt install clamav / sudo dnf install clamav)"))
     checked = df.get("ran") or (vt and not vt.get("unknown"))
     if not checked:
         return {**out, "ok": False, "verdict": "could not be checked for viruses (" + "; ".join(parts) + ")"}
     if not df.get("ran") and vt and (vt["malicious"] + vt["suspicious"]) > 0:
-        return {**out, "ok": False, "verdict": "; ".join(parts) + ": refused without a Defender scan"}
+        return {**out, "ok": False, "verdict": "; ".join(parts) + f": refused without a {'Defender' if av == 'Windows Defender' else av} scan"}
     return {**out, "ok": True, "verdict": "; ".join(parts)}

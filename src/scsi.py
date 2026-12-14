@@ -1,4 +1,5 @@
-"""Direct SCSI/MMC commands to a CD drive on Windows (IOCTL_SCSI_PASS_THROUGH_DIRECT).
+"""Direct SCSI/MMC commands to a CD drive: Windows (IOCTL_SCSI_PASS_THROUGH_DIRECT on E:) and Linux
+(SG_IO on /dev/sr0; the desktop user may use the drive through the cdrom group or the seat's device access).
 
 Windows' normal read path only hands out the 2048 data bytes of a sector and stops at the end of the
 file system. Talking to the drive directly gives the whole raw 2352-byte sector, the drive's per-byte
@@ -46,6 +47,37 @@ if os.name == "nt":
     _k32.CloseHandle.argtypes = [wt.HANDLE]
 else:
     _k32 = None
+
+SG_IO = 0x2285
+SG_DXFER_NONE, SG_DXFER_FROM_DEV = -1, -3
+
+
+class _SgIoHdr(ctypes.Structure):
+    """struct sg_io_hdr (linux/include/scsi/sg.h); natural alignment matches the kernel's on 64-bit and 32-bit."""
+    _fields_ = [("interface_id", ctypes.c_int), ("dxfer_direction", ctypes.c_int), ("cmd_len", ctypes.c_ubyte),
+                ("mx_sb_len", ctypes.c_ubyte), ("iovec_count", ctypes.c_ushort), ("dxfer_len", ctypes.c_uint),
+                ("dxferp", ctypes.c_void_p), ("cmdp", ctypes.c_void_p), ("sbp", ctypes.c_void_p),
+                ("timeout", ctypes.c_uint), ("flags", ctypes.c_uint), ("pack_id", ctypes.c_int),
+                ("usr_ptr", ctypes.c_void_p), ("status", ctypes.c_ubyte), ("masked_status", ctypes.c_ubyte),
+                ("msg_status", ctypes.c_ubyte), ("sb_len_wr", ctypes.c_ubyte), ("host_status", ctypes.c_ushort),
+                ("driver_status", ctypes.c_ushort), ("resid", ctypes.c_int), ("duration", ctypes.c_uint),
+                ("info", ctypes.c_uint)]
+
+
+def parse_sense(sb):
+    """(key, asc, ascq) from fixed-format (70h/71h) or descriptor-format (72h/73h) sense data."""
+    if len(sb) < 4:
+        return None, None, None
+    code = sb[0] & 0x7F
+    if code in (0x72, 0x73):
+        return sb[1] & 0x0F, sb[2], sb[3]
+    if len(sb) >= 14:
+        return sb[2] & 0x0F, sb[12], sb[13]
+    return sb[2] & 0x0F, None, None
+
+
+HOST_TEXT = {1: "no connection to the drive", 3: "the drive did not answer in time", 5: "the command was aborted",
+             7: "the drive's connection failed", 8: "the drive was reset"}
 
 
 class _SPTD(ctypes.Structure):
@@ -115,8 +147,11 @@ class Drive:
     BUF = 1 << 20
 
     def __init__(self, letter):
+        self.fd = None
+        self.h = None
         if _k32 is None:
-            raise OSError("direct drive access needs Windows")
+            self._open_linux(letter)
+            return
         self.letter = letter.rstrip("\\").upper()
         path = "\\\\.\\" + self.letter
         invalid = ctypes.c_void_p(-1).value
@@ -133,7 +168,65 @@ class Drive:
         self.use_c2 = True           # turned off for drives that refuse C2 error pointers
         self.c2_checked = False
 
+    def _open_linux(self, dev):
+        self.letter = dev
+        last = None
+        for flags in (os.O_RDWR | os.O_NONBLOCK, os.O_RDONLY | os.O_NONBLOCK):   # write access lets SET CD SPEED
+            try:                                                                 # and eject through
+                self.fd = os.open(dev, flags)
+                break
+            except OSError as e:
+                last = e
+        if self.fd is None:
+            if last is not None and last.errno == 13:
+                raise OSError(13, f"no permission to use {dev}: add yourself to the 'cdrom' group "
+                                  f"(sudo usermod -aG cdrom $USER, then sign out and in)")
+            raise OSError(getattr(last, "errno", 0), f"cannot open drive {dev}: {last}")
+        self.lbuf = ctypes.create_string_buffer(self.BUF)
+        self.max_sectors = 24
+        self.commands = 0
+        self.errors = 0
+        self.use_c2 = True
+        self.c2_checked = False
+
+    def _cmd_linux(self, cdb, n, timeout):
+        import fcntl
+        cb = (ctypes.c_ubyte * 16)(*cdb)
+        sense = (ctypes.c_ubyte * 64)()
+        h = _SgIoHdr()
+        h.interface_id = ord("S")
+        h.dxfer_direction = SG_DXFER_FROM_DEV if n else SG_DXFER_NONE
+        h.cmd_len = len(cdb)
+        h.mx_sb_len = 64
+        h.dxfer_len = n
+        h.dxferp = ctypes.addressof(self.lbuf) if n else None
+        h.cmdp = ctypes.addressof(cb)
+        h.sbp = ctypes.addressof(sense)
+        h.timeout = int(timeout * 1000)
+        self.commands += 1
+        try:
+            fcntl.ioctl(self.fd, SG_IO, h)
+        except OSError as e:
+            self.errors += 1
+            raise ScsiError(f"Linux refused the drive command ({e.strerror or e})")
+        sb = bytes(sense)[:h.sb_len_wr]
+        if h.status or (h.driver_status & 0x08 and sb):         # CHECK CONDITION, or the driver has sense data
+            self.errors += 1
+            key, asc, ascq = parse_sense(sb)
+            if key is None:
+                raise ScsiError(f"drive status {h.status:02X}")
+            raise ScsiError(sense_text(key, asc, ascq or 0), key, asc, ascq)
+        if h.host_status:
+            self.errors += 1
+            raise ScsiError(HOST_TEXT.get(h.host_status, f"host status {h.host_status}"))
+        got = max(0, n - h.resid) if n else 0
+        return ctypes.string_at(self.lbuf, got) if n else b""
+
     def close(self):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+            return
         if self.h:
             _k32.CloseHandle(self.h)
             _k32.VirtualFree(self.buf, 0, 0x8000)
@@ -150,6 +243,8 @@ class Drive:
         """Send one CDB; returns the data bytes. Raises ScsiError with the drive's sense code."""
         if n > self.BUF:
             raise ValueError("transfer too large")
+        if self.fd is not None:
+            return self._cmd_linux(cdb, n, timeout)
         s = _SPTDS()
         s.s.Length = ctypes.sizeof(_SPTD)
         s.s.CdbLength = len(cdb)
@@ -280,6 +375,8 @@ class Drive:
             return False
 
     def length_windows(self):
+        if self.fd is not None:
+            return None
         lb = ctypes.create_string_buffer(8)
         got = wt.DWORD()
         if _k32.DeviceIoControl(self.h, IOCTL_DISK_GET_LENGTH_INFO, None, 0, lb, 8, ctypes.byref(got), None):

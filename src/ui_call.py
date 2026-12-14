@@ -1,5 +1,7 @@
 import json, os, sys, urllib.error, urllib.request
-port, tok = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui.port")).read().split()
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hostos  # noqa: E402
+port, tok = open(os.path.join(hostos.STATE, "ui.port")).read().split()
 path = sys.argv[1]
 body = sys.argv[2].encode() if len(sys.argv) > 2 else None
 req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body,

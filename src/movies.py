@@ -61,9 +61,11 @@ def _size(p):
         return 0
 
 def _volume_label(source):
-    """Read a Windows drive's volume label without changing the disc."""
+    """Read a Windows drive's volume label without changing the disc. Linux: desktops mount a disc under
+    a folder named after its label (/media/<user>/<LABEL>)."""
     if os.name != "nt":
-        return ""
+        mp = os.path.abspath(source)
+        return os.path.basename(mp.rstrip("/")) if mp.startswith(("/media/", "/run/media/")) else ""
     root = os.path.splitdrive(os.path.abspath(source))[0] + os.sep
     if not re.fullmatch(r"[A-Za-z]:[\\\\/]", root):
         return ""

@@ -54,8 +54,26 @@ def _ioctl(h, code, inbuf, outsize):
     return out.raw[:got.value]
 
 
+class _LinuxAudio:
+    """Linux: audio sectors through READ CD (SG_IO) on /dev/srN; the same bytes IOCTL_CDROM_RAW_READ gives."""
+
+    def __init__(self, drive):
+        import scsi
+        self.d = scsi.Drive(drive)
+
+    def read(self, lba, count):
+        return b"".join(raw for raw, _ in self.d.read_cd(lba, count, c2=False, audio=True))
+
+    def close(self):
+        self.d.close()
+
+
 def read_toc(drive):
     """[{'n': 1, 'data': True, 'lba': 0}, ..., {'n': 0xAA, 'data': False, 'lba': leadout}]"""
+    if _k32 is None:
+        import scsi
+        with scsi.Drive(drive) as d:
+            return d.toc()
     h = _open(drive)
     try:
         raw = _ioctl(h, IOCTL_CDROM_READ_TOC, None, 804)
@@ -179,7 +197,7 @@ def image(drive, ddir, base, progress=None, passes=2, find_game=None):
     leadout = next(t for t in toc if t["n"] == 0xAA)["lba"]
     if not tr[0]["data"] or any(t["data"] for t in tr[1:]):
         raise RuntimeError("only discs with one data track first (plain data or mixed mode) are supported here")
-    dev = "\\\\.\\" + drive.rstrip("\\")
+    dev = "\\\\.\\" + drive.rstrip("\\") if _k32 is not None else drive
     res = {"toc": toc, "files": [], "tracks": [], "bad_sectors": 0, "mismatch": []}
     # redump layout: track 1 ends where track 2's 2-second pre-gap starts; later tracks start at INDEX 00
     starts = [0] + [t["lba"] - (150 if i == 1 else 0) for i, t in enumerate(tr) if i > 0] + [leadout]
@@ -268,9 +286,9 @@ def image(drive, ddir, base, progress=None, passes=2, find_game=None):
     if len(tr) > 1:
         a0, a1 = starts[1] - MARGIN, leadout + MARGIN
         raw = os.path.join(ddir, base + ".audio.raw")
-        h = _open(drive)
+        h = _open(drive) if _k32 is not None else _LinuxAudio(drive)
         try:
-            reader = lambda lba, n: _read_audio(h, lba, n)
+            reader = (lambda lba, n: _read_audio(h, lba, n)) if _k32 is not None else h.read
             h1, bad1 = _pass(reader, a0, a1 - a0, RAW, AUDIO_CHUNK, raw, progress, f"Audio tracks, pass 1 of {passes}")
             with open(raw, "rb") as fi:
                 stream = fi.read()
@@ -291,7 +309,7 @@ def image(drive, ddir, base, progress=None, passes=2, find_game=None):
                     hashes.append(hp)
                     bad |= set(bp)
         finally:
-            _k32.CloseHandle(h)
+            h.close() if _k32 is None else _k32.CloseHandle(h)
         same = all(x == hashes[0] for x in hashes)
         inside = sorted(b for b in bad if starts[1] <= b < leadout)
         res["tracks"].append({"n": "audio", "kind": "audio", "sectors": leadout - starts[1], "passes_agree": same,

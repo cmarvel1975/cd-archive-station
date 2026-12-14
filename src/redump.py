@@ -8,7 +8,12 @@
 """
 import glob, hashlib, io, os, re, time, urllib.request, zipfile, zlib
 
-DB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "redump")
+import sys  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hostos  # noqa: E402
+
+DB_DIR = os.path.join(hostos.STATE, "redump")        # the program folder on Windows; per-user on Linux
 _DB = None
 
 

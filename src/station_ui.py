@@ -12,14 +12,18 @@ import urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONFIG = os.path.join(HERE, "config.json")
+sys.path.insert(0, HERE)
+import hostos  # noqa: E402
+
+STATE = hostos.STATE                                        # = HERE on Windows; ~/.config/... for a Linux install
+CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
-PORT_FILE = os.path.join(HERE, "ui.port")
-COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
+PORT_FILE = os.path.join(STATE, "ui.port")
+COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
 APP_VERSION = "0.7.17"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
-UPDATES_DIR = os.path.join(HERE, "updates")
-NO_WINDOW = 0x08000000
+UPDATES_DIR = os.path.join(STATE, "updates")
+NO_WINDOW = hostos.NO_WINDOW
 TOKEN = secrets.token_urlsafe(18)
 
 
@@ -32,8 +36,13 @@ def cfg():
 
 def save_cfg(c):
     tmp = CONFIG + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(c, f, indent=2)
+    if hostos.LINUX:                              # may hold a key when there is no keyring: owner-only
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(c, f, indent=2)
+    else:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(c, f, indent=2)
     os.replace(tmp, CONFIG)
 
 
@@ -66,19 +75,28 @@ VT_KEY_RE = re.compile(r"[0-9a-fA-F]{64}")
 
 
 def set_secret(c, name, value):
-    """Keep a secret in config on this PC only: DPAPI-encrypted when possible. Empty string removes it."""
+    """Keep a secret in config on this PC only: DPAPI-encrypted when possible. Empty string removes it.
+    Linux: the desktop keyring (libsecret) when there is one, else config.json, which only its owner may read."""
     c.pop(name, None)
     c.pop(name + "_dpapi", None)
-    if value:
-        enc = _dpapi(value.encode(), True)
-        if enc:
-            c[name + "_dpapi"] = base64.b64encode(enc).decode()
-        else:
-            c[name] = value
+    c.pop(name + "_keyring", None)
+    if not value:
+        if hostos.LINUX:
+            hostos.keyring_clear(name)
+        return
+    enc = _dpapi(value.encode(), True)
+    if enc:
+        c[name + "_dpapi"] = base64.b64encode(enc).decode()
+    elif hostos.LINUX and hostos.keyring_set(name, value):
+        c[name + "_keyring"] = True
+    else:
+        c[name] = value
 
 
 def get_secret(name):
     c = cfg()
+    if c.get(name + "_keyring"):
+        return hostos.keyring_get(name) or ""
     if c.get(name + "_dpapi"):
         try:
             raw = _dpapi(base64.b64decode(c[name + "_dpapi"]), False)
@@ -89,7 +107,7 @@ def get_secret(name):
 
 
 def has_secret(c, name):
-    return bool(c.get(name + "_dpapi") or c.get(name))
+    return bool(c.get(name + "_dpapi") or c.get(name + "_keyring") or c.get(name))
 
 
 def set_github_token(c, tok):
@@ -107,7 +125,7 @@ def library_root():
     ar = (c.get("archive_root") or "").rstrip("\\/")
     if ar:
         return os.path.dirname(ar) if os.path.basename(ar).lower() in ("iso", "images", "original") else ar
-    return os.path.join(os.path.expanduser("~"), "Desktop", "iso_and_files")
+    return hostos.default_library()
 
 
 COPIES = ("original", "fixed", "patched", "files")
@@ -126,6 +144,8 @@ def copy_root(copy):
 
 
 def python_exe():
+    if hostos.LINUX:
+        return cfg().get("python") or sys.executable
     p = cfg().get("python") or sys.executable
     if p.lower().endswith("pythonw.exe"):
         p = p[:-5] + ".exe"
@@ -222,6 +242,8 @@ class DriveWatch(threading.Thread):
 
     @staticmethod
     def cd_drives():
+        if hostos.LINUX:
+            return hostos.linux_cd_drives()
         out = []
         mask = ctypes.windll.kernel32.GetLogicalDrives()
         for i in range(26):
@@ -232,6 +254,17 @@ class DriveWatch(threading.Thread):
         return out
 
     def probe(self, letter):
+        if hostos.LINUX:
+            v = hostos.linux_volume_info(letter)
+            if not v:
+                return {"ready": False, "label": "", "fs": "", "serial": "", "size": 0}
+            size = 0
+            try:
+                with open(letter, "rb") as f:
+                    size = f.seek(0, 2)
+            except OSError:
+                pass
+            return {"ready": True, "label": v["label"], "fs": v["filesystem"], "size": size, "serial": v["serial"]}
         name, fs = ctypes.create_unicode_buffer(261), ctypes.create_unicode_buffer(261)
         serial = ctypes.c_ulong()
         ok = ctypes.windll.kernel32.GetVolumeInformationW(letter + "\\", name, 261, ctypes.byref(serial),
@@ -244,10 +277,11 @@ class DriveWatch(threading.Thread):
                 "serial": f"{serial.value >> 16:04X}-{serial.value & 0xFFFF:04X}"}
 
     def run(self):
-        old = ctypes.windll.kernel32.SetErrorMode(1)   # no "insert a disk" pop-ups
+        if hostos.WINDOWS:
+            ctypes.windll.kernel32.SetErrorMode(1)   # no "insert a disk" pop-ups
         while True:
             c = cfg()
-            letter = c.get("drive", "D:")
+            letter = c.get("drive", hostos.default_drive())
             cds = self.cd_drives()
             if set(self.kinds) - set(cds):
                 self.kinds = {k: v for k, v in self.kinds.items() if k in cds}
@@ -296,6 +330,9 @@ def balloon_script(title, text):
 
 
 def notify_done(title, text):
+    if hostos.LINUX:
+        hostos.notify(title, text)
+        return
     if os.name != "nt":
         return
     try:
@@ -333,7 +370,8 @@ class Job:
                 penv.update({k: v for k, v in env.items() if v})
             self.proc = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                          stdin=subprocess.DEVNULL, creationflags=NO_WINDOW, env=penv,
-                                         encoding="utf-8", errors="replace", bufsize=1)
+                                         encoding="utf-8", errors="replace", bufsize=1,
+                                         start_new_session=not hostos.WINDOWS)
             keep_ident = self.info.get("identify") if action != "identify" else None
             self.info = {"action": action, "running": True, "started": time.time(), "ended": None,
                          "exit": None, "result": None, "identify": keep_ident, "meta": meta or {},
@@ -389,8 +427,11 @@ class Job:
             self.info["stopping"] = True
             self.log.append("< cancelled by user: stopping when the drive finishes its last read")
         try:
-            subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"],
-                           capture_output=True, creationflags=NO_WINDOW, timeout=10)
+            if hostos.WINDOWS:
+                subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"],
+                               capture_output=True, creationflags=NO_WINDOW, timeout=10)
+            else:                                    # the job runs in its own session: end its whole group
+                os.killpg(self.proc.pid, 15)
         except (OSError, subprocess.SubprocessError):
             pass
         return True
@@ -811,8 +852,11 @@ def play_op(d):
     iso = img[:-4] + ".iso" if img.endswith(".cue") else img
     if op == "mount":
         letter = mountplay.mount(img, music=bool(d.get("music")))
-        os.startfile(letter + "\\")
-        return True, f"Mounted as {letter}"
+        hostos.open_path(letter if hostos.LINUX else letter + "\\")
+        return True, (f"Mounted at {letter}" if hostos.LINUX else f"Mounted as {letter}")
+    if op == "unmount" and hostos.LINUX:
+        mountplay.unmount_all()
+        return True, "Unmounted"
     if op == "unmount":
         mountplay.unmount_all_wincdemu()
         for m in mountplay.mounted():
@@ -836,6 +880,14 @@ def play_op(d):
             mountplay.save_settings(lib, pkg, st)
         mountplay.launch_dosbox(lib, pkg, img, run if run and run != "D:\\" else None, title=pkg)
         return True, "DOSBox started"
+    if op == "windows_setup" and hostos.LINUX:
+        folder = mountplay.mount(iso)
+        prog = d.get("program") or (info["installers"] or [""])[0]
+        started = mountplay.run_with_wine(os.path.join(folder, prog)) if prog else False
+        if not started:
+            hostos.open_path(folder)
+        return True, f"Mounted at {folder}" + (f", started {prog} with Wine" if started else
+                                               (". Install Wine to run Windows setup programs" if prog else ""))
     if op == "windows_setup":
         letter = mountplay.mount(iso)
         prog = d.get("program") or (info["installers"] or [""])[0]
@@ -875,6 +927,9 @@ IMPORT_STATE = {"stage": None, "message": ""}
 
 def pick_file():
     """Windows' own Open dialog, in front of the app window. Returns a path or ''."""
+    if hostos.LINUX:
+        return hostos.pick_file_linux("Pick the downloaded game (.cue or .iso)", ["*.cue", "*.iso", "*.CUE", "*.ISO"],
+                                      start=os.path.join(os.path.expanduser("~"), "Downloads"))
     ps = ("Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}; "
           "$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Pick the downloaded game (.cue or .iso)'; "
           "$d.Filter = 'Disc images (*.cue;*.iso)|*.cue;*.iso|All files (*.*)|*.*'; "
@@ -935,6 +990,13 @@ def movies_root():
 
 def pick_path(folder=False, image=False):
     """Windows' Open dialog for a video file (or a picture), or the folder picker. Returns a path or ''."""
+    if hostos.LINUX:
+        if image:
+            return hostos.pick_file_linux("Pick the cover picture", ["*.jpg", "*.jpeg", "*.png", "*.webp"])
+        if folder:
+            return hostos.pick_file_linux("Pick the folder with the video", folder=True)
+        return hostos.pick_file_linux("Pick the video file", ["*.mpg", "*.mpeg", "*.vob", "*.dat", "*.avi", "*.mp4",
+                                                              "*.m4v", "*.mov", "*.mkv", "*.wmv", "*.webm", "*.ts"])
     if image:
         ps = ("Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}; "
               "$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Pick the cover picture'; "
@@ -1030,6 +1092,8 @@ def movie_op(d):
                 return True, {"cancelled": True}
         elif re.fullmatch(r"[A-Za-z]:", src):
             src += "\\"
+        elif hostos.LINUX and src.startswith("/dev/"):        # the DVD drive: scan where it is mounted
+            src = hostos.disc_root(src) or src
         r = movies.scan(src)
         MOVIE_SCANS.clear()
         MOVIE_SCANS[r["source"]] = r
@@ -1084,9 +1148,9 @@ def movie_op(d):
             f = os.path.join(dd, "movie", os.path.basename(str(d.get("file", ""))))
             if not os.path.isfile(f):
                 return False, "not found"
-            os.startfile(f)
+            hostos.open_path(f)
         else:
-            os.startfile(dd)
+            hostos.open_path(dd)
         return True, "ok"
     return False, "unknown"
 
@@ -1254,9 +1318,24 @@ def gh(path, accept="application/vnd.github+json", raw=False):
         raise RuntimeError(f"Could not reach GitHub ({getattr(e, 'reason', e)}).")
 
 
-def installer_asset(rel):
-    """The release's MSI (preferred) or, for older releases, the one-file PowerShell installer."""
+def package_kind(which=shutil.which):
+    """'deb' (Ubuntu, Debian, Mint), 'rpm' (Fedora, RHEL) or None, from the package tools on this computer."""
+    if which("dnf") or which("dnf5"):
+        return "rpm"
+    if which("apt-get") and which("dpkg"):
+        return "deb"
+    return None
+
+
+def installer_asset(rel, linux=None, kind=None):
+    """The release's MSI (preferred) or, for older releases, the one-file PowerShell installer. On Linux the
+    .deb or .rpm package for this system."""
     assets = rel.get("assets", [])
+    linux = hostos.LINUX if linux is None else linux
+    if linux:
+        kind = kind or package_kind()
+        pat = {"deb": r"cd-archive-station_[\w.]+_all\.deb", "rpm": r"cd-archive-station-[\w.]+-\d+\.noarch\.rpm"}.get(kind)
+        return next((a for a in assets if pat and re.fullmatch(pat, a.get("name", ""))), None)
     for pat in (r"CDArchiveStation-[\w.]+\.msi", r"Install-CDArchiveStation-[\w.]+\.ps1"):
         for a in assets:
             if re.fullmatch(pat, a.get("name", "")):
@@ -1306,6 +1385,8 @@ def install_update():
         inst = os.path.join(UPDATES_DIR, a["name"])
         with open(inst, "wb") as f:
             f.write(data)
+        if hostos.LINUX:
+            return _install_linux_package(inst, latest, got)
         pyw = python_exe()[:-4] + "w.exe"
         if not os.path.exists(pyw):
             pyw = python_exe()
@@ -1338,6 +1419,40 @@ def install_update():
         os._exit(0)
     except Exception as e:                              # noqa: BLE001  shown to the user
         UPDATE.update(stage="error", message=str(e))
+
+
+def linux_update_script(pkg, pid, kind):
+    """Shell script that waits for this app to close, installs the package (the system asks for the
+    password through pkexec), then starts the app again."""
+    q = lambda x: "'" + str(x).replace("'", "'\\''") + "'"
+    inst = (f"pkexec apt-get install -y --reinstall {q(pkg)}" if kind == "deb" else f"pkexec dnf install -y {q(pkg)}")
+    return ("#!/bin/sh\n"
+            f"while kill -0 {int(pid)} 2>/dev/null; do sleep 1; done\n"
+            f"{inst}\n"
+            "exec cd-archive-station\n")
+
+
+def _install_linux_package(inst, latest, got):
+    kind = "deb" if inst.endswith(".deb") else "rpm"
+    if not shutil.which("pkexec"):
+        hostos.open_path(UPDATES_DIR)
+        UPDATE.update(stage="error", message=f"Downloaded {os.path.basename(inst)} to {UPDATES_DIR}: open it with "
+                                             "your software installer (pkexec is missing, so the app can't install it).")
+        return
+    script = os.path.join(UPDATES_DIR, "run_update.sh")
+    with open(script, "w", encoding="utf-8") as f:
+        f.write(linux_update_script(inst, os.getpid(), kind))
+    os.chmod(script, 0o700)
+    UPDATE.update(stage="installing", message=f"Installing {latest}: enter your password when the system asks. "
+                                              "The window reopens by itself.", version=latest, sha256=got)
+    subprocess.Popen(["/bin/sh", script], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    time.sleep(4)
+    try:
+        os.remove(PORT_FILE)
+    except OSError:
+        pass
+    os._exit(0)
 
 
 # ---------------------------------------------------------------- HTTP
@@ -1381,6 +1496,8 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, open(f, "rb").read(), "image/" + ("jpeg" if ext == "jpg" else ext))
         if not self._auth():
             return self._send(403, {"error": "forbidden"})
+        if u.path == "/api/window":                     # a second launch asks whether a window is open
+            return self._send(200, {"seen": round(time.time() - LAST_PING[0], 1)})
         LAST_PING[0] = time.time()
         if u.path == "/api/state":
             return self._send(200, state())
@@ -1553,7 +1670,9 @@ class H(BaseHTTPRequestHandler):
             if not inside_roots(target) or not os.path.exists(target):
                 return self._send(400, {"ok": False})
             if os.path.isdir(target):
-                os.startfile(target)
+                hostos.open_path(target)
+            elif hostos.LINUX:
+                hostos.open_path(os.path.dirname(target))
             else:
                 subprocess.Popen(["explorer", "/select,", target], creationflags=NO_WINDOW)
             return self._send(200, {"ok": True})
@@ -1570,6 +1689,15 @@ def find_edge():
 
 
 def open_window(url):
+    if hostos.LINUX:
+        cmd = hostos.linux_window_command(url)
+        if cmd:
+            os.makedirs(hostos.window_profile_dir(cmd[0]), exist_ok=True) if "--app=" in " ".join(cmd) else None
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        else:
+            print(f"Open {url} in a web browser", flush=True)
+        return
     edge = find_edge()
     prof = window_profile()
     if edge:
@@ -1624,6 +1752,17 @@ def open_fresh_window(url):
     open_window(url)
 
 
+def window_open_elsewhere():
+    """Linux: whether the running copy's page asked it anything in the last 10 s (its window is open). There
+    is no window handle to look for, as Windows has."""
+    try:
+        port, token = open(PORT_FILE).read().split()
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/window", headers={"X-Token": token})
+        return json.loads(urllib.request.urlopen(req, timeout=2).read()).get("seen", 99) < 10
+    except Exception:                                    # noqa: BLE001
+        return False
+
+
 def already_running():
     """The URL of the copy that is already serving, or None."""
     try:
@@ -1644,6 +1783,8 @@ def first_copy():
     Windows session and both the new and the classic window (CDArchiveStation.ps1 takes the same one);
     Local\\CDArchiveStation.UI is what 0.6.8 to 0.7.4 took, so an older copy still counts."""
     global _MUTEX
+    if hostos.LINUX:
+        return hostos.take_single_instance_lock()
     if os.name != "nt":
         return True
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -1675,6 +1816,11 @@ def other_copy_process():
 
 def refuse_second_copy():
     """The owner's rule: a second launch does not load. Say so, then point at the open window."""
+    if hostos.LINUX:
+        hostos.error_box("CD Archive Station is already running",
+                         "CD Archive Station is already running on this computer.\n\nOnly one copy can run at a time, "
+                         "so this one will not start. Use the window that is already open.")
+        return
     try:
         ctypes.WinDLL("user32").MessageBoxW(
             None, "CD Archive Station is already running on this PC.\n\nOnly one copy can run at a time, "
@@ -1712,6 +1858,8 @@ def find_app_window():
 def show_existing(url):
     """Second launch: bring the open window to the front, or open one if it was closed (the first copy
     keeps serving for a minute after the window closes, and while a job or a share runs)."""
+    if hostos.LINUX:
+        return
     hwnd = find_app_window()
     if not hwnd:
         if url:
@@ -1749,7 +1897,8 @@ def main():
         # minute, or while a job or a share runs), reopening its window is not a second copy.
         url = already_running()
         if not no_window:
-            if url and not find_app_window():
+            open_already = window_open_elsewhere() if hostos.LINUX else bool(find_app_window())
+            if url and not open_already:
                 open_window(url)
             else:
                 refuse_second_copy()

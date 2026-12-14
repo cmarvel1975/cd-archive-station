@@ -18,9 +18,16 @@ class KeepAwakeTests(unittest.TestCase):
             self.assertTrue(cdarchive.keep_awake())
         self.assertEqual(calls, [0x80000000 | 0x00000001])
 
-    def test_harmless_off_windows(self):
-        with patch.object(cdarchive, "_kernel32", lambda: None):
+    def test_harmless_without_windows_or_linux(self):
+        with patch.object(cdarchive, "_kernel32", lambda: None), patch.object(cdarchive.hostos, "LINUX", False):
             self.assertFalse(cdarchive.keep_awake())
+
+    def test_linux_holds_a_systemd_sleep_lock(self):
+        calls = []
+        with patch.object(cdarchive, "_kernel32", lambda: None), patch.object(cdarchive.hostos, "LINUX", True), \
+                patch.object(cdarchive.hostos, "inhibit_sleep", lambda why="": calls.append(why) or True):
+            self.assertTrue(cdarchive.keep_awake())
+        self.assertEqual(len(calls), 1)
 
     def test_disc_commands_keep_awake(self):
         for c in ("image", "standard", "deep", "salvage", "fill", "repair"):

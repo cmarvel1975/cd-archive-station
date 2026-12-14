@@ -626,9 +626,9 @@ class DataReader:
         log("trim_done", stretches=len(self.damaged), left=left)
 
     def _settle(self, e):
-        """After a command timeout (Windows error 121) the drive keeps retrying for a while: wait until it
-        answers again, so the next command is not refused too."""
-        if "error 121" not in str(e):
+        """After a command timeout (Windows error 121; on Linux the host reports a timeout) the drive keeps
+        retrying for a while: wait until it answers again, so the next command is not refused too."""
+        if "error 121" not in str(e) and "did not answer in time" not in str(e):
             return
         t0 = time.time()
         while time.time() - t0 < 45:

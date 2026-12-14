@@ -25,9 +25,40 @@ import urllib.request
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TOOLS = os.path.join(HERE, "tools")
+sys.path.insert(0, HERE)
+import hostos  # noqa: E402
+
+TOOLS = os.path.join(hostos.STATE, "tools")
 UA = {"User-Agent": "CDArchiveStation"}
-NO_WINDOW = 0x08000000
+NO_WINDOW = hostos.NO_WINDOW
+
+# Linux: the distribution's own packages (signed by Ubuntu / Fedora) instead of downloads.
+LINUX_PACKAGES = {"7z": ("7zip", "7zip"), "dosbox": ("dosbox", "dosbox-staging"), "ffmpeg": ("ffmpeg", "ffmpeg-free"),
+                  "wine": ("wine", "wine"), "clamscan": ("clamav", "clamav")}
+
+
+def system_tool(*names):
+    """First of names found on PATH (Linux), or None."""
+    for n in names:
+        p = shutil.which(n)
+        if p:
+            return p
+    return None
+
+
+def install_hint(tool):
+    """'sudo apt install 7zip' on Ubuntu, 'sudo dnf install 7zip' on Fedora."""
+    deb, rpm = LINUX_PACKAGES.get(tool, (tool, tool))
+    if shutil.which("dnf") or shutil.which("dnf5"):
+        return f"sudo dnf install {rpm}"
+    return f"sudo apt install {deb}"
+
+
+def _need(tool, *names):
+    p = system_tool(*(names or (tool,)))
+    if not p:
+        raise RuntimeError(f"{tool} is not installed. Install it with: {install_hint(tool)}")
+    return p
 
 SEVENZIP = {"tag": "26.06", "repo": "ip7z/7zip",
             "sevenzr": ("7zr.exe", "e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc"),
@@ -54,7 +85,9 @@ def _check(data, want, what):
 
 
 def sevenzip():
-    """Path to 7z.exe (full 7-Zip with all formats), downloading it on first use."""
+    """Path to 7z.exe (full 7-Zip with all formats), downloading it on first use. Linux: the system's 7z."""
+    if hostos.LINUX:
+        return _need("7z", "7z", "7zz", "7za")
     exe = os.path.join(TOOLS, "7zip", "7z.exe")
     if os.path.exists(exe):
         return exe
@@ -102,7 +135,10 @@ def extract_archive(path, dest):
 
 
 def dosbox():
-    """Path to dosbox.exe (DOSBox Staging, portable), downloading the newest release on first use."""
+    """Path to dosbox.exe (DOSBox Staging, portable), downloading the newest release on first use.
+    Linux: the system's DOSBox (Staging on Fedora, DOSBox on Ubuntu; both read the same settings)."""
+    if hostos.LINUX:
+        return _need("dosbox", "dosbox", "dosbox-staging")
     root = os.path.join(TOOLS, "dosbox")
     for dp, _, fs in os.walk(root):
         for f in fs:
@@ -141,15 +177,19 @@ def _authenticode_ok(path, subject):
 def cloudflared():
     """Path to cloudflared.exe, downloading the newest official release on first use.
 
-    Checked twice: GitHub's published SHA-256 for the file, and Cloudflare's code signature."""
+    Checked twice: GitHub's published SHA-256 for the file, and Cloudflare's code signature. Linux: an installed
+    cloudflared, else Cloudflare's Linux build from the same release, checked against GitHub's SHA-256."""
+    if hostos.LINUX and system_tool("cloudflared"):
+        return system_tool("cloudflared")
     root = os.path.join(TOOLS, "cloudflared")
-    exe = os.path.join(root, "cloudflared.exe")
+    exe = os.path.join(root, "cloudflared" if hostos.LINUX else "cloudflared.exe")
     if os.path.exists(exe):
         return exe
     rel = json.loads(_get(f"https://api.github.com/repos/{CLOUDFLARED_REPO}/releases/latest", 30))
-    asset = next((a for a in rel.get("assets", []) if a["name"] == "cloudflared-windows-amd64.exe"), None)
+    want_name = cloudflared_asset_name()
+    asset = next((a for a in rel.get("assets", []) if a["name"] == want_name), None)
     if not asset:
-        raise RuntimeError("no Windows download in the newest cloudflared release")
+        raise RuntimeError(f"no {want_name} download in the newest cloudflared release")
     want = str(asset.get("digest") or "").replace("sha256:", "")
     if not want:
         raise RuntimeError("GitHub published no checksum for cloudflared; not installing an unchecked download")
@@ -159,7 +199,9 @@ def cloudflared():
     tmp = exe + ".download"
     with open(tmp, "wb") as f:
         f.write(data)
-    if not _authenticode_ok(tmp, "Cloudflare"):
+    if hostos.LINUX:
+        os.chmod(tmp, 0o755)
+    elif not _authenticode_ok(tmp, "Cloudflare"):
         os.remove(tmp)
         raise RuntimeError("cloudflared is not signed by Cloudflare; not installing it")
     os.replace(tmp, exe)
@@ -168,10 +210,21 @@ def cloudflared():
     return exe
 
 
+def cloudflared_asset_name(machine=None):
+    import platform
+    if not hostos.LINUX:
+        return "cloudflared-windows-amd64.exe"
+    m = (machine or platform.machine()).lower()
+    return {"x86_64": "cloudflared-linux-amd64", "amd64": "cloudflared-linux-amd64", "aarch64": "cloudflared-linux-arm64",
+            "arm64": "cloudflared-linux-arm64"}.get(m, "cloudflared-linux-amd64")
+
+
 def ffmpeg(log=print):
     """Path to ffmpeg.exe (ffprobe.exe sits next to it), downloading on first use: the newest release
     branch of the FFmpeg builds ffmpeg.org links for Windows (GPL, shared DLLs: ~90 MB), checked against
-    GitHub's published SHA-256."""
+    GitHub's published SHA-256. Linux: the system's ffmpeg."""
+    if hostos.LINUX:
+        return _need("ffmpeg")
     root = os.path.join(TOOLS, "ffmpeg")
     exe = os.path.join(root, "bin", "ffmpeg.exe")
     if os.path.exists(exe) and os.path.exists(os.path.join(root, "bin", "ffprobe.exe")):
@@ -215,11 +268,15 @@ def ffmpeg(log=print):
 
 
 def ffprobe():
+    if hostos.LINUX:
+        return system_tool("ffprobe")
     p = os.path.join(TOOLS, "ffmpeg", "bin", "ffprobe.exe")
     return p if os.path.exists(p) else None
 
 
 def wincdemu_batchmnt():
+    if not hostos.WINDOWS:
+        return None
     for base in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", "")):
         for n in ("batchmnt64.exe", "batchmnt.exe"):
             p = os.path.join(base, "WinCDEmu", n)
@@ -257,6 +314,8 @@ def directplay_ok():
 
 
 def helpers_status():
+    if not hostos.WINDOWS:
+        return {}
     return {"wincdemu": bool(wincdemu_batchmnt()), "directx": directx9_ok(), "directplay": directplay_ok()}
 
 
@@ -337,6 +396,11 @@ def install_wincdemu():
 def status():
     def has(p):
         return bool(p and os.path.exists(p))
+    if hostos.LINUX:
+        return {"sevenzip": bool(system_tool("7z", "7zz", "7za")), "dosbox": bool(system_tool("dosbox", "dosbox-staging")),
+                "cloudflared": bool(system_tool("cloudflared")) or has(os.path.join(TOOLS, "cloudflared", "cloudflared")),
+                "ffmpeg": bool(system_tool("ffmpeg")), "wine": bool(system_tool("wine")), "linux": True,
+                "hints": {k: install_hint(k) for k in ("7z", "dosbox", "ffmpeg", "wine")}}
     db = None
     for dp, _, fs in os.walk(os.path.join(TOOLS, "dosbox")):
         if "dosbox.exe" in [f.lower() for f in fs]:
