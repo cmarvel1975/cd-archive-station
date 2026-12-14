@@ -328,6 +328,7 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         logf.flush()
         log(m)
     L(f"CD Archive Station {app_version}: movie backup of {scan_result['source']} ({scan_result['kind']}) as {title} disc {disc}")
+    original_complete = False
     try:
         if scan_result["kind"] == "dvd":
             status("Checking the disc…", 0)
@@ -360,6 +361,7 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
             bad += copy_file(f, target, prog, L)
             copied[f] = target
         L(f"original: {len(files)} file(s), {total} bytes, {bad} unreadable sector(s)")
+        original_complete = True
         # 2. encode each item from the copy (the disc can come out of the drive now)
         mdir = os.path.join(dest, "movie")
         os.makedirs(mdir, exist_ok=True)
@@ -385,9 +387,6 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
             outs.append({"file": name, "source": it["name"], "seconds": probe(out), "bytes": _size(out)})
         for t in tmp:
             os.remove(t)
-        if not keep_original:
-            shutil.rmtree(orig, ignore_errors=True)
-            L("original not kept (asked)")
         # 3. hash list + movie.json
         status("Writing the hash list…", 0.97)
         hl = []
@@ -403,7 +402,7 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
             f.write("\n".join(hl) + "\n")
         meta = {"title": title, "package": package, "disc": disc, "kind": scan_result["kind"],
                 "source": scan_result["source"], "label": scan_result["label"], "movies": outs,
-                "original_kept": keep_original, "unreadable_sectors": bad, "quality": quality,
+                "original_kept": True, "unreadable_sectors": bad, "quality": quality,
                 "created": datetime.datetime.now().isoformat(timespec="seconds"), "app_version": app_version}
         with open(os.path.join(dest, "movie.json"), "w", encoding="utf-8") as f:
             json.dump(meta, f, indent=1)
@@ -413,11 +412,24 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
     except Exception as e:
         L("FAILED: " + str(e))
         if not os.path.exists(os.path.join(dest, "movie.json")):
-            shutil.rmtree(dest, ignore_errors=True)      # no half-finished disc folders in the library
-            try:
-                os.rmdir(os.path.dirname(dest))
-            except OSError:
-                pass
+            if original_complete:
+                # The exact source copy is the archive of record. Discard only derived/intermediate
+                # encodes so a failed conversion can be retried without rereading the physical disc.
+                shutil.rmtree(os.path.join(dest, "movie"), ignore_errors=True)
+                for dp, _, fs in os.walk(orig):
+                    for name in fs:
+                        if name.endswith(".mpg.tmp"):
+                            try:
+                                os.remove(os.path.join(dp, name))
+                            except OSError:
+                                pass
+                L("Original disc files retained; retry encoding from the saved original copy.")
+            else:
+                shutil.rmtree(dest, ignore_errors=True)  # incomplete original copy is not a valid archive
+                try:
+                    os.rmdir(os.path.dirname(dest))
+                except OSError:
+                    pass
         raise
     finally:
         logf.close()
