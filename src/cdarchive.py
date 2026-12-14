@@ -24,7 +24,7 @@ ROOT = _cfg.get("archive_root", r"C:\Users\chris\Desktop\game_iso_old")
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.5.2"
+APP_VERSION = "0.5.3"
 # readable files are copied here when a disc cannot be imaged cleanly (images stay in ROOT)
 FILES_ROOT = _cfg.get("files_root") or (os.path.join(os.path.dirname(ROOT.rstrip("\\/")), "files")
                                         if os.path.basename(ROOT.rstrip("\\/")).lower() in ("iso", "images")

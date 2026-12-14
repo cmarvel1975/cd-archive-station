@@ -5,6 +5,16 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.5.3] - 2026-12-14
+
+### Added
+- 📦 **MSI installer** `CDArchiveStation-<version>.msi`: per-user, no administrator rights. Installs to `%USERPROFILE%\cdarchive` (or `INSTALLDIR=...`), adds Desktop + Start menu shortcuts. The first start runs `setup.ps1` in a window (Python check, redumper download with SHA-256 check, `config.json`, redump.org database). Upgrades replace older versions; settings, token and archive are never touched, also not by uninstall.
+- 🚀 Release workflow builds the MSI (and the one-file PowerShell installer as a fallback) and publishes both on every version bump.
+
+### Changed
+- ⬆️ In-app updater installs the MSI (`msiexec /passive`), falling back to the PowerShell installer for releases without one.
+- 🌐 Repository is public: update checks need **no token**. The token in Settings is now optional (private repos, higher rate limit).
+
 ## [0.5.2] - 2026-12-14
 
 ### Added

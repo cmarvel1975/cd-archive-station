@@ -7,7 +7,8 @@ text = open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8").read()
 m = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.S | re.M)
 body = m.group(1).strip() if m else f"CD Archive Station {version}"
 print(body + "\n\n### Install or update\n"
-      f"Download `Install-CDArchiveStation-{version}.ps1` and run:\n\n"
+      f"Download **`CDArchiveStation-{version}.msi`** and double-click it (no administrator rights needed).\n\n"
+      f"If the MSI can't be used, run the fallback installer instead:\n\n"
       "```powershell\n"
       f"powershell -ExecutionPolicy Bypass -File .\\Install-CDArchiveStation-{version}.ps1\n"
-      "```\n\nFrom 0.5.2 on, **Settings → Updates → Check for updates** in the app does this for you.")
+      "```\n\nAlready installed? **Settings → Updates → Check for updates** in the app does this for you.")

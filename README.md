@@ -4,7 +4,7 @@
 
 **Bit-perfect, verified archiving of PC game and software CDs, one package at a time.**
 
-![version](https://img.shields.io/badge/version-0.5.2-4F8CFF) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E)
+![version](https://img.shields.io/badge/version-0.5.3-4F8CFF) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E)
 
 </div>
 
@@ -99,7 +99,7 @@ See [ROADMAP.md](ROADMAP.md).
 
 ```mermaid
 flowchart LR
-  A[Settings: paste GitHub token] --> B[Check for updates]
+  A[Settings → Updates] --> B[Check for updates]
   B -->|newer release| C[Download installer]
   C --> D{SHA-256 matches GitHub?}
   D -->|no| X[Stop, nothing changed]
@@ -108,10 +108,21 @@ flowchart LR
 ```
 
 > [!TIP]
-> Use a **fine-grained** token limited to this repository with **Contents: Read only**. Remove it any time in Settings.
+> No token is needed while the repository is public. For a private fork, add a **fine-grained** token with **Contents: Read only** in Settings.
 
 | Step | Where |
 |---|---|
-| Build the installer | `python tools/build_installer.py` → `dist/Install-CDArchiveStation-<version>.ps1` |
+| Build the MSI | `python tools/build_msi.py` (needs `wixl` from msitools) → `dist/CDArchiveStation-<version>.msi` |
+| Build the fallback installer | `python tools/build_installer.py` → `dist/Install-CDArchiveStation-<version>.ps1` |
 | Release text | `python tools/release_notes.py <version>` |
-| Publish | GitHub → Releases → tag `v<version>`, attach the installer |
+| Publish | Automatic: bump `VERSION` on `main` and the **Release** workflow publishes `v<version>` with both files |
+
+## 📥 Install
+
+1. Download `CDArchiveStation-<version>.msi` from the latest release.
+2. Double-click it. No administrator rights are needed.
+3. Start **CD Archive Station** from the Desktop or Start menu. The first start runs a short setup in a window (it may download Python and redumper).
+4. **Settings → Updates → Check for updates** keeps it current. No token is needed.
+
+> [!NOTE]
+> Silent install for another folder: `msiexec /i CDArchiveStation-<version>.msi /passive INSTALLDIR="D:\cdarchive"`

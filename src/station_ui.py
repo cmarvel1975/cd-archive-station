@@ -16,8 +16,8 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.5.2"
-UPDATE_REPO = "cmarvel1975/cd-archive-station"          # private repo; releases carry the installer
+APP_VERSION = "0.5.3"
+UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
 TOKEN = secrets.token_urlsafe(18)
@@ -374,14 +374,14 @@ def vtuple(v):
 
 
 def gh(path, accept="application/vnd.github+json", raw=False):
-    """GitHub API call with the token from Settings. Raises RuntimeError with a plain-English reason."""
+    """GitHub API call. The token from Settings is optional (public repo); it raises the rate limit and
+    allows a private repo. Raises RuntimeError with a plain-English reason."""
     tok = github_token()
-    if not tok:
-        raise RuntimeError("Add your GitHub token in Settings first.")
     repo = cfg().get("update_repo") or UPDATE_REPO
-    req = urllib.request.Request(f"https://api.github.com/repos/{repo}{path}", headers={
-        "Authorization": f"Bearer {tok}", "Accept": accept, "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": f"CDArchiveStation/{APP_VERSION}"})
+    headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": f"CDArchiveStation/{APP_VERSION}"}
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}{path}", headers=headers)
     opener = urllib.request.build_opener(_NoRedirect) if raw else urllib.request.build_opener()
     try:
         r = opener.open(req, timeout=20)
@@ -390,18 +390,24 @@ def gh(path, accept="application/vnd.github+json", raw=False):
         if raw and e.code in (301, 302, 303, 307, 308):
             return e.headers.get("Location")          # signed download link; fetched without the token
         if e.code == 401:
-            raise RuntimeError("GitHub rejected the token (expired or mistyped). Paste a new one in Settings.")
+            raise RuntimeError("GitHub rejected the token (expired or mistyped). Paste a new one in Settings, or remove it.")
+        if e.code == 403 and e.headers.get("X-RateLimit-Remaining") == "0":
+            raise RuntimeError("GitHub's hourly limit for update checks was reached. Try again later, or add a token in Settings.")
         if e.code in (403, 404):
-            raise NotFound(f"No access to {repo}. The token needs Contents: Read on that repository.")
+            raise NotFound(f"Can't see {repo}." + (" The token needs Contents: Read on it." if tok else
+                                                   " If the repository is private, add a token in Settings."))
         raise RuntimeError(f"GitHub answered HTTP {e.code}.")
     except (urllib.error.URLError, OSError) as e:
         raise RuntimeError(f"Could not reach GitHub ({getattr(e, 'reason', e)}).")
 
 
 def installer_asset(rel):
-    for a in rel.get("assets", []):
-        if re.fullmatch(r"Install-CDArchiveStation-[\w.]+\.ps1", a.get("name", "")):
-            return a
+    """The release's MSI (preferred) or, for older releases, the one-file PowerShell installer."""
+    assets = rel.get("assets", [])
+    for pat in (r"CDArchiveStation-[\w.]+\.msi", r"Install-CDArchiveStation-[\w.]+\.ps1"):
+        for a in assets:
+            if re.fullmatch(pat, a.get("name", "")):
+                return a
     return None
 
 
@@ -452,12 +458,16 @@ def install_update():
             pyw = python_exe()
         log = os.path.join(UPDATES_DIR, "update.log")
         cmd = os.path.join(UPDATES_DIR, "run_update.cmd")
+        if inst.lower().endswith(".msi"):
+            run = f"msiexec /i \"{inst}\" /passive /norestart INSTALLDIR=\"{HERE}\" /l*v \"{log}\""
+        else:
+            run = (f"powershell -NoProfile -ExecutionPolicy Bypass -File \"{inst}\" -InstallDir \"{HERE}\" "
+                   f"-NoShortcuts -SkipRedumpDb > \"{log}\" 2>&1")
+        pid = os.getpid()
         with open(cmd, "w", encoding="ascii", errors="replace") as f:
             f.write("@echo off\r\n"
-                    f":wait\r\ntasklist /FI \"PID eq {os.getpid()}\" | find \"{os.getpid()}\" >nul && "
-                    "(timeout /t 1 /nobreak >nul & goto wait)\r\n"
-                    f"powershell -NoProfile -ExecutionPolicy Bypass -File \"{inst}\" -InstallDir \"{HERE}\" "
-                    f"-NoShortcuts -SkipRedumpDb > \"{log}\" 2>&1\r\n"
+                    f":wait\r\ntasklist /FI \"PID eq {pid}\" | find \"{pid}\" >nul && (timeout /t 1 /nobreak >nul & goto wait)\r\n"
+                    f"{run}\r\n"
                     f"start \"\" \"{pyw}\" \"{os.path.join(HERE, 'station_ui.py')}\"\r\n")
         UPDATE.update(stage="installing", message=f"Installing {latest}. The window reopens by itself in about a minute.",
                       version=latest, sha256=got)
