@@ -24,12 +24,21 @@ class DoneNoticeTests(unittest.TestCase):
         self.assertIn("'Bob''s game'", cmd)
         self.assertNotIn("Bob's game'", cmd.replace("Bob''s", ""))
 
-    def test_notify_runs_only_on_windows(self):
+    def test_no_notice_on_other_systems(self):
         ran = []
-        with patch.object(station_ui.os, "name", "posix"), patch.object(station_ui.subprocess, "Popen", lambda *a, **k: ran.append(a)):
+        with patch.object(station_ui.os, "name", "posix"), patch.object(station_ui.hostos, "LINUX", False), \
+                patch.object(station_ui.subprocess, "Popen", lambda *a, **k: ran.append(a)):
             station_ui.notify_done("x", "y")
         self.assertEqual(ran, [])
 
+    def test_linux_uses_notify_send(self):
+        ran = []
+        with patch.object(station_ui.hostos, "LINUX", True), \
+                patch.object(station_ui.hostos.shutil, "which", lambda n: "/usr/bin/" + n), \
+                patch.object(station_ui.hostos.subprocess, "Popen", lambda *a, **k: ran.append(a[0])):
+            station_ui.notify_done("Disc finished", "Mafia disc 1 is verified")
+        self.assertEqual(ran[0][0], "/usr/bin/notify-send")
+        self.assertEqual(ran[0][-2:], ["Disc finished", "Mafia disc 1 is verified"])
 
 if __name__ == "__main__":
     unittest.main()
