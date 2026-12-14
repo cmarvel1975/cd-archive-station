@@ -759,34 +759,67 @@ def movie_op(d):
 
 # ---------------------------------------------------------------- library sharing (share.py)
 def share_catalogue():
-    """The library as the guest page sees it (folders stay on this side; guests only get names and sizes)."""
+    """Expose only finished, verified packages and complete movie MP4 outputs to guests."""
     out = []
     for p in library():
+        if package_state(library_root(), p["package"]) != "COMPLETE":
+            continue
         nums = {int(r["disc_number"]) for r in p["discs"] if str(r.get("disc_number", "")).isdigit()}
         for c in COPIES:
             try:
                 nums |= {int(n[5:]) for n in os.listdir(os.path.join(copy_root(c), p["package"]))
-                         if re.fullmatch(r"Disc_\d+", n)}
+                         if re.fullmatch(r"Disc_\\d+", n)}
             except OSError:
                 pass
         discs = []
         for n in sorted(nums):
             info = disc_info(p["package"], n)
-            if not info["copies"]:
+            status = info.get("status")
+            if status not in ("VERIFIED", "REPAIRED"):
                 continue
             row = next((r for r in p["discs"] if str(r.get("disc_number")) == str(n)), {})
-            discs.append({"disc": n, "status": row.get("verification_status") or info.get("status"),
-                          "verdict": info.get("verdict"), "redump": row.get("redump"),
-                          "copies": {c: v["dir"] for c, v in info["copies"].items()},
-                          "sizes": {c: v["size"] for c, v in info["copies"].items()}})
+            copies = {}
+            sizes = {}
+            for c, v in info["copies"].items():
+                if c == "files" and not str(row.get("files_copy", "")).startswith("all files complete"):
+                    continue
+                if c not in ("original", "fixed", "patched", "files") or v.get("size", 0) <= 0:
+                    continue
+                copies[c] = v["dir"]
+                sizes[c] = v["size"]
+            if not copies:
+                continue
+            discs.append({"disc": n, "status": status, "verdict": info.get("verdict"),
+                          "redump": row.get("redump"), "copies": copies, "sizes": sizes})
         if discs:
-            out.append({"package": p["package"], "title": (p["title"] if p["title"] and p["title"] != p["package"] else p["package"].replace("_", " ")), "discs": discs})
+            out.append({"package": p["package"],
+                        "title": p["title"] if p["title"] and p["title"] != p["package"] else p["package"].replace("_", " "),
+                        "discs": discs})
     import movies
-    for p in movies.library(movies_root()):          # movies: package names get a prefix so they never mix with games
-        discs = [{"disc": x["disc"], "status": "MOVIE", "verdict": None, "redump": None,
-                  "copies": {c: x[c + "_dir"] for c in ("movie", "original") if x[c + "_dir"]},
-                  "sizes": {c: x["sizes"][c] for c in ("movie", "original") if x[c + "_dir"]}} for x in p["discs"]]
-        out.append({"package": "movies/" + p["package"], "title": p["title"], "kind": "movie", "discs": discs})
+    for p in movies.library(movies_root()):
+        discs = []
+        for x in p["discs"]:
+            meta = x.get("meta") or {}
+            movie_files = meta.get("movies") or []
+            if not movie_files or not x.get("movie_dir"):
+                continue
+            complete = all(
+                isinstance(item.get("file"), str)
+                and os.path.isfile(os.path.join(x["movie_dir"], os.path.basename(item["file"])))
+                and os.path.getsize(os.path.join(x["movie_dir"], os.path.basename(item["file"]))) > 0
+                for item in movie_files
+            )
+            if not complete:
+                continue
+            movie_size = x["sizes"].get("movie", 0)
+            if movie_size <= 0:
+                continue
+            discs.append({"disc": x["disc"], "status": "COMPLETED", "verdict": "Movie MP4 ready",
+                          "redump": None, "copies": {"movie": x["movie_dir"]},
+                          "sizes": {"movie": movie_size}})
+        if discs:
+            out.append({"package": "movies/" + p["package"], "title": p["title"],
+                        "kind": "movie", "discs": discs})
     return out
 
 
