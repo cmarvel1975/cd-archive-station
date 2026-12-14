@@ -5,6 +5,16 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.6.8] - 2026-12-14
+
+### Fixed
+- 📦 The MSI setup window failed on new installs with **error 2343**: the folder page opened before Windows Installer had worked out the folders, so the boxes were empty and Install stopped. The page now opens after that step, and the build refuses an MSI with the page in the wrong place.
+- 📦 The **Browse...** buttons in the setup window failed with error 2834 (broken tab order). Fixed; the build checks the tab order too.
+- 📦 New installs go to `%USERPROFILE%\cdarchive` as documented (before, the MSI fell back to a `cdarchive` folder on the root of the biggest drive). Existing installs keep their folder.
+
+### Changed
+- 🪟 Only one copy runs at a time. Starting the app again brings the open window to the front (or reopens the window while a job or a share is still running) instead of starting a second copy.
+
 ## [0.6.7] - 2026-12-14
 
 ### Fixed

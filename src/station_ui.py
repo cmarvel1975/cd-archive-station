@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.6.7"
+APP_VERSION = "0.6.8"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -1060,10 +1060,9 @@ def open_window(url):
 
 
 def already_running():
-    """Single instance: if a server is up, just open another window on it."""
+    """The URL of the copy that is already serving, or None."""
     try:
         port, token = open(PORT_FILE).read().split()
-        import urllib.request
         req = urllib.request.Request(f"http://127.0.0.1:{port}/api/state", headers={"X-Token": token})
         urllib.request.urlopen(req, timeout=2).read()
         return f"http://127.0.0.1:{port}/?t={token}"
@@ -1071,12 +1070,79 @@ def already_running():
         return None
 
 
+_MUTEX = None
+
+
+def first_copy():
+    """Only one copy runs at a time. A named mutex (per Windows session) closes the gap where two quick
+    double-clicks both find no ui.port yet; Windows frees it when the process ends, even after a crash."""
+    global _MUTEX
+    if os.name != "nt":
+        return True
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = ctypes.c_void_p
+    k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+    _MUTEX = k32.CreateMutexW(None, False, "Local\\CDArchiveStation.UI")
+    return not (_MUTEX and ctypes.get_last_error() == 183)       # 183 = ERROR_ALREADY_EXISTS
+
+
+def find_app_window():
+    """The open CD Archive Station window (an Edge app window titled like the page), or None."""
+    if os.name != "nt":
+        return None
+    from ctypes import wintypes
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+    found = []
+    proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def visit(hwnd, _):
+        if u32.IsWindowVisible(hwnd):
+            n = u32.GetWindowTextLengthW(hwnd)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                u32.GetWindowTextW(hwnd, buf, n + 1)
+                cls = ctypes.create_unicode_buffer(64)
+                u32.GetClassNameW(hwnd, cls, 64)
+                if buf.value.startswith("CD Archive Station") and cls.value.startswith("Chrome_WidgetWin"):
+                    found.append(hwnd)
+                    return False
+        return True
+    u32.EnumWindows(proto(visit), 0)
+    return found[0] if found else None
+
+
+def show_existing(url):
+    """Second launch: bring the open window to the front, or open one if it was closed (the first copy
+    keeps serving for a minute after the window closes, and while a job or a share runs)."""
+    hwnd = find_app_window()
+    if not hwnd:
+        if url:
+            open_window(url)
+        return
+    u32 = ctypes.WinDLL("user32")
+    if u32.IsIconic(hwnd):
+        u32.ShowWindow(hwnd, 9)          # SW_RESTORE
+    u32.SetForegroundWindow(hwnd)
+
+
 def main():
     no_window = "--no-window" in sys.argv
-    url = already_running()
+    url = None
+    if not first_copy():
+        for _ in range(40):              # the first copy may still be starting: wait for its ui.port
+            url = already_running()
+            if url:
+                break
+            time.sleep(0.5)
+        if not url:
+            if not no_window:
+                show_existing("")
+            return                       # never start a second server next to a live one
+    else:
+        url = already_running()          # a copy started before 0.6.8 (no mutex)
     if url:
         if not no_window:
-            open_window(url)
+            show_existing(url)
         print(url)
         return
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
