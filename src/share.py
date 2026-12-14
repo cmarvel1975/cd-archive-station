@@ -27,8 +27,9 @@ import json
 import os
 import re
 import secrets
+import struct
 import subprocess
-import zipfile
+import zlib
 import threading
 import time
 import urllib.parse
@@ -102,18 +103,115 @@ def code_hash(c):
 PRIVATE_SUFFIXES = (".log", ".hashes.txt", "read_report.md", "read_log.jsonl", "read_result.json", ".part.mp4", ".mpg.tmp")
 
 
-class _Sink:
-    """Write-only wrapper around the socket so zipfile streams (data descriptors, no seeking)."""
-    def __init__(self, w):
-        self.w, self.n = w, 0
+# ---------------------------------------------------------------------- resumable ZIP (segmented downloads)
+ZIP64_LIMIT = 0xFFFFFFFF
 
-    def write(self, b):
-        self.w.write(b)
-        self.n += len(b)
-        return len(b)
 
-    def flush(self):
-        self.w.flush()
+def _dos_time(ts):
+    t = time.localtime(max(ts, 315532800))                # ZIP dates start in 1980
+    return ((t.tm_hour << 11) | (t.tm_min << 5) | (t.tm_sec // 2)), (((t.tm_year - 1980) << 9) | (t.tm_mon << 5) | t.tm_mday)
+
+
+def file_crc(path, cache=None, progress=None):
+    """CRC-32 of a file, remembered by (path, size, mtime) so a second download doesn't read it again."""
+    st = os.stat(path)
+    key = (path, st.st_size, st.st_mtime_ns)
+    if cache is not None and key in cache:
+        return cache[key]
+    c = 0
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(4 << 20), b""):
+            c = zlib.crc32(b, c)
+            if progress:
+                progress(len(b))
+    c &= 0xFFFFFFFF
+    if cache is not None:
+        cache[key] = c
+    return c
+
+
+def zip_layout(entries, limit=ZIP64_LIMIT):
+    """A stored (uncompressed) ZIP described as parts, so any byte range of it can be served without building
+    it: [('b', bytes) | ('f', path, size)]. entries: [(name in zip, full path, size, crc, mtime)].
+    The same files always give the same bytes, which is what lets a paused download continue. Large files
+    and archives over 4 GB use ZIP64."""
+    parts, central, off = [], [], 0
+    for name, full, size, crc, mtime in entries:
+        nb = name.encode("utf-8")
+        tm, dt = _dos_time(mtime)
+        big = size >= limit
+        ver = 45 if big else 20
+        extra = struct.pack("<HHQQ", 1, 16, size, size) if big else b""
+        sz = 0xFFFFFFFF if big else size
+        head = struct.pack("<IHHHHHIIIHH", 0x04034B50, ver, 0x0800, 0, tm, dt, crc, sz, sz, len(nb), len(extra)) + nb + extra
+        parts.append(("b", head))
+        parts.append(("f", full, size))
+        far = off >= limit
+        cext = b""
+        vals = ([size, size] if big else []) + ([off] if far else [])
+        if vals:
+            cext = struct.pack("<HH", 1, 8 * len(vals)) + b"".join(struct.pack("<Q", v) for v in vals)
+        cver = 45 if (big or far) else 20
+        central.append(struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, cver | (3 << 8), cver, 0x0800, 0, tm, dt, crc, sz, sz,
+                                   len(nb), len(cext), 0, 0, 0, 0o100644 << 16, 0xFFFFFFFF if far else off) + nb + cext)
+        off += len(head) + size
+    cd = b"".join(central)
+    cd_off, n = off, len(entries)
+    tail = b""
+    if cd_off >= limit or len(cd) >= limit or n >= 0xFFFF or any(e[2] >= limit for e in entries):
+        z64 = cd_off + len(cd)
+        tail += struct.pack("<IQHHIIQQQQ", 0x06064B50, 44, 45, 45, 0, 0, n, n, len(cd), cd_off)
+        tail += struct.pack("<IIQI", 0x07064B50, 0, z64, 1)
+        tail += struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, min(n, 0xFFFF), min(n, 0xFFFF), min(len(cd), 0xFFFFFFFF),
+                            min(cd_off, 0xFFFFFFFF), 0)
+    else:
+        tail += struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, n, n, len(cd), cd_off, 0)
+    parts.append(("b", cd + tail))
+    return parts
+
+
+def layout_size(parts):
+    return sum(len(p[1]) if p[0] == "b" else p[2] for p in parts)
+
+
+def iter_range(parts, start, end, chunk=1 << 20):
+    """Bytes start..end (inclusive) of the ZIP the parts describe."""
+    pos = 0
+    for p in parts:
+        n = len(p[1]) if p[0] == "b" else p[2]
+        a, b = max(start, pos), min(end + 1, pos + n)
+        if a < b:
+            if p[0] == "b":
+                yield p[1][a - pos:b - pos]
+            else:
+                with open(p[1], "rb") as f:
+                    f.seek(a - pos)
+                    left = b - a
+                    while left:
+                        d = f.read(min(chunk, left))
+                        if not d:
+                            raise OSError("file is shorter than when the download started")
+                        yield d
+                        left -= len(d)
+        pos += n
+        if pos > end:
+            break
+
+
+def parse_range(h, total):
+    """(start, end) from a 'bytes=a-b' / 'bytes=a-' / 'bytes=-n' header, None for no header, False if unusable."""
+    if not h:
+        return None
+    m = re.fullmatch(r"\s*bytes=(\d*)-(\d*)\s*", h)
+    if not m or (not m.group(1) and not m.group(2)):
+        return False
+    if m.group(1):
+        a = int(m.group(1))
+        b = int(m.group(2)) if m.group(2) else total - 1
+    else:
+        a, b = max(0, total - int(m.group(2))), total - 1
+    b = min(b, total - 1)
+    return (a, b) if a <= b else False
 
 
 class Share:
@@ -137,6 +235,9 @@ class Share:
         self.url = ""
         self.status = "off"                # off | starting | on | error
         self.error = ""
+        self.crcs = {}                     # (path, size, mtime) -> CRC-32, for the resumable ZIPs
+        self.layouts = {}                  # request id -> {"sig", "parts", "size"} once prepared
+        self.preparing = {}                # request id -> fraction done
 
     # ------------------------------------------------------------------ state
     def _save(self):
@@ -202,6 +303,8 @@ class Share:
             r["decided"] = time.time()
             r["until"] = time.time() + APPROVAL_HOURS * 3600 if approve else None
             self._save()
+        if approve:
+            self.prepare(r)                          # CRCs are worked out now, so the download starts at once
         inv = self.invite(r["invite"]) or {"name": "?"}
         self.log("you", f"{'approved' if approve else 'denied'} {inv['name']}'s request for {r['title']} disc {r['disc']} ({r['copy']})")
         return True
@@ -336,6 +439,56 @@ class Share:
                 out.append((os.path.relpath(full, root).replace("\\", "/"), os.path.getsize(full), full))
         return out
 
+    # ------------------------------------------------------------------ resumable download layout
+    def _signature(self, files):
+        out = []
+        for rel, size, full in files:
+            try:
+                st = os.stat(full)
+            except OSError:
+                return None
+            out.append((rel, st.st_size, st.st_mtime_ns))
+        return tuple(out)
+
+    def layout_for(self, r):
+        """The prepared ZIP layout of an approved request, or None while it is being prepared (CRC-32 of every
+        file is needed up front so every byte of the ZIP is known before the first one is sent)."""
+        files = self.files_for(r)
+        sig = self._signature(files)
+        if not files or sig is None:
+            return None
+        lay = self.layouts.get(r["id"])
+        if lay and lay["sig"] == sig:
+            return lay
+        self.prepare(r)
+        return None
+
+    def prepare(self, r):
+        rid = r["id"]
+        with self.lock:
+            if rid in self.preparing:
+                return
+            self.preparing[rid] = 0.0
+
+        def run():
+            try:
+                files = self.files_for(r)
+                total = sum(s for _, s, _ in files) or 1
+                done = [0]
+
+                def prog(n):
+                    done[0] += n
+                    self.preparing[rid] = min(0.999, done[0] / total)
+                sig = self._signature(files)
+                entries = [(rel, full, size, file_crc(full, self.crcs, prog), os.stat(full).st_mtime) for rel, size, full in files]
+                parts = zip_layout(entries)
+                self.layouts[rid] = {"sig": sig, "parts": parts, "size": layout_size(parts)}
+            except OSError as e:
+                self.log("you", f"could not prepare {r['title']} disc {r['disc']} for download: {e}")
+            finally:
+                self.preparing.pop(rid, None)
+        threading.Thread(target=run, daemon=True).start()
+
     def guest_requests(self, inv):
         now = time.time()
         out = []
@@ -349,9 +502,11 @@ class Share:
             e["status"] = st
             if st == "approved":
                 e["until"] = r["until"]
-                files = self.files_for(r)
-                e["download_size"] = sum(s for _, s, _ in files)
-                e["ready"] = bool(files)
+                lay = self.layout_for(r)
+                e["ready"] = bool(lay)
+                e["download_size"] = lay["size"] if lay else sum(s for _, s, _ in self.files_for(r))
+                if not lay and r["id"] in self.preparing:
+                    e["preparing"] = round(self.preparing[r["id"]], 3)
             out.append(e)
         return out
 
@@ -536,39 +691,62 @@ class GuestHandler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "not found"})
 
     def _download(self, inv, rid):
-        """One ZIP per approved disc, streamed as it is built: no temporary copy on the owner's disk and
-        the first bytes leave at once (Cloudflare gives up on a response that takes 100 s to start).
-        Closing the browser's download stops the stream; nothing is left behind."""
+        """One ZIP per approved disc. Its bytes are fixed in advance (stored files, CRCs worked out when the
+        owner approved), so the guest page can fetch it in segments with Range requests: Pause keeps the
+        segments it has, Start goes on from there, also after a dropped connection or a closed browser.
+        Nothing is copied on the owner's disk; every segment is read straight from the disc folder."""
         S = self.S
         with S.lock:
             r = next((x for x in S.state["requests"] if x["id"] == rid and x["invite"] == inv["id"]), None)
         if not r or r["status"] != "approved" or (r.get("until") or 0) < time.time():
             return self._send(403, {"error": "this download is not approved (or the approval has expired)"})
-        files = [(rel, full) for rel, _, full in S.files_for(r) if os.path.isfile(full)]
-        if not files:
+        if not S.files_for(r):
             return self._send(404, {"error": "the finished copy is no longer available"})
+        lay = S.layout_for(r)
+        t0 = time.time()
+        while not lay and time.time() - t0 < 60:     # still working out CRCs: a plain link may simply wait
+            time.sleep(0.25)
+            lay = S.layout_for(r)
+        if not lay:
+            return self._send(503, {"error": "the download is being prepared; try again in a moment"},
+                              extra={"Retry-After": "5"})
+        total = lay["size"]
+        rng = parse_range(self.headers.get("Range"), total)
+        if rng is False:
+            return self._send(416, {"error": "bad range"}, extra={"Content-Range": f"bytes */{total}"})
+        a, b = rng if rng else (0, total - 1)
         safe = re.sub(r"[^A-Za-z0-9._ ()-]", "_", r["title"]).strip(" ._") or "CD-Archive"
         filename = f"{safe} - Disc {int(r['disc']):02d}.zip"
-        self.send_response(200)
+        self.send_response(206 if rng else 200)
         self.send_header("Content-Type", "application/zip")
         self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
-        self.send_header("Connection", "close")
+        self.send_header("Content-Length", str(b - a + 1))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("ETag", '"' + hashlib.sha256(repr(lay["sig"]).encode()).hexdigest()[:24] + '"')
+        if rng:
+            self.send_header("Content-Range", f"bytes {a}-{b}/{total}")
         self._security_headers()
         self.end_headers()
-        self.close_connection = True
-        with S.lock:
-            r["downloads"] = r.get("downloads", 0) + 1
-            S._save()
-        S.log(inv["name"], f"started downloading {r['title']} disc {r['disc']} ({len(files)} files)")
-        sink = _Sink(self.wfile)
+        first, last = a == 0, b == total - 1
+        if first:
+            with S.lock:
+                r["downloads"] = r.get("downloads", 0) + 1
+                S._save()
+            S.log(inv["name"], f"started downloading {r['title']} disc {r['disc']} ({len(lay['sig'])} files, "
+                               f"{total} bytes{', in segments' if rng else ''})")
+        sent = 0
         try:
-            with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
-                for rel, full in files:
-                    zf.write(full, rel.replace("\\", "/"))
+            for chunk in iter_range(lay["parts"], a, b):
+                self.wfile.write(chunk)
+                sent += len(chunk)
             self.wfile.flush()
-            S.log(inv["name"], f"finished downloading {r['title']} disc {r['disc']} ({sink.n} bytes)")
+            with S.lock:
+                r["served_to"] = max(r.get("served_to", 0), b + 1)
+            if last:
+                S.log(inv["name"], f"finished downloading {r['title']} disc {r['disc']} ({total} bytes)")
         except (ConnectionError, OSError, ValueError):
-            S.log(inv["name"], f"download stopped before the end: {r['title']} disc {r['disc']}")
+            if not rng:                              # a paused segment is normal; a dropped whole download is news
+                S.log(inv["name"], f"download stopped before the end: {r['title']} disc {r['disc']} ({sent} bytes)")
 
 
 GUEST_PAGE = """<!DOCTYPE html>

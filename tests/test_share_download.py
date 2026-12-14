@@ -125,5 +125,80 @@ class ShareDownloadTests(unittest.TestCase):
         self.assertIsNone(self.S.clear("everything"))
 
 
+class SegmentedDownloadTests(ShareDownloadTests):
+    """Segmented downloads (owner request: start, pause, stop, restart): the ZIP has fixed bytes, so any part
+    of it can be fetched again and the parts join into the same file."""
+
+    def approved(self):
+        rid = self.ask_and_approve()
+        self.S.decide(rid, True)
+        return rid
+
+    def get_range(self, rid, rng):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("GET", f"/dl/{rid}", headers={"Host": "127.0.0.1", "Cookie": self.cookie, "Range": rng})
+        r = c.getresponse()
+        return r.status, dict(r.getheaders()), r.read()
+
+    def test_segments_join_into_the_whole_zip(self):
+        rid = self.approved()
+        st, hdr, whole = self.req("GET", f"/dl/{rid}")
+        self.assertEqual(st, 200)
+        self.assertEqual(int(hdr["Content-Length"]), len(whole))
+        self.assertEqual(hdr["Accept-Ranges"], "bytes")
+        joined, seg = b"", 70_000
+        for a in range(0, len(whole), seg):
+            st, hdr, part = self.get_range(rid, f"bytes={a}-{min(a + seg, len(whole)) - 1}")
+            self.assertEqual(st, 206)
+            self.assertEqual(hdr["Content-Range"], f"bytes {a}-{min(a + seg, len(whole)) - 1}/{len(whole)}")
+            joined += part
+        self.assertEqual(joined, whole)
+        z = zipfile.ZipFile(io.BytesIO(joined))
+        self.assertIsNone(z.testzip())
+        self.assertEqual(z.read("Game_Disc_01.iso"), (self.disc / "Game_Disc_01.iso").read_bytes())
+
+    def test_same_files_give_the_same_bytes(self):
+        rid = self.approved()
+        one = self.req("GET", f"/dl/{rid}")[2]
+        self.S.layouts.clear()                                  # e.g. the app was restarted
+        self.assertEqual(self.req("GET", f"/dl/{rid}")[2], one)
+
+    def test_bad_range_and_open_end(self):
+        rid = self.approved()
+        whole = self.req("GET", f"/dl/{rid}")[2]
+        self.assertEqual(self.get_range(rid, "bytes=99999999-")[0], 416)
+        st, _, tail = self.get_range(rid, f"bytes={len(whole) - 10}-")
+        self.assertEqual((st, tail), (206, whole[-10:]))
+
+    def test_paused_segments_are_not_logged_as_failures(self):
+        rid = self.approved()
+        self.get_range(rid, "bytes=100-199")
+        self.assertFalse(any("stopped" in a.get("what", "") for a in self.S.state["activity"]))
+
+
+class Zip64LayoutTests(unittest.TestCase):
+    def test_zip64_records_read_back(self):
+        with tempfile.TemporaryDirectory() as d:
+            files = []
+            for i, n in enumerate((5000, 70000, 3)):
+                p = os.path.join(d, f"f{i}.bin")
+                open(p, "wb").write(os.urandom(n))
+                files.append((f"dir/f{i}.bin", p, n, share.file_crc(p), os.path.getmtime(p)))
+            parts = share.zip_layout(files, limit=4096)            # force ZIP64 for files and offsets
+            data = b"".join(share.iter_range(parts, 0, share.layout_size(parts) - 1))
+            z = zipfile.ZipFile(io.BytesIO(data))
+            self.assertIsNone(z.testzip())
+            self.assertEqual(z.read("dir/f1.bin"), open(files[1][1], "rb").read())
+
+    def test_range_parsing(self):
+        self.assertEqual(share.parse_range("bytes=0-9", 100), (0, 9))
+        self.assertEqual(share.parse_range("bytes=90-", 100), (90, 99))
+        self.assertEqual(share.parse_range("bytes=-5", 100), (95, 99))
+        self.assertEqual(share.parse_range("bytes=50-500", 100), (50, 99))
+        self.assertIs(share.parse_range("bytes=200-", 100), False)
+        self.assertIs(share.parse_range("items=1-2", 100), False)
+        self.assertIsNone(share.parse_range(None, 100))
+
+
 if __name__ == "__main__":
     unittest.main()
