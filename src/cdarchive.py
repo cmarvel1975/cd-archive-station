@@ -24,7 +24,7 @@ ROOT = _cfg.get("archive_root", r"C:\Users\chris\Desktop\game_iso_old")
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.4.1"
+APP_VERSION = "0.5.1"
 # readable files are copied here when a disc cannot be imaged cleanly (images stay in ROOT)
 FILES_ROOT = _cfg.get("files_root") or (os.path.join(os.path.dirname(ROOT.rstrip("\\/")), "files")
                                         if os.path.basename(ROOT.rstrip("\\/")).lower() in ("iso", "images")
@@ -521,6 +521,7 @@ def cmd_standard(a):
         if not c:
             return None
         return c[0], redump.load()[0][c[0]]
+    cooked.MAP_FILE = os.path.join(ROOT, ".readmap.json")
     r = cooked.image(DRIVE, ddir, base, progress=lambda m: stage(base, m), passes=2, find_game=find_game)
     stage(base, "Hashing and checking the image")
     hs = write_hash_manifest(ddir, base, r["files"], a.title)
@@ -533,7 +534,8 @@ def cmd_standard(a):
     ntr = len([t for t in r["toc"] if t["n"] != 0xAA])
     notes = ["drive cannot do raw/scrambled reads: imaged with standard reads; raw Mode 1 sectors rebuilt "
              "(sync/header/EDC/ECC) and audio read as one stream",
-             "every sector read twice; " + ("both passes identical" if not r["mismatch"] else f"passes DIFFER on {r['mismatch']}"),
+             "; ".join(f"{'data' if t['n'] == 1 else 'audio'}: " + ("first read proven exact by redump.org (second pass skipped)" if t.get("proven_by_redump")
+                       else f"read {t.get('passes_read', 2)}x, " + ("passes identical" if t["passes_agree"] else "passes DIFFER")) for t in r["tracks"]),
              mt["summary"]]
     if r.get("redump_game"):
         notes.append(f"redump.org '{r['redump_game']}': {sum(per)}/{len(per)} tracks match exactly"

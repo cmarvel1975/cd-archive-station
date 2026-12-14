@@ -2,7 +2,8 @@
 import base64, hashlib, io, os, re, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP_FILES = ["cdarchive.py", "salvage.py", "redump.py", "cooked.py", "rawgen.py", "CDArchiveStation.ps1"]
+APP_FILES = ["cdarchive.py", "salvage.py", "redump.py", "cooked.py", "rawgen.py", "station_ui.py", "ui_call.py",
+             "CDArchiveStation.ps1", "ui/index.html"]
 REDUMPER_TAG = "b779"
 
 
@@ -10,7 +11,9 @@ def main():
     version = open(os.path.join(ROOT, "VERSION")).read().strip()
     py_ver = re.search(r'APP_VERSION = "([^"]+)"', open(os.path.join(ROOT, "src", "cdarchive.py")).read()).group(1)
     gui_ver = re.search(r"\$AppVersion = '([^']+)'", open(os.path.join(ROOT, "src", "CDArchiveStation.ps1")).read()).group(1)
-    assert version == py_ver == gui_ver, f"version mismatch: VERSION {version}, cdarchive.py {py_ver}, GUI {gui_ver}"
+    ui_ver = re.search(r'APP_VERSION = "([^"]+)"', open(os.path.join(ROOT, "src", "station_ui.py")).read()).group(1)
+    assert version == py_ver == gui_ver == ui_ver, \
+        f"version mismatch: VERSION {version}, cdarchive.py {py_ver}, station_ui.py {ui_ver}, classic GUI {gui_ver}"
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for f in APP_FILES:

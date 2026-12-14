@@ -8,7 +8,7 @@
       against the digest GitHub publishes for that file
     - downloads the redump.org IBM PC database
     - writes config.json (CD drive, image folder, file-copy folder)
-    - creates Desktop and Start menu shortcuts
+    - creates Desktop and Start menu shortcuts (modern window: pythonw station_ui.py)
     - runs a self-test and writes install.log
 
   Usage:
@@ -66,15 +66,20 @@ $tmp = Join-Path $env:TEMP "cdas_$Version"
 Remove-Item $tmp -Recurse -Force -EA 0; New-Item -ItemType Directory $tmp | Out-Null
 [IO.File]::WriteAllBytes((Join-Path $tmp 'app.zip'), $zipBytes)
 Expand-Archive (Join-Path $tmp 'app.zip') (Join-Path $tmp 'app') -Force
-$existing = Get-ChildItem (Join-Path $tmp 'app') -File | Where-Object { Test-Path (Join-Path $InstallDir $_.Name) }
+$appRoot = Join-Path $tmp 'app'
+$newFiles = @(Get-ChildItem $appRoot -File -Recurse | ForEach-Object { $_.FullName.Substring($appRoot.Length + 1) })
+$existing = @($newFiles | Where-Object { Test-Path (Join-Path $InstallDir $_) })
 if ($existing) {
     $bk = Join-Path $InstallDir ("backup_{0:yyyyMMdd_HHmmss}" -f (Get-Date))
-    New-Item -ItemType Directory $bk | Out-Null
-    foreach ($f in $existing) { Copy-Item (Join-Path $InstallDir $f.Name) $bk }
+    foreach ($rel in $existing) {
+        $dst = Join-Path $bk $rel
+        New-Item -ItemType Directory -Force (Split-Path $dst -Parent) | Out-Null
+        Copy-Item (Join-Path $InstallDir $rel) $dst
+    }
     Note "previous files backed up to $bk"
 }
-Copy-Item (Join-Path $tmp 'app\*') $InstallDir -Force
-Note ((Get-ChildItem (Join-Path $tmp 'app') -File | ForEach-Object Name) -join ', ')
+Copy-Item (Join-Path $appRoot '*') $InstallDir -Recurse -Force
+Note ($newFiles -join ', ')
 
 # 3. redumper --------------------------------------------------------------------------------
 Step "redumper $RedumperTag (official GitHub release)"
@@ -154,9 +159,11 @@ if (-not $NoShortcuts) {
     $icon = [Drawing.Icon]::FromHandle($bmp.GetHicon()); $fs = [IO.File]::Create($ico); $icon.Save($fs); $fs.Close()
     $ws = New-Object -ComObject WScript.Shell
     foreach ($lnk in @(([Environment]::GetFolderPath('Desktop') + '\CD Archive Station.lnk'), ([Environment]::GetFolderPath('Programs') + '\CD Archive Station.lnk'))) {
+        $pyw = Join-Path (Split-Path $py -Parent) 'pythonw.exe'
+        if (-not (Test-Path $pyw)) { $pyw = $py }
         $s = $ws.CreateShortcut($lnk)
-        $s.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-        $s.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$InstallDir\CDArchiveStation.ps1`""
+        $s.TargetPath = $pyw
+        $s.Arguments = "`"$InstallDir\station_ui.py`""
         $s.WorkingDirectory = $InstallDir; $s.IconLocation = "$ico,0"; $s.Description = 'Image, verify and catalogue CDs'
         $s.Save(); Note $lnk
     }
@@ -178,5 +185,5 @@ if ($LASTEXITCODE -ne 0) { $ok = $false }
 $rv = (& $redumper.FullName --help 2>&1 | Select-Object -First 1) -join ''
 Note "redumper: $rv"
 Remove-Item $tmp -Recurse -Force -EA 0
-if ($ok) { Step "INSTALL OK: CD Archive Station $Version. Start it from the Desktop shortcut (Windows asks once for administrator rights; raw CD reading needs them)." }
+if ($ok) { Step "INSTALL OK: CD Archive Station $Version. Start it from the Desktop shortcut." }
 else { Step "INSTALL FINISHED WITH PROBLEMS: see $LogPath"; exit 2 }

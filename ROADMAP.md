@@ -10,8 +10,8 @@
 | 0.1.0 | ✅ Shipped | CLI imaging + inventory |
 | 0.2.0 | ✅ Shipped | Dark GUI, redump.org matching, audio offset |
 | 0.3.0 | ✅ Shipped | Output choice (ISO / BIN+CUE / ZIP), preflight, deep recovery, hash manifests, mount test |
-| 0.4.0 | 🛠️ Next | Reverse prompting + versioning in app |
-| 0.5.0 | 📦 Planned | Installer + distribution |
+| 0.4.x | ✅ Shipped | Standard-read imager, file salvage, installer |
+| 0.5.x | 🛠️ Now | Modern UI, GitHub Releases, in-app updater |
 | 0.6.0 | 💿 Planned | Virtual CD mounter (Mount tab) |
 | 1.0.0 | 🎯 Goal | All ~20 game CDs archived, stable release |
 

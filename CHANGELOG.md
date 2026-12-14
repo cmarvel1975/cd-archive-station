@@ -5,6 +5,29 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.5.1] - 2026-12-14
+
+### Improved
+- ⚡ **Faster standard reads.** Data track is read in 128 KB chunks (was 64 KB).
+- ✅ **redump.org proves the first read.** The disc is looked up from its TOC before reading; when pass 1 rebuilds to the exact redump.org SHA-1, the second read pass is skipped for that track.
+- 🪟 Window fits the screen with no scroll bar (fit-to-window zoom), default size 1280×800.
+
+## [0.5.0] - 2026-12-14
+
+### Added
+- 🪟 **Modern interface** (`station_ui.py` + `ui/index.html`): glass look, light/dark theme, live read map, library with folder browser. Runs as a local-only web app (127.0.0.1, per-launch token) in an Edge app window.
+- 🔌 `/api/run` remote control (the classic `gui_command.json` file still works).
+
+## [0.4.1] - 2026-12-14
+
+### Added
+- 💿 **Standard-read imager** for drives without raw/scrambled reads: cooked ISO, rebuilt raw Mode 1 sectors, offset-corrected audio, redump.org check.
+- 📁 **File salvage**: copies every readable file from a disc into the files archive.
+- 📦 **Installer**: one self-contained `Install-CDArchiveStation-<version>.ps1`.
+
+### Fixed
+- 🧊 Classic GUI never freezes on a hung drive (background drive polling, helper calls with timeouts).
+
 ## [0.3.3] - 2026-12-13
 
 ### Added
