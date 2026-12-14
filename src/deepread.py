@@ -66,6 +66,46 @@ def finish_requested():
 def _past(deadline):
     """True once the deadline has passed or the owner asked to finish now."""
     return time.time() > deadline or finish_requested()
+
+
+def lba_runs(lbas):
+    """Sorted sector numbers -> [[first, count], ...]: a whole scratched band fits in a few entries."""
+    out = []
+    for l in sorted(set(lbas)):
+        if out and l == out[-1][0] + out[-1][1]:
+            out[-1][1] += 1
+        else:
+            out.append([l, 1])
+    return out
+
+
+def unproven_lbas(res, image=None):
+    """Every sector a read could not prove. read_result.json keeps the full list as runs; results written
+    before 0.7.16 kept only the first 5,000 sectors, so when that list is short and the image is at hand,
+    the image itself says which sectors were never proven (EDC fails, or the zero-filled stand-in)."""
+    if res.get("unrecovered_runs") is not None:
+        return [a + i for a, n in res["unrecovered_runs"] for i in range(n)]
+    listed = [x["lba"] for x in res.get("unrecovered", [])]
+    if image is None or len(listed) >= res.get("bad_sectors", 0) or not str(image).lower().endswith(".bin"):
+        return listed
+    # The cut list holds the lowest sectors, so the missing ones all lie past its end. A never-read sector was
+    # stored as a zero-filled stand-in, which a real all-zero sector also looks like: take the candidates in
+    # order and stop at the count the read reported.
+    after = max(listed) if listed else -1
+    want = res.get("bad_sectors", 0) - len(listed)
+    found = []
+    with open(image, "rb") as f:
+        f.seek((after + 1) * RAW)
+        lba = after + 1
+        while len(found) < want:
+            s = f.read(RAW)
+            if len(s) < RAW:
+                break
+            ok, _ = cdsector.check(s, lba)
+            if not ok or s == _placeholder(lba, s[15] if s[15] in (1, 2) else 1):
+                found.append(lba)
+            lba += 1
+    return sorted(set(listed) | set(found))
 AREA_MIN = 64                 # unallocated stretch (sectors) treated as a protection area
 AREA_CHUNK = 1                # sectors per read inside a protection area (see above)
 
@@ -969,6 +1009,7 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
         res["recovered"] = [{"lba": l, "how": r.sec[l].how, "reads": len(r.sec[l].reads)} for l in rec][:5000]
         res["unrecovered"] = [{"lba": l, "reads": len(r.sec[l].reads) if l in r.sec else 0,
                                "doubtful_bytes": r.sec[l].doubtful_bytes() if l in r.sec else 2048} for l in bad][:5000]
+        res["unrecovered_runs"] = lba_runs(bad)   # the full list; "unrecovered" is cut at 5,000 for size
         res["nonstandard_ecc"] = r.nonstandard[:200]
         res["scsi_errors"] = r.scsi_errors
         res["c2_sectors_first_pass"] = r.c2_sectors
