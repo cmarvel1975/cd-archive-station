@@ -5,6 +5,11 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.6.7] - 2026-12-14
+
+### Fixed
+- 🎮 Mount & Play's helper list now refreshes by itself when the game helpers finish installing (it showed the state from before the install until the page was reopened), and a missing helper says **Not installed** in amber instead of showing only a grey dot.
+
 ## [0.6.6] - 2026-12-14
 
 ### Fixed

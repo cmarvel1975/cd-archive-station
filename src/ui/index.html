@@ -244,7 +244,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
   <aside class="side">
     <div class="brand">
       <div class="logo" aria-hidden="true"></div>
-      <div><b>CD Archive Station</b><small id="ver">v0.6.6</small></div>
+      <div><b>CD Archive Station</b><small id="ver">v0.6.7</small></div>
     </div>
     <button class="nav on" data-view="station"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>Station</button>
     <button class="nav" data-view="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="12" y="4" width="4" height="16" rx="1"/><path d="M18 5l3 .6-2.6 14.6-3-.6"/></svg>Library</button>
@@ -705,7 +705,10 @@ function render(s) {
   renderResult(job);
   if (prevRunning && !run) { toast(job.exit === 0 ? 'Task finished' : 'Task ended with a problem. See the activity log.'); }
   prevRunning = run;
-  const hb = s.helpers || {}, tsx = s.tools || {}, hbOn = (hb.missing || []).length && (!hb.dismissed || tsx.stage === 'working' || HB.asked);
+  const tsx0 = s.tools || {};
+  if (render.toolStage === 'working' && tsx0.stage !== 'working' && document.querySelector('#v-play.on')) loadPlay();   // helper list after an install
+  render.toolStage = tsx0.stage;
+  const hb = s.helpers || {}, tsx = tsx0, hbOn = (hb.missing || []).length && (!hb.dismissed || tsx.stage === 'working' || HB.asked);
   $('#helperbar').style.display = hbOn ? 'flex' : 'none';
   if (hbOn) {
     $('#hb-title').textContent = 'Game helpers missing: ' + hb.missing.join(', ');
@@ -932,7 +935,7 @@ async function loadPlay() {
   drawTools(I.tools);
 }
 function drawTools(t, _) {
-  t = t || {}; const row = (ok, name, what, btn) => `<div class="toolrow"><span class="dot ${ok ? 'ok' : ''}"></span><div><b>${name}</b><div class="muted" style="font-size:12.5px">${what}</div></div>${ok ? '<span class="badge b-ok">Ready</span>' : btn}</div>`;
+  t = t || {}; const row = (ok, name, what, btn) => `<div class="toolrow"><span class="dot ${ok ? 'ok' : 'warn'}"></span><div><b>${name}</b><div class="muted" style="font-size:12.5px">${what}</div></div>${ok ? '<span class="badge b-ok">Ready</span>' : (btn || '<span class="badge b-warn">Not installed</span>')}</div>`;
   $('#p-tools').innerHTML =
     row(true, 'Windows mounter', 'Built in. Mounts ISO files as a drive letter, no admin needed.', '') +
     row(t.dosbox, 'DOSBox Staging', 'Runs DOS games with the CD image and its music. Free, open source.', '<button class="btn" onclick="playOp(\'install_tools\')">Get it</button>') +
