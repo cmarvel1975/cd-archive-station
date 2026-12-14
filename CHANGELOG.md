@@ -5,6 +5,13 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.1] - 2026-12-14
+
+### Fixed
+- Mount & Play's **Helper programs** list now shows what is really installed when the library is still empty. Before, a fresh install with nothing archived kept showing "Get it" and "Not installed" even after the download or install had finished.
+- The list now refreshes every time a download or helper install ends, even a quick one that finished between two screen updates.
+- The message under the list says what actually happened (for example "Everything is already installed.").
+
 ## [0.7.0] - 2026-12-14
 
 ### Added

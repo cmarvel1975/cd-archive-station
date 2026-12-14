@@ -804,8 +804,8 @@ function render(s) {
   if (prevRunning && !run) { toast(job.exit === 0 ? 'Task finished' : 'Task ended with a problem. See the activity log.'); }
   prevRunning = run;
   const tsx0 = s.tools || {};
-  if (render.toolStage === 'working' && tsx0.stage !== 'working' && document.querySelector('#v-play.on')) loadPlay();   // helper list after an install
-  render.toolStage = tsx0.stage;
+  if (render.toolSeq !== undefined && tsx0.seq !== render.toolSeq && document.querySelector('#v-play.on')) loadPlay();   // helper list after an install
+  render.toolSeq = tsx0.seq;
   const hb = s.helpers || {}, tsx = tsx0, hbOn = (hb.missing || []).length && (!hb.dismissed || tsx.stage === 'working' || HB.asked);
   $('#helperbar').style.display = hbOn ? 'flex' : 'none';
   if (hbOn) {
@@ -1018,7 +1018,7 @@ async function discChoices(sel, cur, allowNone) {
 }
 async function loadPlay() {
   PLAY.key = await discChoices($('#p-pick'), PLAY.key, false);
-  if (!PLAY.key) { $('#p-images').innerHTML = '<div class="muted">Nothing archived yet.</div>'; drawTools(S && S.tools, null); return; }
+  if (!PLAY.key) { $('#p-images').innerHTML = '<div class="muted">Nothing archived yet.</div>'; let t = {}; try { t = await api('/api/tools'); } catch (e) {} drawTools(t); return; }
   const [pkg, disc] = PLAY.key.split('|');
   try { PLAY.info = await api(`/api/disc?package=${encodeURIComponent(pkg)}&disc=${disc}`); } catch (e) { toast(e.message); return; }
   const I = PLAY.info, ims = I.images || {};
