@@ -192,7 +192,10 @@ class Share:
 
     # ------------------------------------------------------------------ guest helpers
     def visible(self, inv):
-        cat = self.catalogue()
+        # Recheck publication eligibility on every request so stale invites cannot expose unfinished work.
+        cat = [p for p in self.catalogue() if p.get("discs") and all(
+            d.get("status") in ("VERIFIED", "REPAIRED", "COMPLETED") and d.get("copies")
+            for d in p["discs"])]
         if inv["scope"] != "all":
             allowed = set(inv["scope"])
             cat = [p for p in cat if p["package"] in allowed]
