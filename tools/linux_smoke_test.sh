@@ -24,10 +24,10 @@ case "$PKG" in
   *.deb) apt-get update -qq >/dev/null
          # the package's own Depends and Recommends, exactly as apt resolves them for a user
          check "apt installs the .deb with all dependencies" apt-get install -y -q "$PKG"
-         apt-get install -y -q python3-pytest >/dev/null 2>&1
+         apt-get install -y -q python3-pytest procps >/dev/null 2>&1
          dpkg -s cd-archive-station | grep -E '^(Version|Depends|Recommends)' ;;
   *.rpm) check "dnf installs the .rpm with all dependencies" dnf install -y -q "$PKG"
-         dnf install -y -q python3-pytest >/dev/null 2>&1
+         dnf install -y -q python3-pytest procps-ng >/dev/null 2>&1      # pytest and pgrep for this test only
          rpm -q cd-archive-station ;;
 esac
 
@@ -86,10 +86,10 @@ for p in ('/api/state', '/api/library', '/api/tools', '/api/window'):
     body = json.loads(r.read()); print(p, r.status, str(body)[:120])
 s = json.loads(urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/api/state?token={tok}', headers={'X-Token': tok})).read())
 assert s.get('os') == 'linux', s.get('os')"
-first=$(pgrep -u tester -f 'station_ui.py --no-window' | head -1)
-check "a second start does not open a second copy" $U sh -c "timeout 20 cd-archive-station --no-window; test \$(pgrep -u tester -fc 'python3 $APP/station_ui.py') -eq 1"
+first=$(pgrep -u tester -f '^python3 .*[s]tation_ui.py --no-window' | head -1)
+check "a second start does not open a second copy" $U sh -c "timeout 20 cd-archive-station --no-window; test \$(pgrep -u tester -fc '^python3 $APP/[s]tation_ui.py') -eq 1"
 pgrep -u tester -af station_ui
-check "the first copy is still the one running" sh -c "pgrep -u tester -f 'station_ui.py --no-window' | grep -qx '$first'"
+check "the first copy is still the one running" sh -c "pgrep -u tester -f '^python3 .*[s]tation_ui.py --no-window' | grep -qx '$first'"
 check "ui_call (command line) reaches the running app" $U python3 $APP/ui_call.py /api/tools
 check "settings live in ~/.config (not in /opt)" sh -c "test -f /home/tester/.config/cd-archive-station/ui.port && ! ls $APP | grep -q ui.port"
 
@@ -99,14 +99,15 @@ if [ -n "$NEXT" ]; then
   echo 'tester ALL=(root) NOPASSWD: ALL' > /etc/sudoers.d/tester
   printf '#!/bin/sh\nexec sudo -n "$@"\n' > /usr/local/bin/pkexec; chmod 755 /usr/local/bin/pkexec
   python3 "$SRC/tools/fake_release_api.py" "$NEXT" 8899 &
-  pkill -u tester -f station_ui.py; sleep 2
+  pkill -u tester -f '^python3 .*[s]tation_ui.py'; sleep 2
+  check "the earlier copy has closed" sh -c "! pgrep -u tester -f '^python3 .*[s]tation_ui.py'"
   $U sh -c "cd /tmp && CDAS_UPDATE_API=http://127.0.0.1:8899 PATH=/usr/local/bin:\$PATH timeout 120 cd-archive-station --no-window > /tmp/ui-upd.log 2>&1 &"
   sleep 6
   check "the app sees the newer release and installs it" $U python3 -c "
 import json, os, time, urllib.request
 port, tok = open(os.path.expanduser('~/.config/cd-archive-station/ui.port')).read().split()
 def call(p, body=None):
-    r = urllib.request.Request(f'http://127.0.0.1:{port}{p}?token={tok}', data=body, headers={'X-Token': tok, 'Content-Type': 'application/json'})
+    r = urllib.request.Request(f'http://127.0.0.1:{port}{p}' + ('' if body else f'?token={tok}'), data=body, headers={'X-Token': tok, 'Content-Type': 'application/json'})
     return json.loads(urllib.request.urlopen(r, timeout=30).read())
 c = call('/api/update/check'); print(c); assert c['newer'], c
 print(call('/api/update/install', b'{}'))
