@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.7.0"
+APP_VERSION = "0.7.1"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -450,7 +450,7 @@ def state():
 
 
 # ---------------------------------------------------------------- Mount & Play, helper programs, logs
-TOOLS_STATE = {"stage": None, "message": ""}
+TOOLS_STATE = {"stage": None, "message": "", "seq": 0}
 _HELPERS = {"t": 0, "st": {}}
 HELPER_NAMES = {"wincdemu": "WinCDEmu", "directx": "DirectX 9 runtime", "directplay": "DirectPlay"}
 
@@ -474,10 +474,13 @@ def _bg_tool(name, fn):
     def run():
         try:
             TOOLS_STATE.update(stage="working", message=f"Downloading {name}…")
-            fn()
-            TOOLS_STATE.update(stage="done", message=f"{name} is ready")
+            r = fn()
+            TOOLS_STATE.update(stage="done", message=r if isinstance(r, str) and r else f"{name} is ready")
         except Exception as e:                       # noqa: BLE001  shown to the user
             TOOLS_STATE.update(stage="error", message=f"{name}: {e}")
+        finally:                                     # the page reloads the helper list when seq moves
+            _HELPERS["t"] = 0
+            TOOLS_STATE["seq"] = TOOLS_STATE.get("seq", 0) + 1
     if TOOLS_STATE.get("stage") == "working":
         return False
     threading.Thread(target=run, daemon=True).start()
@@ -1033,6 +1036,9 @@ class H(BaseHTTPRequestHandler):
             if not pkg or any(ch in pkg for ch in "\\/:") or pkg.startswith("."):
                 return self._send(400, {"error": "bad package"})
             return self._send(200, {c: tree(os.path.join(copy_root(c), pkg), 3) for c in COPIES})
+        if u.path == "/api/tools":
+            import tools
+            return self._send(200, tools.status())
         if u.path == "/api/disc":
             pkg, disc = q.get("package", [""])[0], q.get("disc", ["1"])[0]
             if not pkg or any(ch in pkg for ch in "\\/:") or not disc.isdigit():
