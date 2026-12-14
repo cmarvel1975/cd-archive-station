@@ -5,6 +5,17 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.3.3] - 2026-12-13
+
+### Added
+- 🌡️ **Drive watchdog.** Counts Windows `cdrom` Event 11 ("controller error") as a drive-health signal.
+  - Before imaging: 3+ errors in 5 minutes, or a read that never returns (hung drive), stops with `DRIVE_HOT` and a cool-down message.
+  - During the read: checks every minute; shows a warning banner and records the peak in the disc notes. The read is never killed.
+  - GUI: press **IMAGE** again to override for that one disc (remote: `"force": true`).
+
+### Fixed
+- ⏱️ PowerShell/WMI helper calls now time out (a hung drive used to freeze identify forever).
+
 ## [0.3.2] - 2026-12-13
 
 ### Improved

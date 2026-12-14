@@ -83,7 +83,7 @@ function New-Btn($parent, $text, $x, $y, $w, $h, $color, $primary = $false) {
 
 # --- form -----------------------------------------------------------------------
 $form = New-Object Windows.Forms.Form
-$AppVersion = '0.3.2'
+$AppVersion = '0.3.3'
 $form.Text = "CD Archive Station  v$AppVersion"; $form.Size = New-Object Drawing.Size(1400, 900); $form.MinimumSize = New-Object Drawing.Size(1400, 900)
 $form.StartPosition = 'CenterScreen'; $form.BackColor = $T.Bg; $form.ForeColor = $T.Text; $form.Font = $F.Base
 $icoPath = Join-Path $AppDir 'cdarchive.ico'; if (Test-Path $icoPath) { $form.Icon = New-Object Drawing.Icon $icoPath }
@@ -309,7 +309,9 @@ function Start-Image {
     $script:jobPkg = $tbPkg.Text; $script:jobDisc = [int]$numDisc.Value; $script:currentPkg = $tbPkg.Text
     $out = Join-Path $AppDir 'last_run.txt'
     Remove-Item (Join-Path $Cfg.archive_root '.progress') -EA 0
-    $a = @('-u', "`"$Script`"", 'image', '--package', "`"$($tbPkg.Text)`"", '--disc', $numDisc.Value, '--title', "`"$($tbTitle.Text -replace '"', "'")`"", '--kind', "`"$($cbKind.Text)`"", '--notes', "`"$($tbNotes.Text -replace '"', "'")`"", '--format', $FmtArg[$cbFmt.SelectedIndex]) + $(if ($chkDeep.Checked) { @('--deep') } else { @() })
+    $a = @('-u', "`"$Script`"", 'image', '--package', "`"$($tbPkg.Text)`"", '--disc', $numDisc.Value, '--title', "`"$($tbTitle.Text -replace '"', "'")`"", '--kind', "`"$($cbKind.Text)`"", '--notes', "`"$($tbNotes.Text -replace '"', "'")`"", '--format', $FmtArg[$cbFmt.SelectedIndex]) + $(if ($chkDeep.Checked) { @('--deep') } else { @() }) + $(if ($script:forceNext) { @('--force') } else { @() })
+    if ($script:forceNext) { Log 'Drive health check overridden for this disc (you pressed IMAGE again).' }
+    $script:forceNext = $false
     $script:job = Start-Process $Py -ArgumentList $a -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError (Join-Path $AppDir 'last_run_err.txt')
     $script:attached = $false; Reset-Live; $script:tracks = @(); $script:total = 0
     Log "Imaging $($tbPkg.Text) disc $($numDisc.Value) (pid $($script:job.Id))"
@@ -324,6 +326,10 @@ function Job-Finished {
     $err = Get-Content (Join-Path $AppDir 'last_run_err.txt') -Raw -EA 0
     $status = 'UNKNOWN'; $rd = ''
     if ($out -match 'RESULT (\{.*\})') { $r = $Matches[1] | ConvertFrom-Json; $status = $r.verification_status; $rd = "$($r.redump)"; Log "Result: $status  $($r.image_filename)"; Log "redump.org: $rd"; if ($r.notes) { Log "Notes: $($r.notes)" } }
+    elseif ($out -match 'DRIVE_HOT ([^\r\n;]*)') {
+        Log "Drive watchdog stopped imaging: $($Matches[1])"
+        Set-Banner "Drive problem: $($Matches[1]). Eject and let it cool 15-20 min. Or press IMAGE again to image anyway." $T.Bad
+        $lblStage.Text = 'Stopped: drive overheating?'; $script:forceNext = $true; Set-Busy $false; $script:job = $null; return }
     elseif ($out -match 'DRIVE_SLOW ([^\r\n]*)') { Log "Drive health check failed: $($Matches[1])"; Set-Banner "Drive is reading too slowly ($(($Matches[1] -split ';')[0])). Clean the disc or restart, then press IMAGE again." $T.Bad; $lblStage.Text = 'Stopped: drive too slow'; Set-Busy $false; $script:job = $null; return }
     elseif ($out -match 'EXISTS') { Log $out; Set-Banner 'An image for this disc number already exists. Nothing was overwritten.' $T.Bad }
     elseif ($script:attached) {
@@ -350,6 +356,9 @@ function Job-Finished {
 }
 
 function Update-Progress {
+    $warn = Get-Content (Join-Path $Cfg.archive_root '.drivewarn') -Raw -EA 0
+    if ($warn) { if (-not $script:warned) { Log "Drive watchdog: $warn"; $script:warned = $true }; Set-Banner "$warn  Imaging continues; let it cool after this disc." $T.Warn }
+    elseif ($script:warned) { $script:warned = $false; Set-Banner "Imaging $($script:jobPkg) Disc $($script:jobDisc).  Do not eject." $T.Accent }
     $line = Get-Content (Join-Path $Cfg.archive_root '.progress') -Raw -EA 0
     if (-not $line) { return }
     if ($script:tracks.Count -eq 0) { Load-Tracks $script:jobPkg $script:jobDisc }
@@ -394,6 +403,7 @@ function Check-Command {
             if ($c.notes) { $tbNotes.Text = $c.notes }
             if ($c.format) { $ix = [array]::IndexOf($FmtArg, $c.format); if ($ix -ge 0) { $cbFmt.SelectedIndex = $ix } }
             if ($null -ne $c.deep) { $chkDeep.Checked = [bool]$c.deep }
+            if ($c.force) { $script:forceNext = $true }
             $form.Refresh(); Start-Sleep 2; $btnImage.PerformClick()
         }
         'finish' { if ($c.package) { $tbPkg.Text = $c.package }; $btnFinish.PerformClick() }

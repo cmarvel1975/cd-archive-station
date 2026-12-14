@@ -20,7 +20,7 @@ ROOT = _cfg.get("archive_root", r"C:\Users\chris\Desktop\game_iso_old")
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe"
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.3.2"
+APP_VERSION = "0.3.3"
 RETRIES = 20
 INV = os.path.join(ROOT, "INVENTORY.csv")
 SESSION = os.path.join(ROOT, "SESSION_LOG.md")
@@ -45,10 +45,30 @@ def log_session(msg):
         f.write(f"| {now()} | {msg.replace('|', '/')} |\n")
 
 
-def ps(cmd):
-    r = subprocess.run(["powershell", "-NoProfile", "-Command", cmd],
-                       capture_output=True, text=True)
+def ps(cmd, timeout=45):
+    """Run PowerShell; a hung CD drive can block WMI forever, so never wait longer than timeout."""
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", cmd],
+                           capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return ""
     return r.stdout.strip()
+
+
+def drive_errors(minutes=5):
+    """Windows 'controller error on CdRom' events (cdrom, ID 11) in the last N minutes.
+    A burst of these means the drive is timing out and being reset: overheating, a dirty lens,
+    or a disc it cannot read. Imaging through it produces stuck reads and bad sectors."""
+    out = ps("(Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='cdrom'; Id=11; "
+             f"StartTime=(Get-Date).AddMinutes(-{int(minutes)})}} -EA 0 | Measure-Object).Count", timeout=30)
+    try:
+        return int(out)
+    except ValueError:
+        return 0
+
+
+DRIVE_ERR_LIMIT = 3      # controller errors in 5 minutes before imaging is refused
+
 
 
 def media_present():
@@ -222,7 +242,26 @@ def prefix_hash(path, length):
 
 
 def preflight(seconds=12, mb=24):
-    """Read the start of the disc through Windows and measure throughput. Catches a stuck/slow drive before a 12-minute dump turns into 12 hours."""
+    """Drive health check before imaging: controller-error history plus a timed read.
+    Catches a stuck, slow or overheating drive before a 12-minute dump turns into 12 hours."""
+    import threading
+    errs = drive_errors(5)
+    box = {}
+    t = threading.Thread(target=lambda: box.update(_preflight_read(seconds, mb)), daemon=True)
+    t.start()
+    t.join(seconds + 45)
+    if t.is_alive():   # the read itself never returned: the drive is hung
+        return {"ok": False, "mbps": 0.0, "hung": True, "ctrl_errors_5min": errs,
+                "error": "drive did not answer a read for over a minute"}
+    r = box
+    r["ctrl_errors_5min"] = errs
+    if errs >= DRIVE_ERR_LIMIT:
+        r["ok"] = False
+        r["hot"] = True
+    return r
+
+
+def _preflight_read(seconds, mb):
     got = 0
     try:
         with open(r"\\.\%s" % DRIVE, "rb", buffering=0) as f:
@@ -342,6 +381,14 @@ def cmd_image(a):
     pf = preflight()
     hog = f"; busy processes: {', '.join(pf.get('cpu_hogs', []))}" if pf.get("cpu_hogs") else ""
     print(f"PREFLIGHT {json.dumps(pf)}", flush=True)
+    if not pf["ok"] and not getattr(a, "force", False) and (pf.get("hot") or pf.get("hung")):
+        why = ("drive is not answering (hung)" if pf.get("hung")
+               else f"drive logged {pf['ctrl_errors_5min']} controller errors in 5 minutes")
+        stage(base, f"STOPPED: {why}")
+        log_session(f"PREFLIGHT FAILED {pkg} disc {nn}: {why}")
+        print(f"DRIVE_HOT {why}; likely overheating or a dirty lens. Eject, let it cool 15-20 minutes "
+              "(full shut down if it is hung), then retry.")
+        sys.exit(5)
     if not pf["ok"] and not getattr(a, "force", False):
         stage(base, f"STOPPED: drive reads only {pf['mbps']} MB/s{hog}")
         log_session(f"PREFLIGHT FAILED {pkg} disc {nn}: {pf['mbps']} MB/s{hog}")
@@ -360,6 +407,7 @@ def cmd_image(a):
         lf.flush()
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              text=True, errors="replace")
+        wd = _start_drive_watchdog(p)
         out = []
         last_pct = None
         last_prog = ""
@@ -382,12 +430,48 @@ def cmd_image(a):
             lf.flush()
             out.append(line)
         rc = p.wait()
+        wd["stop"] = True
+        if wd["peak"] >= DRIVE_ERR_LIMIT:
+            lf.write(f"=== drive watchdog: up to {wd['peak']} controller errors per 5 min during the read\n")
+            a.notes = ((a.notes + "; ") if a.notes else "") + \
+                f"drive reported up to {wd['peak']} controller errors / 5 min during the read (possible overheating)"
         if last_prog:
             lf.write(last_prog)
             out.append(last_prog)
         lf.write(f"=== exit code {rc}, {int(time.time() - t0)}s\n")
     text = "".join(out)
     finalize(a, pkg, base, ddir, work, stamp, vi, rc, text, t0)
+
+
+def _start_drive_watchdog(proc):
+    """Every minute while redumper reads, count controller errors. Above the limit, raise a
+    warning file the GUI shows. The read is not killed: redumper retries on its own and
+    stopping mid-dump would throw away everything read so far."""
+    import threading
+    state = {"stop": False, "peak": 0}
+    warn = os.path.join(ROOT, ".drivewarn")
+    def loop():
+        while not state["stop"] and proc.poll() is None:
+            n = drive_errors(5)
+            state["peak"] = max(state["peak"], n)
+            try:
+                if n >= DRIVE_ERR_LIMIT:
+                    with open(warn, "w", encoding="utf-8") as f:
+                        f.write(f"Drive reported {n} controller errors in the last 5 minutes. It may be overheating.")
+                elif os.path.exists(warn):
+                    os.remove(warn)
+            except OSError:
+                pass
+            for _ in range(60):
+                if state["stop"] or proc.poll() is not None:
+                    break
+                time.sleep(1)
+        try:
+            os.remove(warn)
+        except OSError:
+            pass
+    threading.Thread(target=loop, daemon=True).start()
+    return state
 
 
 def bin_data_hash(bin_path, mode, length):
