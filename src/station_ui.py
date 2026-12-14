@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.7.9"
+APP_VERSION = "0.7.10"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -1119,6 +1119,7 @@ def install_update():
             os.remove(PORT_FILE)
         except OSError:
             pass
+        close_app_windows()                             # the window goes with the app; the new version opens its own
         os._exit(0)
     except Exception as e:                              # noqa: BLE001  shown to the user
         UPDATE.update(stage="error", message=str(e))
@@ -1361,13 +1362,57 @@ def find_edge():
 
 def open_window(url):
     edge = find_edge()
-    prof = os.path.join(os.environ.get("LOCALAPPDATA", HERE), "CDArchiveStation", "window")
+    prof = window_profile()
     if edge:
         subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={prof}", "--window-size=1280,800",
                           "--no-first-run", "--no-default-browser-check", "--disable-features=Translate"],
                          creationflags=NO_WINDOW)
     else:
         os.startfile(url)
+
+
+def window_profile():
+    return os.path.join(os.environ.get("LOCALAPPDATA", HERE), "CDArchiveStation", "window")
+
+
+def stale_window_pids(procs, prof):
+    """Main Edge processes of the app's own window profile (renderers etc. carry --type= and go with them)."""
+    want = prof.lower().replace('"', "")
+    out = []
+    for pid, cl in procs:
+        c = (cl or "").lower().replace('"', "")
+        if "--type=" not in c and f"--user-data-dir={want}" in c:
+            out.append(pid)
+    return out
+
+
+def close_app_windows():
+    """Close every window of the app's own Edge profile. Only one copy of the app runs, so on start (and when
+    an update closes the app) such a window can only be a leftover talking to an app that is gone."""
+    if os.name != "nt":
+        return []
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            "Get-CimInstance Win32_Process | ? Name -eq 'msedge.exe' | "
+                            "% { '' + $_.ProcessId + '|' + $_.CommandLine }"],
+                           capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
+        procs = []
+        for line in r.stdout.splitlines():
+            pid, _, cl = line.partition("|")
+            if pid.strip().isdigit():
+                procs.append((int(pid), cl))
+        pids = stale_window_pids(procs, window_profile())
+        for pid in pids:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=10,
+                           creationflags=NO_WINDOW)
+        return pids
+    except Exception:                                    # noqa: BLE001  never stop the app from starting
+        return []
+
+
+def open_fresh_window(url):
+    close_app_windows()
+    open_window(url)
 
 
 def already_running():
@@ -1527,7 +1572,7 @@ def main():
                 os._exit(0)
     if not no_window:
         threading.Thread(target=reaper, daemon=True).start()
-        open_window(url)
+        open_fresh_window(url)       # windows left from an earlier copy (an update, a crash) are closed first
     print(url, flush=True)
     srv.serve_forever()
 
