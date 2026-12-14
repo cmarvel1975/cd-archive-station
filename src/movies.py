@@ -256,39 +256,124 @@ def cdxa_to_mpeg(src, dst):
 
 # ---------------------------------------------------------------- encoding
 QUALITY = {"best": ("16", "slow"), "high": ("18", "slow"), "good": ("21", "medium"), "small": ("24", "medium")}
+NVENC_CQ = {"best": "19", "high": "21", "good": "23", "small": "25"}
 
 
-def encode(ff, inputs, out, quality="best", progress=None, log=print, duration=None):
-    """FFmpeg: first video + every audio track, H.264 + AAC in MP4. Interlaced frames (VHS camcorder,
-    DVD recorders) are deinterlaced; progressive ones are left alone."""
+def _encoder_args(mode, quality):
+    if mode == "gpu":
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq:v",
+                NVENC_CQ.get(quality, NVENC_CQ["best"]), "-b:v", "0"]
     crf, preset = QUALITY.get(quality, QUALITY["best"])
-    src = inputs[0] if len(inputs) == 1 else "concat:" + "|".join(inputs)
-    cmd = [ff, "-hide_banner", "-nostdin", "-y", "-fflags", "+genpts+discardcorrupt", "-err_detect", "ignore_err",
-           "-i", src, "-map", "0:v:0", "-map", "0:a?", "-sn", "-dn",
-           "-vf", "bwdif=mode=send_frame:deint=interlaced", "-c:v", "libx264", "-crf", crf, "-preset", preset,
-           "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-           "-progress", "pipe:1", "-nostats", "-loglevel", "error", out + ".part.mp4"]
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
-                         creationflags=NO_WINDOW)
-    import threading
-    err = []
-    threading.Thread(target=lambda: err.extend(p.stderr.read().splitlines()), daemon=True).start()
-    for line in p.stdout:
-        if line.startswith("out_time_us=") and progress and duration:
+    return ["-c:v", "libx264", "-crf", crf, "-preset", preset]
+
+
+def _split_mp4(ff, out, target_mb, log=print):
+    """Split a completed MP4 at keyframes into independently playable parts."""
+    target = int(target_mb or 0) * 1024 * 1024
+    if not target or _size(out) <= target:
+        return [out]
+    duration = probe(out)
+    if not duration:
+        raise RuntimeError("Cannot split this movie because its duration could not be read.")
+    stem = out[:-4] if out.lower().endswith(".mp4") else out
+    prefix = os.path.basename(stem) + "_Part_"
+    segment_time = max(10.0, duration * target / _size(out) * 0.82)
+    parts = []
+    for attempt in range(4):
+        for part in parts:
             try:
-                progress(min(1.0, int(line.split("=")[1]) / 1e6 / duration))
-            except ValueError:
+                os.remove(part)
+            except OSError:
                 pass
-    rc = p.wait()
-    for e in err[-20:]:
-        log("  ffmpeg: " + e)
-    if rc != 0 or _size(out + ".part.mp4") < 1024:
+        pattern = stem + "_Part_%02d.mp4"
+        cmd = [ff, "-hide_banner", "-nostdin", "-y", "-i", out, "-map", "0", "-c", "copy",
+               "-f", "segment", "-segment_format", "mp4", "-reset_timestamps", "1",
+               "-segment_time", f"{segment_time:.3f}", pattern]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=max(300, duration * 3),
+                                creationflags=NO_WINDOW)
+        parts = sorted(os.path.join(os.path.dirname(out), n) for n in os.listdir(os.path.dirname(out))
+                       if n.startswith(prefix) and n.lower().endswith(".mp4"))
+        if result.returncode != 0 or len(parts) < 2:
+            for part in parts:
+                try:
+                    os.remove(part)
+                except OSError:
+                    pass
+            detail = (result.stderr or "").strip().splitlines()
+            raise RuntimeError("FFmpeg could not split the movie: " + (detail[-1] if detail else f"exit {result.returncode}"))
+        if max(_size(part) for part in parts) <= target:
+            break
+        segment_time *= 0.72
+    if max(_size(part) for part in parts) > target:
+        log("Some split parts are slightly over target because cuts align to keyframes.")
+    os.remove(out)
+    return parts
+
+
+def encode(ff, inputs, out, quality="best", progress=None, log=print, duration=None,
+           encoder="auto", split_mb=0):
+    """Encode one continuous H.264/AAC MP4; Automatic prefers NVENC and falls back to x264."""
+    src = inputs[0] if len(inputs) == 1 else "concat:" + "|".join(inputs)
+    modes = ["cpu"]
+    if encoder in ("auto", "gpu"):
         try:
-            os.remove(out + ".part.mp4")
+            check = subprocess.run([ff, "-hide_banner", "-encoders"], capture_output=True, text=True,
+                                   timeout=30, creationflags=NO_WINDOW)
+            available = "h264_nvenc" in (check.stdout or "")
+        except (OSError, subprocess.SubprocessError) as exc:
+            available = False
+            if encoder == "gpu":
+                raise RuntimeError(f"Could not check NVIDIA NVENC: {exc}") from exc
+        if available:
+            modes = ["gpu", "cpu"] if encoder == "auto" else ["gpu"]
+        elif encoder == "gpu":
+            raise RuntimeError("This FFmpeg build does not expose NVIDIA NVENC. Choose Automatic or CPU.")
+        else:
+            log("NVIDIA NVENC unavailable; using CPU x264.")
+    import threading
+    temp = out + ".part.mp4"
+    last_error = "unknown FFmpeg error"
+    for mode in modes:
+        try:
+            os.remove(temp)
         except OSError:
             pass
-        raise RuntimeError("FFmpeg could not encode this video: " + (err[-1] if err else f"exit {rc}"))
-    os.replace(out + ".part.mp4", out)
+        cmd = [ff, "-hide_banner", "-nostdin", "-y", "-fflags", "+genpts+discardcorrupt",
+               "-err_detect", "ignore_err", "-i", src, "-map", "0:v:0", "-map", "0:a?",
+               "-sn", "-dn", "-vf", "bwdif=mode=send_frame:deint=interlaced"]
+        cmd += _encoder_args(mode, quality)
+        cmd += ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+                "-progress", "pipe:1", "-nostats", "-loglevel", "error", temp]
+        process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                   errors="replace", creationflags=NO_WINDOW)
+        errors = []
+        threading.Thread(target=lambda: errors.extend(process.stderr.read().splitlines()), daemon=True).start()
+        for line in process.stdout:
+            if line.startswith("out_time_us=") and progress and duration:
+                try:
+                    progress(min(1.0, int(line.split("=")[1]) / 1e6 / duration))
+                except ValueError:
+                    pass
+        code = process.wait()
+        for line in errors[-20:]:
+            log("ffmpeg: " + line)
+        if code == 0 and _size(temp) >= 1024:
+            os.replace(temp, out)
+            log("encoded with " + ("NVIDIA NVENC" if mode == "gpu" else "CPU x264"))
+            break
+        last_error = errors[-1] if errors else f"exit {code}"
+        try:
+            os.remove(temp)
+        except OSError:
+            pass
+        if mode == "gpu" and "cpu" in modes:
+            log("NVIDIA encoding failed; retrying with CPU x264.")
+            continue
+        raise RuntimeError("FFmpeg could not encode this video: " + last_error)
+    else:
+        raise RuntimeError("FFmpeg could not encode this video: " + last_error)
+    return _split_mp4(ff, out, split_mb, log)
+
 
 
 def sha256(path):
@@ -309,7 +394,7 @@ def next_disc(movies_root, package):
 
 
 def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=True, quality="best",
-           log=print, status=print, app_version=""):
+           log=print, status=print, app_version="", encoder="auto", split_mb=0):
     """Copy and encode, always retaining originals. keep_original remains for API compatibility only.
 
     status(text, fraction 0..1) drives the progress bar. Returns the movie.json dict.
@@ -365,31 +450,34 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
             copied[f] = target
         L(f"original: {len(files)} file(s), {total} bytes, {bad} unreadable sector(s)")
         original_complete = True
-        # 2. encode each item from the copy (the disc can come out of the drive now)
+        # 2. Combine selected title-set segments into one continuous viewing copy.
+        # Optional splitting happens only after the complete MP4 has been encoded.
         mdir = os.path.join(dest, "movie")
         os.makedirs(mdir, exist_ok=True)
         outs = []
         tmp = []
-        for k, it in enumerate(items):
-            ins = []
+        ins = []
+        for it in items:
             for f in it["files"]:
-                c = copied[f]
-                if c.lower().endswith(".dat"):
-                    m = c + ".mpg.tmp"
-                    if cdxa_to_mpeg(c, m):
-                        tmp.append(m)
-                        c = m
-                ins.append(c)
-            name = base + (f"_Part_{k + 1:02d}" if len(items) > 1 else "") + ".mp4"
-            out = os.path.join(mdir, name)
-            dur = probe(ins[0] if len(ins) == 1 else "concat:" + "|".join(ins))
-            L(f"encoding {it['name']} -> movie\\{name}" + (f" ({dur // 60} min)" if dur else ""))
-            lo, hi = 0.45 + 0.5 * k / len(items), 0.45 + 0.5 * (k + 1) / len(items)
-            encode(ff, ins, out, quality, lambda x: status(
-                f"Encoding {k + 1} of {len(items)}: {int(x * 100)}%", lo + (hi - lo) * x), L, dur)
-            outs.append({"file": name, "source": it["name"], "seconds": probe(out), "bytes": _size(out)})
-        for t in tmp:
-            os.remove(t)
+                copied_file = copied[f]
+                if copied_file.lower().endswith(".dat"):
+                    converted = copied_file + ".mpg.tmp"
+                    if cdxa_to_mpeg(copied_file, converted):
+                        tmp.append(converted)
+                        copied_file = converted
+                ins.append(copied_file)
+        out = os.path.join(mdir, base + ".mp4")
+        source_duration = probe(ins[0] if len(ins) == 1 else "concat:" + "|".join(ins))
+        L(f"encoding {len(items)} selected title set(s) as one continuous MP4" +
+          (f" ({source_duration // 60} min)" if source_duration else ""))
+        parts = encode(ff, ins, out, quality,
+                       lambda x: status(f"Encoding movie: {int(x * 100)}%", 0.45 + 0.5 * x),
+                       L, source_duration, encoder=encoder, split_mb=split_mb)
+        for part in parts:
+            outs.append({"file": os.path.basename(part), "source": ", ".join(i["name"] for i in items),
+                         "seconds": probe(part), "bytes": _size(part)})
+        for temp_file in tmp:
+            os.remove(temp_file)
         # 3. hash list + movie.json
         status("Writing the hash list…", 0.97)
         hl = []
@@ -406,6 +494,7 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         meta = {"title": title, "package": package, "disc": disc, "kind": scan_result["kind"],
                 "source": scan_result["source"], "label": scan_result["label"], "movies": outs,
                 "original_kept": True, "unreadable_sectors": bad, "quality": quality,
+                "encoder": encoder, "split_mb": int(split_mb or 0),
                 "created": datetime.datetime.now().isoformat(timespec="seconds"), "app_version": app_version}
         with open(os.path.join(dest, "movie.json"), "w", encoding="utf-8") as f:
             json.dump(meta, f, indent=1)
