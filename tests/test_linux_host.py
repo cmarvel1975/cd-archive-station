@@ -257,3 +257,26 @@ class MountTestCompareTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LinuxLeftoverWindowTests(unittest.TestCase):
+    """An update (or a fresh start) closes the app's own browser window from the run before, like on Windows."""
+
+    def test_finds_only_the_main_process_of_the_apps_own_profile(self):
+        import station_ui
+        prof = "/home/u/.local/share/cd-archive-station/window"
+        procs = [(10, f"/usr/lib/chromium/chromium --app=http://127.0.0.1:5/?t=x --user-data-dir={prof} --no-first-run"),
+                 (11, f"/usr/lib/chromium/chromium --type=renderer --user-data-dir={prof}"),
+                 (12, "/usr/lib/chromium/chromium --user-data-dir=/home/u/.config/chromium"),
+                 (13, "/usr/lib/firefox/firefox --new-window http://127.0.0.1:5/")]
+        self.assertEqual(station_ui.stale_window_pids(procs, prof), [10])
+
+    def test_linux_process_list_reads_proc(self):
+        import station_ui
+        with tempfile.TemporaryDirectory() as d:
+            for pid, args in ((42, [b"chromium", b"--user-data-dir=/p"]), (43, [b"bash"])):
+                os.makedirs(os.path.join(d, str(pid)))
+                with open(os.path.join(d, str(pid), "cmdline"), "wb") as f:
+                    f.write(b"\0".join(args) + b"\0")
+            os.makedirs(os.path.join(d, "self"))
+            self.assertEqual(sorted(station_ui.linux_processes(d)), [(42, "chromium --user-data-dir=/p"), (43, "bash")])

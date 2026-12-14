@@ -4,8 +4,12 @@
 #   docker run --rm -v "$PWD":/src fedora:45    sh /src/tools/linux_smoke_test.sh /src/dist/cd-archive-station-X-1.noarch.rpm
 # It installs the package the way a user would (recommended packages included), then checks every feature
 # that can run without a disc drive or a desktop session, and finally runs the test suite on that Python.
+# With a second argument (a newer package of the same kind), it also updates the installed app from inside
+# the app, the way Settings > Updates does: a stand-in for GitHub's release API serves that package and
+# pkexec's password dialog is replaced by sudo (no desktop in a container).
 set -u
 PKG="$1"
+NEXT="${2:-}"
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 APP=/opt/cd-archive-station
 FAIL=0
@@ -88,6 +92,40 @@ pgrep -u tester -af station_ui
 check "the first copy is still the one running" sh -c "pgrep -u tester -f 'station_ui.py --no-window' | grep -qx '$first'"
 check "ui_call (command line) reaches the running app" $U python3 $APP/ui_call.py /api/tools
 check "settings live in ~/.config (not in /opt)" sh -c "test -f /home/tester/.config/cd-archive-station/ui.port && ! ls $APP | grep -q ui.port"
+
+if [ -n "$NEXT" ]; then
+  echo "== in-app update to $(basename "$NEXT")"
+  case "$PKG" in *.deb) apt-get install -y -q sudo >/dev/null 2>&1 ;; *) dnf install -y -q sudo >/dev/null 2>&1 ;; esac
+  echo 'tester ALL=(root) NOPASSWD: ALL' > /etc/sudoers.d/tester
+  printf '#!/bin/sh\nexec sudo -n "$@"\n' > /usr/local/bin/pkexec; chmod 755 /usr/local/bin/pkexec
+  python3 "$SRC/tools/fake_release_api.py" "$NEXT" 8899 &
+  pkill -u tester -f station_ui.py; sleep 2
+  $U sh -c "cd /tmp && CDAS_UPDATE_API=http://127.0.0.1:8899 PATH=/usr/local/bin:\$PATH timeout 120 cd-archive-station --no-window > /tmp/ui-upd.log 2>&1 &"
+  sleep 6
+  check "the app sees the newer release and installs it" $U python3 -c "
+import json, os, time, urllib.request
+port, tok = open(os.path.expanduser('~/.config/cd-archive-station/ui.port')).read().split()
+def call(p, body=None):
+    r = urllib.request.Request(f'http://127.0.0.1:{port}{p}?token={tok}', data=body, headers={'X-Token': tok, 'Content-Type': 'application/json'})
+    return json.loads(urllib.request.urlopen(r, timeout=30).read())
+c = call('/api/update/check'); print(c); assert c['newer'], c
+print(call('/api/update/install', b'{}'))
+for i in range(30):
+    try:
+        u = call('/api/state')['update']; print(u)
+    except Exception as e:
+        print('app closed for the update:', e); break
+    time.sleep(1)"
+  NEXTV=$(basename "$NEXT" | sed -E 's/^cd-archive-station[_-]([0-9.]+)[_-].*/\1/')
+  for i in $(seq 1 60); do [ "$(cat $APP/VERSION 2>/dev/null)" = "$NEXTV" ] && break; sleep 2; done
+  check "the new version ($NEXTV) is installed" sh -c "test \"\$(cat $APP/VERSION)\" = '$NEXTV'"
+  sleep 8
+  check "the app started again by itself, on the new version" $U python3 -c "
+import json, os, urllib.request
+port, tok = open(os.path.expanduser('~/.config/cd-archive-station/ui.port')).read().split()
+s = json.loads(urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/api/state?token={tok}', headers={'X-Token': tok}), timeout=20).read())
+print(s['version']); assert s['version'] == open('$APP/VERSION').read().strip()"
+fi
 
 echo "== test suite on this system's Python ($(python3 --version))"
 cp -r "$SRC/src" "$SRC/tests" /tmp/suite/ 2>/dev/null || { mkdir -p /tmp/suite && cp -r "$SRC/src" "$SRC/tests" /tmp/suite/; }

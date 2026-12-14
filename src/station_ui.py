@@ -1308,7 +1308,8 @@ def gh(path, accept="application/vnd.github+json", raw=False):
     headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": f"CDArchiveStation/{APP_VERSION}"}
     if tok:
         headers["Authorization"] = f"Bearer {tok}"
-    req = urllib.request.Request(f"https://api.github.com/repos/{repo}{path}", headers=headers)
+    api = os.environ.get("CDAS_UPDATE_API") or "https://api.github.com"     # override: only the install test uses it
+    req = urllib.request.Request(f"{api}/repos/{repo}{path}", headers=headers)
     opener = urllib.request.build_opener(_NoRedirect) if raw else urllib.request.build_opener()
     try:
         r = opener.open(req, timeout=20)
@@ -1470,6 +1471,7 @@ def _install_linux_package(inst, latest, got):
         os.remove(PORT_FILE)
     except OSError:
         pass
+    close_app_windows()                                 # the new version opens its own window
     os._exit(0)
 
 
@@ -1741,9 +1743,33 @@ def stale_window_pids(procs, prof):
     return out
 
 
+def linux_processes(proc="/proc"):
+    """[(pid, command line)] of this user's visible processes."""
+    out = []
+    for n in os.listdir(proc):
+        if n.isdigit():
+            try:
+                with open(os.path.join(proc, n, "cmdline"), "rb") as f:
+                    out.append((int(n), f.read().rstrip(b"\0").replace(b"\0", b" ").decode("utf-8", "replace")))
+            except OSError:
+                pass
+    return out
+
+
 def close_app_windows():
     """Close every window of the app's own Edge profile. Only one copy of the app runs, so on start (and when
-    an update closes the app) such a window can only be a leftover talking to an app that is gone."""
+    an update closes the app) such a window can only be a leftover talking to an app that is gone.
+    Linux: the same for the app's own Chromium-family profile (a Firefox window is a tab of the user's own
+    browser, so it is left alone)."""
+    if hostos.LINUX:
+        try:
+            exe = next((shutil.which(n) for n in hostos.CHROMIUM_FAMILY if shutil.which(n)), None)
+            pids = stale_window_pids(linux_processes(), hostos.window_profile_dir(exe)) if exe else []
+            for pid in pids:
+                os.kill(pid, 15)
+            return pids
+        except Exception:                                # noqa: BLE001  never stop the app from starting
+            return []
     if os.name != "nt":
         return []
     try:
