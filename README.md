@@ -9,7 +9,7 @@
 </div>
 
 > [!IMPORTANT]
-> CD Archive Station reads discs only. It never writes to a source disc, never overwrites an existing image, and does not bypass copy protection.
+> CD Archive Station reads discs only. It never writes to a source disc or overwrites an existing preservation image.
 
 ## ✨ Features
 
