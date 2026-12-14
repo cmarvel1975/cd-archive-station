@@ -23,7 +23,7 @@ _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) e
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.7.7"
+APP_VERSION = "0.7.8"
 
 
 def library_root(c):
@@ -174,6 +174,49 @@ NO_MEDIA_TEXT = {
 }
 
 
+def saved_status(ddir, pkg, disc):
+    try:
+        return json.load(open(os.path.join(ddir, "read_result.json"), encoding="utf-8")).get("status", "")
+    except (OSError, ValueError):
+        r = next((r for r in rows() if r["software_package"] == pkg and str(r["disc_number"]) == str(disc)), None)
+        return (r or {}).get("verification_status", "")
+
+
+def already_saved_text(pkg, disc, status):
+    st = f" ({status})" if status else ""
+    return (f"Disc {int(disc)} of {pkg} is already saved{st}. Nothing was overwritten. To read it again, "
+            f"delete that disc in the Library first; to save this disc as another number, change Disc #.")
+
+
+def tidy_title(t):
+    """GAME.EXE often says MAFIA or HALF-LIFE: make all-capital names readable, keep short acronyms (GTA, III)."""
+    t = t.strip()
+    if t and t.upper() == t and re.search(r"[A-Z]", t):
+        t = re.sub(r"[A-Z0-9]+", lambda m: m.group(0).capitalize() if len(m.group(0)) > 3 else m.group(0), t)
+    return t
+
+
+def _label_stem(label):
+    return re.sub(r"[ _-]*(?:DIS[CK]|CD)[ _-]?\d+$", "", label or "", flags=re.I).strip(" _-").lower()
+
+
+def pick_package(sug, label, rs):
+    """(title, folder name) for the disc in the drive. Disc 2 of a game goes where disc 1 went: same label apart
+    from the CD number, or the same name in other letter case."""
+    good = [r for r in rs if r.get("verification_status") != "FAILED"]
+    stem = _label_stem(label)
+    if stem:
+        for r in good:
+            if (r.get("volume_label") or "").lower() != (label or "").lower() and _label_stem(r.get("volume_label")) == stem:
+                return r["title"] or r["software_package"], r["software_package"]
+    title = tidy_title(sug)
+    pkg = norm(title)
+    for r in good:
+        if r["software_package"].lower() == pkg.lower():
+            return r["title"] or r["software_package"], r["software_package"]
+    return title, pkg
+
+
 def cmd_inspect(a):
     vi = volume_info()
     if not vi:
@@ -217,7 +260,7 @@ def cmd_inspect(a):
                 sug = parts[1]
                 break
     sug = sug or vi["label"].replace("_", " ").title()
-    pkg = norm(sug)
+    sug, pkg = pick_package(sug, vi["label"], rows())
     existing = [int(r["disc_number"]) for r in rows() if r["software_package"] == pkg and r["verification_status"] != "FAILED"]
     m = re.search(r"(?:DISC|CD)[ _-]?(\d)", vi["label"], re.I)
     try:
@@ -431,7 +474,7 @@ def cmd_image(a):
     pdir = os.path.join(ROOT, pkg)
     ddir = os.path.join(pdir, f"Disc_{nn}")
     if os.path.isdir(ddir) and any(f.startswith(base + ".") for f in os.listdir(ddir)):
-        print(f"EXISTS: {ddir} already holds an image. Not overwriting.")
+        print("EXISTS: " + already_saved_text(pkg, a.disc, saved_status(ddir, pkg, a.disc)))
         print(read_text(os.path.join(ddir, "metadata.txt")))
         sys.exit(3)
     if not media_present():
@@ -571,7 +614,7 @@ def cmd_standard(a):
     os.makedirs(ddir, exist_ok=True)
     clear_interrupted(ddir, base, pkg, a.disc)
     if any(f.startswith(base + ".") for f in os.listdir(ddir)):
-        print(f"EXISTS: {ddir} already holds an image. Not overwriting.")
+        print("EXISTS: " + already_saved_text(pkg, a.disc, saved_status(ddir, pkg, a.disc)))
         sys.exit(3)
     if not media_present():
         print("NO_MEDIA")
@@ -738,7 +781,7 @@ def cmd_deep(a):
     os.makedirs(ddir, exist_ok=True)
     clear_interrupted(ddir, base, pkg, a.disc)
     if any(f.startswith(base + ".") or f.startswith(base + " (") for f in os.listdir(ddir)):
-        print(f"EXISTS: {ddir} already holds an image. Not overwriting.")
+        print("EXISTS: " + already_saved_text(pkg, a.disc, saved_status(ddir, pkg, a.disc)))
         sys.exit(3)
     vi = volume_info() or {"label": "", "serial": "", "filesystem": ""}
     log_session(f"START deep read {pkg} disc {nn} (label {vi['label']}, serial {vi['serial']}, plan {a.plan})")
@@ -1337,6 +1380,34 @@ def cmd_finish(a):
                       "statuses": [r["verification_status"] for r in rs]}))
 
 
+def cmd_move(a):
+    """Library: rename a game (no --disc) or move one disc into another game."""
+    import libmove
+    src, dst = a.package, norm(a.to)
+    try:
+        if a.disc is None:
+            libmove.rename_game(LIB, src, dst, a.title)
+            msg = f"Renamed {src} to {dst}" + (f" ({a.title})" if a.title else "")
+        else:
+            libmove.move_disc(LIB, src, a.disc, dst, a.to_disc or a.disc, a.title or None)
+            msg = f"Moved disc {a.disc} of {src} to disc {a.to_disc or a.disc} of {dst}"
+    except (libmove.MoveError, OSError) as e:
+        applog(f"move refused: {e}", "WARN")
+        print(f"MOVE FAILED: {e}")
+        sys.exit(4)
+    for pkg in {dst, src}:
+        rs = [r for r in rows() if r["software_package"] == pkg]
+        if os.path.isdir(os.path.join(ROOT, pkg)):
+            update_pkg_md(pkg, (rs[0]["title"] if rs else a.title) or pkg)
+    log_session(msg)
+    applog(msg, "EVENT")
+    try:
+        cmd_report(None)
+    except Exception as e:                      # the move is done; a stale summary report must not undo that
+        applog(f"library report not rebuilt after the move: {e!r}", "WARN")
+    print(json.dumps({"ok": True, "message": msg, "package": dst}))
+
+
 def cmd_report(a):
     rs = rows()
     du = shutil.disk_usage("C:\\")
@@ -1448,11 +1519,14 @@ def main():
     ex = sp.add_parser("extract", help="copy the files out of a disc image into files\\")
     ex.add_argument("--package", required=True); ex.add_argument("--disc", type=int, required=True)
     ex.add_argument("--copy", choices=["original", "fixed", "patched"], default="original")
+    mv = sp.add_parser("move", help="rename a game (no --disc) or move a disc into another game")
+    mv.add_argument("--package", required=True); mv.add_argument("--to", required=True)
+    mv.add_argument("--disc", type=int); mv.add_argument("--to-disc", type=int); mv.add_argument("--title", default="")
     sp.add_parser("report"); sp.add_parser("eject"); sp.add_parser("redump-update")
     a = ap.parse_args()
     {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
      "finish": cmd_finish, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill,
-     "deep": cmd_deep, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject,
+     "deep": cmd_deep, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
      "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c](a)
 
 
