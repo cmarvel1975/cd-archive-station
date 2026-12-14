@@ -74,8 +74,39 @@ class ScsiError(OSError):
         return self.key == 0x05 and self.asc == 0x21
 
 
+SENSE_TEXT_Q = {
+    (0x02, 0x3A, 0x01): "no disc in the drive (tray closed)",
+    (0x02, 0x3A, 0x02): "no disc: the drive's tray is open",
+}
+
+
 def sense_text(key, asc, ascq=0):
-    return SENSE_TEXT.get((key, asc)) or f"sense {key:02X}/{asc:02X}/{ascq:02X}"
+    return (SENSE_TEXT_Q.get((key, asc, ascq)) or SENSE_TEXT.get((key, asc))
+            or f"sense {key:02X}/{asc:02X}/{ascq:02X}")
+
+
+def tray_from_sense(key, asc, ascq=0):
+    """'open' (tray out), 'empty' (no disc), 'starting' (disc spinning up) or None (some other problem)."""
+    if key == 0x02 and asc == 0x3A:
+        return "open" if ascq == 0x02 else "empty"
+    if key == 0x02 and asc == 0x04:
+        return "starting"
+    return None
+
+
+def tray_state(letter):
+    """Ask the drive itself (TEST UNIT READY) why no disc can be read. 'ready', 'open', 'empty',
+    'starting' or None when the drive can't be asked. Slim USB drives can't pull their tray in, so
+    'open' is common right after the app ejects a disc."""
+    try:
+        with Drive(letter) as d:
+            try:
+                d.cmd([0, 0, 0, 0, 0, 0], timeout=5)
+                return "ready"
+            except ScsiError as e:
+                return tray_from_sense(e.key, e.asc, e.ascq)
+    except OSError:
+        return None
 
 
 class Drive:
