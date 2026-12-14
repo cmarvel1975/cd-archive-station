@@ -16,6 +16,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -38,6 +39,7 @@ DIRECTX = {"url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4
 HELPERS = ("wincdemu", "directx", "directplay")
 DOSBOX_REPO = "dosbox-staging/dosbox-staging"
 CLOUDFLARED_REPO = "cloudflare/cloudflared"
+FFMPEG_REPO = "BtbN/FFmpeg-Builds"           # official FFmpeg Windows builds linked from ffmpeg.org
 
 
 def _get(url, timeout=120):
@@ -166,6 +168,57 @@ def cloudflared():
     return exe
 
 
+def ffmpeg(log=print):
+    """Path to ffmpeg.exe (ffprobe.exe sits next to it), downloading on first use: the newest release
+    branch of the FFmpeg builds ffmpeg.org links for Windows (GPL, shared DLLs: ~90 MB), checked against
+    GitHub's published SHA-256."""
+    root = os.path.join(TOOLS, "ffmpeg")
+    exe = os.path.join(root, "bin", "ffmpeg.exe")
+    if os.path.exists(exe) and os.path.exists(os.path.join(root, "bin", "ffprobe.exe")):
+        return exe
+    rel = json.loads(_get(f"https://api.github.com/repos/{FFMPEG_REPO}/releases/latest", 30))
+    best = None
+    for a in rel.get("assets", []):
+        m = re.fullmatch(r"ffmpeg-n(\d+)\.(\d+)-latest-win64-gpl-shared-[\d.]+\.zip", a["name"])
+        if m and (best is None or (int(m.group(1)), int(m.group(2))) > best[0]):
+            best = ((int(m.group(1)), int(m.group(2))), a)
+    if not best:
+        raise RuntimeError("no Windows download in the newest FFmpeg builds")
+    asset = best[1]
+    want = str(asset.get("digest") or "").replace("sha256:", "")
+    if not want:
+        raise RuntimeError("GitHub published no checksum for FFmpeg; not installing an unchecked download")
+    log(f"Downloading FFmpeg {best[0][0]}.{best[0][1]} (about {asset.get('size', 0) // 1048576} MB)…")
+    data = _get(asset["browser_download_url"], 900)
+    _check(data, want, "FFmpeg")
+    tmp = root + ".download"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    zp = os.path.join(tmp, asset["name"])
+    open(zp, "wb").write(data)
+    with zipfile.ZipFile(zp) as z:
+        for m in z.infolist():               # only bin\ (ffmpeg, ffprobe and their DLLs) and the licence
+            parts = m.filename.split("/")
+            if len(parts) == 3 and parts[1] == "bin" and parts[2] or len(parts) == 2 and parts[1] == "LICENSE.txt":
+                out = os.path.join(tmp, *parts[1:])
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                with z.open(m) as src, open(out, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+    os.remove(zp)
+    if not os.path.exists(os.path.join(tmp, "bin", "ffmpeg.exe")):
+        raise RuntimeError("FFmpeg could not be unpacked")
+    shutil.rmtree(root, ignore_errors=True)
+    os.replace(tmp, root)
+    with open(os.path.join(root, "VERSION.txt"), "w") as f:
+        f.write(asset["name"])
+    return exe
+
+
+def ffprobe():
+    p = os.path.join(TOOLS, "ffmpeg", "bin", "ffprobe.exe")
+    return p if os.path.exists(p) else None
+
+
 def wincdemu_batchmnt():
     for base in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", "")):
         for n in ("batchmnt64.exe", "batchmnt.exe"):
@@ -291,7 +344,8 @@ def status():
             break
     return {"sevenzip": has(os.path.join(TOOLS, "7zip", "7z.exe")), "dosbox": bool(db),
             **helpers_status(),
-            "cloudflared": has(os.path.join(TOOLS, "cloudflared", "cloudflared.exe"))}
+            "cloudflared": has(os.path.join(TOOLS, "cloudflared", "cloudflared.exe")),
+            "ffmpeg": has(os.path.join(TOOLS, "ffmpeg", "bin", "ffmpeg.exe"))}
 
 
 if __name__ == "__main__":

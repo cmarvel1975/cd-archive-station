@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.6.9"
+APP_VERSION = "0.7.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -184,6 +184,8 @@ class Job:
         with self.lock:
             if self.running():
                 return False, "Another task is still running."
+            if movie_busy():
+                return False, "A movie backup is running (Movies page). Start this when it has finished."
             cmd = [python_exe(), "-u", os.path.join(HERE, "cdarchive.py")] + args
             self.log.clear()
             self.log.append(f"> {action}: {' '.join(args)}")
@@ -438,7 +440,7 @@ def state():
                                                "eject_after": c.get("eject_after", True),
                                                "github_token_set": bool(c.get("github_token_dpapi") or c.get("github_token")),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
-            "update": dict(UPDATE), "tools": dict(TOOLS_STATE), "import": dict(IMPORT_STATE),
+            "update": dict(UPDATE), "tools": dict(TOOLS_STATE), "import": dict(IMPORT_STATE), "movie": dict(MOVIE_STATE),
             "helpers": helpers_banner(c),
             "drive": DRIVE.state, "job": {**JOB.info, "running": JOB.running(), "log": list(JOB.log)[-150:]},
             "progress": read_progress(), "map": read_map() if JOB.running() else None, "disk": disk,
@@ -644,6 +646,109 @@ def import_op(d):
     return False, "unknown"
 
 
+# ---------------------------------------------------------------- movies (movies.py)
+MOVIE_STATE = {"stage": None, "message": "", "fraction": 0}
+MOVIE_SCANS = {}
+
+
+def movies_root():
+    return os.path.join(library_root(), "movies")
+
+
+def pick_path(folder=False):
+    """Windows' Open dialog for a video file, or the folder picker. Returns a path or ''."""
+    if folder:
+        ps = ("Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}; "
+              "$d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Pick the folder with the video'; "
+              "if ($d.ShowDialog($f) -eq 'OK') { $d.SelectedPath }")
+    else:
+        ps = ("Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}; "
+              "$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Pick the video file'; "
+              "$d.Filter = 'Video files|*.mpg;*.mpeg;*.vob;*.dat;*.avi;*.mp4;*.m4v;*.mov;*.mkv;*.wmv;*.asf;*.flv;*.3gp;*.ts;*.m2ts;*.mts;*.dv;*.webm;*.mod;*.tod|All files (*.*)|*.*'; "
+              "$d.InitialDirectory = [Environment]::GetFolderPath('MyVideos'); "
+              "if ($d.ShowDialog($f) -eq 'OK') { $d.FileName }")
+    r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
+                       timeout=900, creationflags=NO_WINDOW)
+    return r.stdout.strip()
+
+
+def movie_busy():
+    return MOVIE_STATE.get("stage") == "working"
+
+
+def movie_op(d):
+    import movies
+    op = d.get("op")
+    if op == "list":
+        lib = movies.library(movies_root())
+        return True, {"movies": [{"package": p["package"], "title": p["title"],
+                                   "discs": [{"disc": x["disc"], "movies": x["meta"].get("movies", []),
+                                              "kind": x["meta"].get("kind"), "created": x["meta"].get("created"),
+                                              "unreadable": x["meta"].get("unreadable_sectors", 0),
+                                              "original": bool(x["original_dir"]), "sizes": x["sizes"]}
+                                             for x in p["discs"]]} for p in lib],
+                      "drives": DRIVE.state.get("drives", []), "root": movies_root()}
+    if op in ("scan", "pick", "pick_folder"):
+        src = str(d.get("source", ""))
+        if op != "scan":
+            src = pick_path(folder=op == "pick_folder")
+            if not src:
+                return True, {"cancelled": True}
+        elif re.fullmatch(r"[A-Za-z]:", src):
+            src += "\\"
+        r = movies.scan(src)
+        MOVIE_SCANS.clear()
+        MOVIE_SCANS[r["source"]] = r
+        return True, {k: v for k, v in r.items()} | {"items": [{k: i[k] for k in ("id", "name", "size")} for i in r["items"]]}
+    if op == "start":
+        if movie_busy():
+            return False, "A movie backup is already running."
+        if JOB.running():
+            return False, "A disc is being read on the Station page. Start the movie when it has finished."
+        r = MOVIE_SCANS.get(str(d.get("source", "")))
+        if not r:
+            return False, "Scan the disc or file again first."
+        ids = [str(x) for x in d.get("items") or []]
+        title = re.sub(r"[\x00-\x1f]", "", str(d.get("title") or "")).strip()[:80]
+        if not title:
+            return False, "Give the movie a title, for example \"Christmas 1994\"."
+        disc = int(d.get("disc") or 0) or None
+        keep = bool(d.get("keep", True))
+        quality = d.get("quality") if d.get("quality") in ("high", "good", "small") else "good"
+        MOVIE_STATE.update(stage="working", message="Starting…", fraction=0, title=title)
+
+        def run():
+            try:
+                os.makedirs(movies_root(), exist_ok=True)
+                meta = movies.backup(r, ids, movies_root(), title, disc, keep, quality,
+                                     log=lambda m: None,
+                                     status=lambda m, f: MOVIE_STATE.update(message=m, fraction=f),
+                                     app_version=APP_VERSION)
+                n = len(meta["movies"])
+                MOVIE_STATE.update(stage="done", fraction=1, package=meta["package"],
+                                   message=f"{meta['title']} disc {meta['disc']} saved: {n} movie{'s' if n != 1 else ''}"
+                                   + (f". {meta['unreadable_sectors']} unreadable spot(s) on the disc were filled with blanks"
+                                      if meta["unreadable_sectors"] else "") + ".")
+            except Exception as e:                       # noqa: BLE001  shown to the user
+                MOVIE_STATE.update(stage="error", message=str(e))
+        threading.Thread(target=run, daemon=True).start()
+        return True, "started"
+    if op in ("open", "play"):
+        pkg = str(d.get("package", ""))
+        dd = os.path.join(movies_root(), pkg, f"Disc_{int(d.get('disc') or 0):02d}")
+        if not pkg or not inside_roots(dd) or not os.path.isdir(dd):
+            return False, "not found"
+        if op == "play":
+            f = os.path.join(dd, "movie", os.path.basename(str(d.get("file", ""))))
+            if not os.path.isfile(f):
+                return False, "not found"
+            os.startfile(f)
+        else:
+            os.startfile(dd)
+        return True, "ok"
+    return False, "unknown"
+
+
 # ---------------------------------------------------------------- library sharing (share.py)
 def share_catalogue():
     """The library as the guest page sees it (folders stay on this side; guests only get names and sizes)."""
@@ -668,6 +773,12 @@ def share_catalogue():
                           "sizes": {c: v["size"] for c, v in info["copies"].items()}})
         if discs:
             out.append({"package": p["package"], "title": (p["title"] if p["title"] and p["title"] != p["package"] else p["package"].replace("_", " ")), "discs": discs})
+    import movies
+    for p in movies.library(movies_root()):          # movies: package names get a prefix so they never mix with games
+        discs = [{"disc": x["disc"], "status": "MOVIE", "verdict": None, "redump": None,
+                  "copies": {c: x[c + "_dir"] for c in ("movie", "original") if x[c + "_dir"]},
+                  "sizes": {c: x["sizes"][c] for c in ("movie", "original") if x[c + "_dir"]}} for x in p["discs"]]
+        out.append({"package": "movies/" + p["package"], "title": p["title"], "kind": "movie", "discs": discs})
     return out
 
 
@@ -907,7 +1018,8 @@ class H(BaseHTTPRequestHandler):
             v = _share().owner_view()
             import tools
             v["tool_ready"] = tools.status().get("cloudflared", False)
-            v["games"] = [{"package": p["package"], "title": p["title"]} for p in library()]
+            v["games"] = [{"package": p["package"], "title": ("Movie: " if p.get("kind") == "movie" else "") + p["title"]}
+                          for p in share_catalogue()]
             return self._send(200, v)
         if u.path == "/api/update/check":
             try:
@@ -943,6 +1055,12 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/import":
             try:
                 ok, msg = import_op(d)
+            except Exception as e:                    # noqa: BLE001  shown to the user
+                ok, msg = False, str(e)
+            return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
+        if p == "/api/movies":
+            try:
+                ok, msg = movie_op(d)
             except Exception as e:                    # noqa: BLE001  shown to the user
                 ok, msg = False, str(e)
             return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
@@ -1143,6 +1261,10 @@ def main():
             show_existing(url)
         print(url)
         return
+    try:
+        os.makedirs(movies_root(), exist_ok=True)      # the library's movies folder (Movies page)
+    except OSError:
+        pass
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
     port = srv.server_address[1]
     with open(PORT_FILE, "w") as f:
@@ -1154,7 +1276,7 @@ def main():
     def reaper():   # exit when the window has been closed for a minute and nothing is running
         while True:
             time.sleep(10)
-            if time.time() - LAST_PING[0] > 60 and not JOB.running() and not (SHARE and SHARE.active):
+            if time.time() - LAST_PING[0] > 60 and not JOB.running() and not movie_busy() and not (SHARE and SHARE.active):
                 try:
                     os.remove(PORT_FILE)
                 except OSError:
