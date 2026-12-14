@@ -97,7 +97,7 @@ iso_and_files/
 ├── play/<Package>/C/             DOSBox C: drive for installs (archive copies untouched)
 └── movies/<Title>/Disc_01/       home videos (Movies page)
     ├── original/                 the disc's files exactly as read (VIDEO_TS, MPEGAV, ...)
-    ├── movie/<Title>_Disc_01.mp4 H.264 + AAC, plays anywhere (…_Part_02.mp4 for more videos)
+    ├── movie/<Title>_Disc_01.mp4 H.264 + AAC, plays anywhere (or numbered parts when split is enabled)
     └── <Title>_Disc_01.hashes.txt · <Title>_Disc_01.log · movie.json
 ```
 
