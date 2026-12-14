@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.7.4"
+APP_VERSION = "0.7.5"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -1409,6 +1409,24 @@ def show_existing(url):
     u32.SetForegroundWindow(hwnd)
 
 
+def refresh_redump():
+    """Keep the redump list current (new discs are added every day): download it again when it is more
+    than a week old. Quietly keeps the old list when offline."""
+    try:
+        import redump
+        if not redump.needs_update():
+            return
+        name = redump.update()
+        msg, lvl = f"redump list updated: {name}", "INFO"
+    except Exception as e:      # noqa: BLE001  offline or the site is down: the old list still works
+        msg, lvl = f"redump list not updated: {e}", "WARN"
+    try:
+        import cdarchive
+        cdarchive.applog(msg, lvl)
+    except Exception:           # noqa: BLE001
+        pass
+
+
 def main():
     no_window = "--no-window" in sys.argv
     url = None
@@ -1436,6 +1454,7 @@ def main():
     url = f"http://127.0.0.1:{port}/?t={TOKEN}"
     DRIVE.start()
     threading.Thread(target=command_watch, daemon=True).start()
+    threading.Thread(target=refresh_redump, daemon=True).start()
 
     def reaper():   # exit when the window has been closed for a minute and nothing is running
         while True:

@@ -41,8 +41,15 @@ PROTECTED, SKIPPED = 4, 5     # copy-protection area: read and unreadable / pred
 
 # Drive time allowed for copy-protection areas, per plan. Their unreadable sectors are made that way on
 # purpose; every failed read costs the drive ~10 s of internal retries, so they are never re-read in rounds.
-AREA_BUDGET = {"quick": 180, "deep": 720, "max": 3600}
+# Measured on a GT50N with Mafia CD 1 (SafeDisc 2.70): an unreadable sector read on its own fails in ~9 s,
+# readable ones take ~5 ms each even one at a time, but a 4-sector read holding ONE unreadable sector ran into
+# the 60 s command timeout and left the drive busy for another ~25 s. So protection areas are read one sector
+# at a time.
+# A full SafeDisc area (~600 unreadable sectors) takes ~1.5-2 h on such a drive: only the "max" plan waits
+# for that (and may then match redump exactly); the others keep what they could read in their time.
+AREA_BUDGET = {"quick": 60, "deep": 300, "max": 7200}
 AREA_MIN = 64                 # unallocated stretch (sectors) treated as a protection area
+AREA_CHUNK = 1                # sectors per read inside a protection area (see above)
 
 PLANS = {
     # (speed x or None = max, tries per sector in this round)
@@ -196,6 +203,13 @@ def detect_protection(d, count):
             "areas": areas}
 
 
+def _protection_fill(lba, mode):
+    """How redump stores a sector of a protection area that cannot be read (redumper/DiscImageCreator):
+    sync, the sector's own address and mode, then 0x55 bytes. Its EDC does not check out, so nobody can
+    mistake it for data that was read."""
+    return cdsector.SYNC + cdsector.msf_header(lba) + bytes([mode or 1]) + b"\x55" * (RAW - 16)
+
+
 def _placeholder(lba, mode):
     return rawgen.sector_ref(lba, bytes(2048)) if mode != 2 else (cdsector.SYNC + cdsector.msf_header(lba) + b"\x02" + bytes(RAW - 16))
 
@@ -344,12 +358,15 @@ class DataReader:
                 self.status[x - self.start] = PROTECTED
                 self.map.bad.discard(x)
                 self.map.prot.add(x)
+                self._write(x, _protection_fill(x, self.mode))
 
     def _read(self, lba, n):
+        t0 = time.time()
         try:
             return self.d.read_cd(lba, n, c2=True)
         except ScsiError as e:
             self._err(e)
+            log("area_read_error", lba=lba, n=n, seconds=round(time.time() - t0, 1), error=str(e))
             self._settle(e)
             return None
 
@@ -364,7 +381,7 @@ class DataReader:
             if self.status[x - self.start] == TODO:
                 self.status[x - self.start] = SKIPPED
                 self.map.prot.add(x)
-                self._write(x, _placeholder(x, self.mode or 1))
+                self._write(x, _protection_fill(x, self.mode))
 
     def _run_end(self, s, b, hint, deadline):
         """s is unreadable: find the first readable sector after the run that starts at s (or b).
@@ -449,7 +466,7 @@ class DataReader:
                          f"{len(self.map.prot):,} unreadable on purpose, skipped")
             if fit is None:
                 if not failed_once:
-                    n = min(CHUNK, b - lba)
+                    n = min(AREA_CHUNK, b - lba)
                     items = self._read(lba, n)
                     if items:
                         self._take(lba, items)
@@ -471,7 +488,7 @@ class DataReader:
             stop = min(nxt - jit, b)
             fail = None
             while lba < stop and time.time() <= deadline:
-                n = min(CHUNK, stop - lba)
+                n = min(AREA_CHUNK, stop - lba)
                 items = self._read(lba, n)
                 if items:
                     self._take(lba, items)

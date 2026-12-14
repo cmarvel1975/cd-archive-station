@@ -122,6 +122,8 @@ class FakeDrive:
         self.reads += 1
         self.bad_reads += len(bad)
         cost = len(bad) * self.BAD_COST + (count - len(bad)) * self.GOOD_COST
+        if bad and count > 1:
+            cost = self.TIMEOUT     # real drive: a multi-sector read holding an unreadable sector times out
         if cost >= self.TIMEOUT:
             self.clock.now += self.TIMEOUT
             raise ScsiError("Windows refused the drive command (error 121)")

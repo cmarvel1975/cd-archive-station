@@ -5,6 +5,16 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.5] - 2026-12-14
+
+### Added
+- 🔒 **Copy-protected discs read in minutes, not hours.** The deep read now spots SafeDisc and LaserLock (and names SecuROM) from the disc's own files. Their protection area, which sits outside every game file, is read last: the reader learns the pattern of sectors made unreadable on purpose and skips them instead of letting the drive retry each one for ~10 seconds. Every game file is still read and proven as before. Mafia CD 1 (SafeDisc 2) went from a read that stalled at sector 360 to a full read.
+- New status **PROTECTED** ("Verified, copy-protected"): every file proven, only the protection area's unreadable sectors are blank. It can be shared like a verified disc. The read report has a Copy protection section, and the sector map shows the area in purple.
+- Progress keeps updating while the drive retries a damaged spot (it used to look frozen for minutes).
+
+### Fixed
+- After a drive command timed out (Windows error 121), the next command was often refused too while the drive kept retrying; the reader now waits for the drive to answer first.
+
 ## [0.7.4] - 2026-12-14
 
 ### Added

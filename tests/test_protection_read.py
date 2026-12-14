@@ -71,6 +71,15 @@ class ProtectionReadTests(unittest.TestCase):
         readable = [x for x in range(*AREA) if x not in bad]
         self.assertGreaterEqual(self._bin_ok(d, readable), int(len(readable) * 0.9))
         self.assertFalse(res["verified"])
+        # unreadable protection sectors are stored the redump way: sync + address + mode, then 0x55
+        import cdsector
+        with open(os.path.join(self.tmp.name, "Test (Track 01).bin"), "rb") as f:
+            for lba in sorted(bad)[:3] + sorted(bad)[-3:]:
+                f.seek(lba * 2352)
+                raw = f.read(2352)
+                self.assertEqual(raw[:16], cdsector.SYNC + cdsector.msf_header(lba) + b"\x01")
+                self.assertEqual(set(raw[16:]), {0x55})
+                self.assertFalse(cdsector.check(raw, lba)[0])
 
     def test_readable_protection_area_costs_nothing_extra(self):
         d = FakeDrive(COUNT, FILES, clock=Clock())
