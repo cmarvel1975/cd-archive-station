@@ -23,7 +23,7 @@ _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) e
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.7.6"
+APP_VERSION = "0.7.7"
 
 
 def library_root(c):
@@ -159,10 +159,25 @@ def read_text(p, n=4000):
         return f"<unreadable: {e}>"
 
 
+def tray_state():
+    try:
+        import scsi
+        return scsi.tray_state(DRIVE)
+    except Exception:
+        return None
+
+
+NO_MEDIA_TEXT = {
+    "open": "the drive's tray is open: push it in until it clicks, then try again",
+    "empty": "no disc in the drive",
+    "starting": "the disc is still starting up: wait a few seconds and try again",
+}
+
+
 def cmd_inspect(a):
     vi = volume_info()
     if not vi:
-        print(json.dumps({"error": "no readable media"}))
+        print(json.dumps({"error": NO_MEDIA_TEXT.get(tray_state(), "no readable media")}))
         return
     root = DRIVE + "\\"
     top = []

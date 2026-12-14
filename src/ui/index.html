@@ -761,7 +761,7 @@ function render(s) {
   // drive card
   $('#dname').textContent = (d.letter || '?') + ' drive';
   $('#ddot').className = 'dot ' + (run ? 'busy' : d.ready ? 'ok' : d.busy ? 'warn' : '');
-  $('#dsub').innerHTML = run ? 'Busy: ' + esc(job.action) : d.ready ? `<b style="color:var(--text)">${esc(d.label || 'Untitled disc')}</b> · ${fmtB(d.size)}` : d.busy ? 'Drive is slow to answer' : 'No disc';
+  $('#dsub').innerHTML = run ? 'Busy: ' + esc(job.action) : d.ready ? `<b style="color:var(--text)">${esc(d.label || 'Untitled disc')}</b> · ${fmtB(d.size)}` : d.busy ? 'Drive is slow to answer' : d.tray === 'open' ? 'Tray is open' : 'No disc';
   $('#disk').textContent = s.disk ? `Archive disk: ${fmtB(s.disk.free)} free of ${fmtB(s.disk.total)}` : '';
   // buttons
   ['#b-image','#b-ident','#b-salv','#b-eject','#b-finish'].forEach(b => $(b).disabled = run);
@@ -779,6 +779,8 @@ function render(s) {
   } else if (job.action && job.exit != null && job.ended && Date.now() / 1000 - job.ended < 3600 && job.action !== 'identify') {
     title = job.exit === 0 ? 'Finished' : 'Stopped with a problem'; sub = txt || '';
   } else if (d.ready) { title = 'Disc ready'; sub = 'Identify it, check the title, then press Image.'; }
+  else if (d.tray === 'open') { title = 'The tray is open'; sub = 'Put the disc in and push the tray in until it clicks. This drive can\'t close it by itself.'; }
+  else if (d.tray === 'starting') { title = 'Disc is starting up'; sub = 'Give it a few seconds.'; }
   else { title = 'Waiting for a disc'; sub = 'Put a CD in the ' + (d.letter || '') + ' drive.'; }
   $('#stitle').textContent = title; $('#ssub').textContent = sub;
   const o = run ? (job.action === 'salvage' ? pctIn(txt) : overall(step, sp)) : (step === 5 ? 100 : null);

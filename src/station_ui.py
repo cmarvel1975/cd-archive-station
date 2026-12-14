@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.7.6"
+APP_VERSION = "0.7.7"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -163,6 +163,12 @@ class DriveWatch(threading.Thread):
             t.start()
             t.join(8)                                   # a struggling drive can hang this call
             st = res or {"ready": False, "label": "", "fs": "", "serial": "", "size": 0, "busy": True}
+            if not st.get("ready") and not st.get("busy") and not JOB.running() and not movie_busy():
+                try:   # ask the drive why: an open tray looks the same as an empty one to Windows
+                    import scsi
+                    st["tray"] = scsi.tray_state(letter)
+                except Exception:
+                    pass
             st.update(letter=letter, drives=cds)
             self.state = st
             time.sleep(2)

@@ -5,6 +5,11 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.7.7] - 2026-12-14
+
+### Fixed
+- After a disc is ejected, a slim USB drive leaves its tray open (it can't pull it back in). The app said "no readable media" and the Station page said "Waiting for a disc", so a disc sitting in an open tray looked invisible. The app now asks the drive itself: the Station page says **The tray is open** (push it in until it clicks), and Identify says the same instead of "no readable media". A disc that is still spinning up is named too.
+
 ## [0.7.6] - 2026-12-14
 
 ### Fixed
