@@ -130,3 +130,26 @@ class ProtectionReportTests(unittest.TestCase):
         self.assertIn("256-10,255", rep)
         self.assertIn("[!NOTE]", rep)
         self.assertIn("PROTECTED", cdarchive.BADGE)
+
+
+class AreaReadCountTests(unittest.TestCase):
+    def test_each_unreadable_sector_is_tried_at_most_once_while_learning(self):
+        tmp = tempfile.TemporaryDirectory()
+        try:
+            deepread.MAP_FILE, deepread.LOG = None, os.path.join(tmp.name, "log.jsonl")
+            bad = safedisc_like(*AREA)
+            d = FakeDrive(COUNT, FILES, bad=bad, clock=Clock())
+            tried = []
+            orig = d.read_cd
+
+            def spy(lba, count, c2=True, audio=False):
+                if count == 1 and lba in bad:
+                    tried.append(lba)
+                return orig(lba, count, c2, audio)
+            d.read_cd = spy
+            with patch.object(deepread, "Drive", lambda letter: d), patch.object(deepread, "time", d.clock):
+                deepread.image("E", tmp.name, "Test", plan="deep")
+            self.assertEqual(len(tried), len(set(tried)), sorted(x for x in set(tried) if tried.count(x) > 1))
+        finally:
+            deepread.MAP_FILE = deepread.LOG = None
+            tmp.cleanup()

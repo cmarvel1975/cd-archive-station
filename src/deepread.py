@@ -498,7 +498,7 @@ class DataReader:
                 self.say(f"Copy protection area: sector {lba - S:,} ({100 * (lba - a) // max(b - a, 1)}% of the area), "
                          f"{len(self.map.prot):,} unreadable on purpose, skipped")
             if fit is None:
-                if not failed_once:
+                if not failed_once and AREA_CHUNK > 1:
                     n = min(AREA_CHUNK, b - lba)
                     items = self._read(lba, n)
                     if items:
