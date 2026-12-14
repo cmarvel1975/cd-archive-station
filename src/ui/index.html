@@ -78,7 +78,7 @@ main{overflow:auto;padding:22px 28px 26px;min-width:0}
 .top{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:18px}
 .top h1{font-size:26px;font-weight:700}
 .top p{margin:2px 0 0;color:var(--muted);font-size:14px}
-.iconbtn{border:1px solid var(--line2);background:var(--panel2);border-radius:12px;width:40px;height:40px;display:grid;place-items:center;cursor:pointer;transition:.15s}
+.iconbtn{color:var(--text);flex:none;border:1px solid var(--line2);background:var(--panel2);border-radius:12px;width:40px;height:40px;display:grid;place-items:center;cursor:pointer;transition:.15s}
 .iconbtn:hover{border-color:var(--accent);box-shadow:0 0 0 3px var(--info-bg)}
 .grid{display:grid;grid-template-columns:minmax(0,1.62fr) minmax(330px,1fr);gap:18px;align-items:start}
 .card{padding:20px}
@@ -235,6 +235,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
 .sharelink{font:14px var(--mono);padding:10px 12px;border-radius:12px;border:1px solid var(--line2);background:color-mix(in srgb,var(--bg) 55%,transparent);word-break:break-all}
 .codebox{font:700 26px/1.2 var(--mono);letter-spacing:.12em;padding:14px;border-radius:14px;text-align:center;background:var(--ok-bg);color:var(--ok);border:1px dashed color-mix(in srgb,var(--ok) 50%,transparent)}
 .req{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.shclear{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px;font-size:12.5px}
 .mvbar{height:8px;border-radius:8px;background:var(--todo);overflow:hidden;margin-top:12px}
 .mvbar i{display:block;height:100%;width:0;border-radius:8px;background:linear-gradient(90deg,var(--ok),var(--accent),var(--accent2));transition:width .6s ease}
 .mvitem{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
@@ -384,8 +385,8 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
         <div class="stack">
           <div class="card glass"><h2>Disc image <span class="sub" id="p-sub"></span></h2>
             <div id="p-images"><div class="muted">Pick a disc at the top.</div></div>
-            <div class="btns" style="grid-template-columns:repeat(3,1fr)">
-              <button class="btn" data-op="mount">Mount in Windows</button><button class="btn" data-op="unmount">Unmount all</button><button class="btn" data-op="test">Test image</button></div>
+            <div class="btns" style="grid-template-columns:1fr auto auto">
+              <button class="btn" data-op="mount">Mount in Windows</button><button class="iconbtn" data-op="unmount" title="Unmount all virtual discs" aria-label="Unmount all virtual discs"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5l7 9H5z"/><path d="M5 19h14"/></svg></button><button class="iconbtn" data-op="test" title="Test the image against its hashes" aria-label="Test the image against its hashes"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></button></div>
             <label class="check" style="margin-top:10px"><input type="checkbox" id="p-music"> Mount with music tracks (BIN/CUE, needs WinCDEmu)</label>
             <p class="muted" style="font-size:13px;margin:8px 0 0">Mounts on the last free drive letter (Z:, then Y:, and so on), never on a letter your PC already uses.</p>
             <div id="p-mounted" class="muted" style="font-size:13.5px;margin-top:8px"></div>
@@ -463,12 +464,14 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
           <div class="card glass"><h2>Share link <span class="sub" id="sh-online"></span></h2>
             <div id="sh-status" class="muted">Sharing is off.</div>
             <div id="sh-linkbox" style="display:none;margin-top:10px"><div class="sharelink" id="sh-link"></div>
-              <div class="acts"><button class="btn" id="sh-copylink">Copy link</button></div></div>
+              <div class="acts"><button class="iconbtn" id="sh-copylink" title="Copy the link" aria-label="Copy the link"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></button></div></div>
             <div class="acts"><button class="btn primary" id="sh-start">Start sharing</button><button class="btn danger" id="sh-stop" style="display:none">Stop sharing</button></div>
             <p class="muted" style="font-size:13px;margin:10px 0 0">The link is a private Cloudflare tunnel straight to this PC: no port forwarding, and nothing is uploaded or stored anywhere. It works while this app is open, and it changes every time you start sharing.</p>
           </div>
-          <div class="card glass"><h2>Requests <span class="sub" id="sh-reqcount"></span></h2><div id="sh-reqs" class="muted">No requests yet.</div></div>
-          <div class="card glass"><h2>Activity</h2><div id="sh-act" class="muted" style="font-size:13.5px;max-height:260px;overflow:auto">Nothing yet.</div></div>
+          <div class="card glass"><h2>Requests <span class="sub" id="sh-reqcount"></span></h2><div id="sh-reqs" class="muted">No requests yet.</div>
+            <div class="shclear"><button class="iconbtn" data-clear="requests" title="Clear refused and expired requests" aria-label="Clear refused and expired requests"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg></button></div></div>
+          <div class="card glass"><h2>Activity</h2><div id="sh-act" class="muted" style="font-size:13.5px;max-height:260px;overflow:auto">Nothing yet.</div>
+            <div class="shclear"><button class="iconbtn" data-clear="activity" title="Clear this list (logs\\sharing.log keeps everything)" aria-label="Clear this list (logs\\sharing.log keeps everything)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg></button></div></div>
         </div>
         <div class="stack">
           <div class="card glass"><h2>Invite someone</h2>
@@ -477,11 +480,13 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
               <select class="in" id="sh-days"><option value="1">1 day</option><option value="3">3 days</option><option value="7" selected>7 days</option><option value="30">30 days</option></select></div>
               <div><label class="f" for="sh-scope">They can see</label><select class="in" id="sh-scope"><option value="all">The whole library</option><option value="pick">Only titles I pick</option></select></div></div>
             <div class="gamepick" id="sh-games" style="display:none"></div>
+            <div id="sh-hidden" class="muted" style="font-size:13px;line-height:1.5;margin-top:12px"></div>
             <button class="btn primary" id="sh-create" style="width:100%;margin-top:10px">Create invite code</button>
             <div id="sh-new" style="display:none;margin-top:14px"><div class="muted" style="font-size:13px;margin-bottom:6px">Send this code to <b id="sh-newname"></b>. It is shown <b>only once</b>.</div>
               <div class="codebox" id="sh-code"></div><button class="btn" id="sh-copymsg" style="width:100%;margin-top:8px">Copy link + code as a message</button></div>
           </div>
-          <div class="card glass"><h2>Invites</h2><div id="sh-invites" class="muted">None yet.</div></div>
+          <div class="card glass"><h2>Invites</h2><div id="sh-invites" class="muted">None yet.</div>
+            <div class="shclear"><button class="iconbtn" data-clear="invites" title="Clear revoked and expired invites" aria-label="Clear revoked and expired invites"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg></button><button class="btn" data-clear="old">Clear all old entries</button></div></div>
           <div class="card glass how"><h2 style="color:var(--text)">How it stays private</h2>
             <ul><li><span>1</span><div>Codes are long and random, stored only as a hash, and wrong guesses are <b>rate limited</b>.</div></li>
             <li><span>2</span><div>Guests see finished titles, disc numbers and sizes, <b>never your file list or folders</b>. Each download needs <b>your approval</b> and expires after 48 hours.</div></li>
@@ -494,7 +499,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
     <!-- LOGS -->
     <section class="view" id="v-logs">
       <div class="top"><div><h1>Logs</h1><p>Everything the station did, and every step of every read.</p></div>
-        <div style="display:flex;gap:10px"><select class="in" id="lg-pick" style="width:320px"></select><button class="btn" id="lg-refresh">Refresh</button><button class="btn" id="lg-open">Open logs folder</button></div></div>
+        <div style="display:flex;gap:10px"><select class="in" id="lg-pick" style="width:320px"></select><button class="iconbtn" id="lg-refresh" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg></button><button class="iconbtn" id="lg-open" title="Open the logs folder" aria-label="Open the logs folder"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></div></div>
       <div class="tabs" id="lg-tabs"><button class="tab on" data-k="app">App log</button><button class="tab" data-k="session">Session log</button><button class="tab" data-k="report">Read report</button><button class="tab" data-k="readlog">Sector-by-sector read log</button></div>
       <pre class="big" id="lg-body">Loading…</pre>
     </section>
@@ -584,7 +589,7 @@ async function loadMovies() {
   $('#mv-list').innerHTML = r.movies.length ? r.movies.map(p => p.discs.map(d => `<div class="mvitem"><div style="min-width:0"><b>${esc(p.title)}</b> <span class="muted">disc ${d.disc}</span>
       <div class="copies" style="margin-top:6px"><span class="cp movie on">MP4 · ${fmtB(d.sizes.movie)}</span>${d.original ? ` <span class="cp original on">original · ${fmtB(d.sizes.original)}</span>` : ''}${d.unreadable ? ` <span class="badge b-warn">${d.unreadable} blank spot(s)</span>` : ''}</div>
       ${d.movies.map(m => `<div class="muted" style="font-size:13px;margin-top:4px"><a href="#" data-mvplay="${esc(p.package)}|${d.disc}|${esc(m.file)}">▶ ${esc(m.file)}</a>${m.seconds ? ' · ' + fmtDur(m.seconds) : ''}</div>`).join('')}</div>
-      <div><button class="btn" data-mvopen="${esc(p.package)}|${d.disc}">Open folder</button></div></div>`).join('')).join('') : 'No movies yet.';
+      <div><button class="iconbtn" data-mvopen="${esc(p.package)}|${d.disc}" title="Open the folder" aria-label="Open the folder"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></div></div>`).join('')).join('') : 'No movies yet.';
   document.querySelectorAll('[data-mvplay]').forEach(a => a.onclick = e => { e.preventDefault(); const [package, disc, file] = a.dataset.mvplay.split('|'); mvOp({op:'play', package, disc, file}).catch(x => toast(x.message)); });
   document.querySelectorAll('[data-mvopen]').forEach(b => b.onclick = () => { const [package, disc] = b.dataset.mvopen.split('|'); mvOp({op:'open', package, disc}).catch(x => toast(x.message)); });
 }
@@ -860,7 +865,7 @@ function renderResult(job) {
     <tr><td class="muted">redump.org</td><td>${esc(r.redump)}</td></tr>
     <tr><td class="muted">SHA-256 (ISO)</td><td style="font-family:var(--mono);font-size:13px;word-break:break-all">${esc(r.sha256)}</td></tr>
     <tr><td class="muted">Notes</td><td style="font-size:14px">${esc(r.notes)}</td></tr></table>
-    <button class="btn" style="margin-top:14px" data-open="1" data-pkg="${esc(r.software_package)}" data-root="original" data-rel="">Open folder</button>
+    <button class="iconbtn" data-open="1" data-pkg="${esc(r.software_package)}" data-root="original" data-rel="" title="Open the folder" aria-label="Open the folder" style="margin-top:14px"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
     <button class="btn" style="margin-top:14px" onclick="goPlay('${esc(r.software_package)}', '${esc(r.disc_number)}')">Mount &amp; Play</button>`;
 }
 function impactHtml(imp) {
@@ -947,7 +952,7 @@ async function openPkg(name) {
     <div class="muted" style="margin:4px 0 6px">${esc(p.package)}</div>
     ${discs.length ? discs.map(n => discBox(name, n, infos[n], p.discs.find(d => String(+d.disc_number) === n))).join('') : '<p class="muted">No disc yet.</p>'}
     ${COPIES.map(c => (t[c] || []).length ? `<h3 style="margin:24px 0 8px;display:flex;align-items:center;gap:10px"><span class="cp ${c} on">${c}</span><span class="muted" style="font-size:13px;font-weight:400">${COPY_TXT[c]}</span>
-      <button class="btn" style="margin-left:auto;padding:7px 12px;font-size:14px" data-open="1" data-pkg="${esc(name)}" data-root="${c}" data-rel="">Open in Explorer</button></h3>
+      <button class="iconbtn" data-open="1" data-pkg="${esc(name)}" data-root="${c}" data-rel="" title="Open in Explorer" aria-label="Open in Explorer" style="margin-left:auto"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></h3>
       <div class="tree">${treeHtml(t[c], name, c)}</div>` : '').join('')}`;
   $('#drawer').classList.add('open'); $('#scrim').classList.add('open');
 }
@@ -963,7 +968,7 @@ function discBox(pkg, n, info, row) {
       <button class="btn" onclick="goPlay('${esc(pkg)}','${n}')">▶ Mount &amp; Play</button>
       ${cs.includes('original') ? `<button class="btn" onclick="toggleForm('${id}r')">🛠 Repair</button><button class="btn" onclick="toggleForm('${id}p')">⬆ Patch</button>
       <button class="btn" onclick="doAction('extract','${esc(pkg)}','${n}',{copy:'${cs.includes('patched') ? 'patched' : cs.includes('fixed') ? 'fixed' : 'original'}'})">🗂 Copy files out</button>` : ''}
-      <button class="btn" onclick="logsFor('${esc(pkg)}','${n}')">📄 Read log</button>
+      <button class="iconbtn" onclick="logsFor('${esc(pkg)}','${n}')" title="Read the log" aria-label="Read the log"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h7"/></svg></button>
       <button class="btn danger" onclick="toggleForm('${id}x')">Delete…</button>
     </div>
     <div class="subform" id="${id}r">
@@ -1084,7 +1089,7 @@ async function loadShare() {
   $('#sh-reqs').innerHTML = SH.requests.length ? SH.requests.slice(0, 40).map(r => `<div class="req"><div><b>${esc(r.who)}</b> wants <b>${esc(r.title)}</b> disc ${esc(r.disc)} <span class="cp ${esc(r.copy)} on">${esc(r.copy)}</span>
       <div class="muted" style="font-size:12.5px">${ago(r.created)}${r.note ? ' · “' + esc(r.note) + '”' : ''}${r.downloads ? ' · downloaded ' + r.downloads + '×' : ''}</div></div>
       <div>${r.status === 'pending' ? `<button class="btn primary" data-dec="approve" data-id="${esc(r.id)}">Approve</button> <button class="btn danger" data-dec="deny" data-id="${esc(r.id)}">Deny</button>`
-        : `<span class="badge ${r.status === 'approved' ? 'b-ok' : r.status === 'denied' || r.status === 'revoked' ? 'b-bad' : 'b-info'}">${esc(r.status)}</span>`}</div></div>`).join('') : 'No requests yet.';
+        : r.status === 'approved' && (r.until || 0) < Date.now() / 1000 ? '<span class="badge b-info">expired</span>' : `<span class="badge ${r.status === 'approved' ? 'b-ok' : r.status === 'denied' || r.status === 'revoked' ? 'b-bad' : 'b-info'}">${esc(r.status)}</span>`}</div></div>`).join('') : 'No requests yet.';
   document.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => shareOp({op:b.dataset.dec, id:b.dataset.id}));
   const now = Date.now() / 1000;
   $('#sh-invites').innerHTML = SH.invites.length ? SH.invites.map(i => {
@@ -1093,8 +1098,15 @@ async function loadShare() {
       <div>${live ? `<button class="btn danger" data-rev="${esc(i.id)}">Revoke</button>` : ''}</div></div>`; }).join('') : 'None yet.';
   document.querySelectorAll('[data-rev]').forEach(b => b.onclick = () => { if (confirm('Revoke this invite? They are signed out at once and their approved downloads stop.')) shareOp({op:'revoke', id:b.dataset.rev}); });
   $('#sh-act').innerHTML = SH.activity.length ? SH.activity.map(a => `<div style="padding:3px 0"><span class="muted">${when(a.t)}</span> · <b>${esc(a.who)}</b> ${esc(a.what)}</div>`).join('') : 'Nothing yet.';
+  $('#sh-reqs').nextElementSibling.style.display = SH.requests.length ? '' : 'none';
+  $('#sh-act').nextElementSibling.style.display = SH.activity.length ? '' : 'none';
+  $('#sh-invites').nextElementSibling.style.display = SH.invites.length ? '' : 'none';
+  $('#sh-hidden').innerHTML = (SH.hidden || []).length ? '<b>Not shared yet</b> (guests only see finished work):' + SH.hidden.map(h => `<div>· ${esc(h.title)}: ${esc(h.why)}</div>`).join('') : '';
   if (!$('#sh-games').dataset.filled) { $('#sh-games').innerHTML = SH.games.map(g => `<label class="check" style="font-size:14px;padding:3px 0"><input type="checkbox" value="${esc(g.package)}"> ${esc(g.title)}</label>`).join('') || '<span class="muted">Nothing in the library yet.</span>'; $('#sh-games').dataset.filled = 1; }
 }
+const CLEARS = {requests:'Remove denied, withdrawn and expired requests from this list?', activity:'Clear the activity list? logs\\sharing.log keeps the full record.',
+  invites:'Remove revoked and expired invites (and their requests) from this list?', old:'Remove every revoked or expired invite and every denied, withdrawn or expired request?'};
+document.querySelectorAll('[data-clear]').forEach(b => b.onclick = async () => { if (!confirm(CLEARS[b.dataset.clear])) return; const r = await shareOp({op:'clear', what:b.dataset.clear}); if (r) toast(r.message || 'Cleared'); });
 async function shareOp(body) { try { const r = await api('/api/share', body); await loadShare(); return r; } catch (e) { toast(e.message); } }
 $('#sh-start').onclick = () => shareOp({op:'start'});
 $('#sh-stop').onclick = () => shareOp({op:'stop'});

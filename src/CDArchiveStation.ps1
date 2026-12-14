@@ -14,6 +14,14 @@ if (-not $id.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 }
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+# --- one copy per PC (the same lock the main window takes) ------------------------
+$created = $false
+try { $script:OneCopy = New-Object Threading.Mutex($false, 'Global\CDArchiveStation', [ref]$created) } catch { $created = $false }
+if (-not $created) {
+    [void][System.Windows.Forms.MessageBox]::Show("CD Archive Station is already running on this PC.`n`nOnly one copy can run at a time, so this one will not start. Use the window that is already open.",
+        'CD Archive Station is already running', 'OK', 'Error')
+    exit
+}
 [System.Windows.Forms.Application]::EnableVisualStyles()
 try { Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public static class DpiAware{[DllImport("user32.dll")]public static extern bool SetProcessDPIAware();[DllImport("dwmapi.dll")]public static extern int DwmSetWindowAttribute(IntPtr h,int a,ref int v,int s);}' -EA 0; [void][DpiAware]::SetProcessDPIAware() } catch {}
 
@@ -118,7 +126,7 @@ function New-Btn($parent, $text, $x, $y, $w, $h, $color, $primary = $false) {
 
 # --- form -----------------------------------------------------------------------
 $form = New-Object Windows.Forms.Form
-$AppVersion = '0.7.1'
+$AppVersion = '0.7.2'
 $form.Text = "CD Archive Station  v$AppVersion"; $form.Size = New-Object Drawing.Size(1400, 900); $form.MinimumSize = New-Object Drawing.Size(1400, 900)
 $form.StartPosition = 'CenterScreen'; $form.BackColor = $T.Bg; $form.ForeColor = $T.Text; $form.Font = $F.Base
 $icoPath = Join-Path $AppDir 'cdarchive.ico'; if (Test-Path $icoPath) { $form.Icon = New-Object Drawing.Icon $icoPath }

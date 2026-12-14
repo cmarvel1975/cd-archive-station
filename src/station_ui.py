@@ -16,7 +16,7 @@ CONFIG = os.path.join(HERE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(HERE, "ui.port")
 COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.7.1"
+APP_VERSION = "0.7.2"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(HERE, "updates")
 NO_WINDOW = 0x08000000
@@ -761,43 +761,55 @@ def movie_op(d):
 
 
 # ---------------------------------------------------------------- library sharing (share.py)
-def share_catalogue():
-    """Expose only finished, verified packages and complete movie MP4 outputs to guests."""
+SHAREABLE = ("VERIFIED", "REPAIRED")
+
+
+def _files_complete(txt):
+    """The files copy counts only when every file came out ("12 of 12 files complete")."""
+    m = re.match(r"(\d+) of (\d+) files complete", str(txt or ""))
+    return bool(m) and m.group(1) == m.group(2) and int(m.group(2)) > 0
+
+
+def share_catalogue(hidden=None):
+    """Only finished work is offered to guests: a game must be closed ("Close game") and each disc
+    shown must be VERIFIED or REPAIRED; movies only once every MP4 in movie.json exists.
+    hidden (a list) collects what was left out and why, for the owner's Sharing page."""
     out = []
     for p in library():
-        if package_state(library_root(), p["package"]) != "COMPLETE":
+        title = p["title"] if p["title"] and p["title"] != p["package"] else p["package"].replace("_", " ")
+        if p.get("state") != "COMPLETE":
+            if hidden is not None:
+                hidden.append({"title": title, "why": "not closed yet: press Close game when every disc is read"})
             continue
         nums = {int(r["disc_number"]) for r in p["discs"] if str(r.get("disc_number", "")).isdigit()}
         for c in COPIES:
             try:
                 nums |= {int(n[5:]) for n in os.listdir(os.path.join(copy_root(c), p["package"]))
-                         if re.fullmatch(r"Disc_\\d+", n)}
+                         if re.fullmatch(r"Disc_\d+", n)}
             except OSError:
                 pass
-        discs = []
+        discs, skipped = [], []
         for n in sorted(nums):
             info = disc_info(p["package"], n)
-            status = info.get("status")
-            if status not in ("VERIFIED", "REPAIRED"):
-                continue
             row = next((r for r in p["discs"] if str(r.get("disc_number")) == str(n)), {})
-            copies = {}
-            sizes = {}
-            for c, v in info["copies"].items():
-                if c == "files" and not str(row.get("files_copy", "")).startswith("all files complete"):
-                    continue
-                if c not in ("original", "fixed", "patched", "files") or v.get("size", 0) <= 0:
-                    continue
-                copies[c] = v["dir"]
-                sizes[c] = v["size"]
-            if not copies:
+            status = row.get("verification_status") or info.get("status")
+            if status not in SHAREABLE:
+                skipped.append(f"disc {n} is {str(status or 'not read').replace('_', ' ').lower()}")
                 continue
-            discs.append({"disc": n, "status": status, "verdict": info.get("verdict"),
-                          "redump": row.get("redump"), "copies": copies, "sizes": sizes})
-        if discs:
-            out.append({"package": p["package"],
-                        "title": p["title"] if p["title"] and p["title"] != p["package"] else p["package"].replace("_", " "),
-                        "discs": discs})
+            copies, sizes = {}, {}
+            for c, v in info["copies"].items():
+                if c == "files" and not _files_complete(row.get("files_copy")):
+                    continue
+                if v.get("size", 0) <= 0:
+                    continue
+                copies[c], sizes[c] = v["dir"], v["size"]
+            if copies:
+                discs.append({"disc": n, "status": status, "verdict": info.get("verdict"),
+                              "redump": row.get("redump"), "copies": copies, "sizes": sizes})
+        if discs and not skipped:
+            out.append({"package": p["package"], "title": title, "discs": discs})
+        elif hidden is not None:
+            hidden.append({"title": title, "why": "; ".join(skipped) or "no finished copy"})
     import movies
     for p in movies.library(movies_root()):
         discs = []
@@ -859,6 +871,9 @@ def share_op(d):
         return True, S.create_invite(d.get("name", ""), d.get("days", 7), scope)
     if op == "revoke":
         return S.revoke(str(d.get("id", ""))), "revoked"
+    if op == "clear":
+        n = S.clear(str(d.get("what", "")))
+        return (n is not None), (f"Cleared {n}." if n is not None else "unknown list")
     if op in ("approve", "deny"):
         return S.decide(str(d.get("id", "")), op == "approve"), op
     return False, "unknown operation"
@@ -1065,8 +1080,10 @@ class H(BaseHTTPRequestHandler):
             v = _share().owner_view()
             import tools
             v["tool_ready"] = tools.status().get("cloudflared", False)
+            hidden = []
             v["games"] = [{"package": p["package"], "title": ("Movie: " if p.get("kind") == "movie" else "") + p["title"]}
-                          for p in share_catalogue()]
+                          for p in share_catalogue(hidden)]
+            v["hidden"] = hidden
             return self._send(200, v)
         if u.path == "/api/update/check":
             try:
@@ -1237,16 +1254,49 @@ _MUTEX = None
 
 
 def first_copy():
-    """Only one copy runs at a time. A named mutex (per Windows session) closes the gap where two quick
-    double-clicks both find no ui.port yet; Windows frees it when the process ends, even after a crash."""
+    """Only one copy runs per PC. Named mutexes close the gap where two quick double-clicks both find no
+    ui.port yet; Windows frees them when the process ends, even after a crash. Global\\ covers every
+    Windows session and both the new and the classic window (CDArchiveStation.ps1 takes the same one);
+    Local\\CDArchiveStation.UI is what 0.6.8 to 0.7.2 took, so an older copy still counts."""
     global _MUTEX
     if os.name != "nt":
         return True
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateMutexW.restype = ctypes.c_void_p
     k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
-    _MUTEX = k32.CreateMutexW(None, False, "Local\\CDArchiveStation.UI")
-    return not (_MUTEX and ctypes.get_last_error() == 183)       # 183 = ERROR_ALREADY_EXISTS
+    taken = False
+    _MUTEX = []
+    for name in ("Global\\CDArchiveStation", "Local\\CDArchiveStation.UI"):
+        h = k32.CreateMutexW(None, False, name)
+        if ctypes.get_last_error() in (183, 5):       # ERROR_ALREADY_EXISTS, or ACCESS_DENIED: an elevated copy owns it
+            taken = True
+        _MUTEX.append(h)
+    return not taken and not other_copy_process()
+
+
+def other_copy_process():
+    """A copy from another install folder or from before 0.6.8 (no mutex): look for its process."""
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            "Get-CimInstance Win32_Process -Filter \"Name LIKE 'python%' OR Name LIKE 'powershell%'\" | "
+                            "Where-Object { $_.CommandLine -match 'station_ui\\.py|CDArchiveStation\\.ps1' -and "
+                            f"$_.ProcessId -ne {os.getpid()} -and $_.ProcessId -ne {os.getppid()} }} | "
+                            "Select-Object -ExpandProperty ProcessId"],
+                           capture_output=True, text=True, timeout=20, creationflags=0x08000000)
+        return bool(r.stdout.strip())
+    except Exception:                                    # noqa: BLE001  unknown = not running
+        return False
+
+
+def refuse_second_copy():
+    """The owner's rule: a second launch does not load. Say so, then point at the open window."""
+    try:
+        ctypes.WinDLL("user32").MessageBoxW(
+            None, "CD Archive Station is already running on this PC.\n\nOnly one copy can run at a time, "
+                  "so this one will not start. Use the window that is already open (it is brought to the front "
+                  "when you press OK).", "CD Archive Station is already running", 0x10 | 0x10000)   # MB_ICONERROR | MB_SETFOREGROUND
+    except Exception:                                    # noqa: BLE001
+        pass
 
 
 def find_app_window():
@@ -1292,21 +1342,17 @@ def main():
     no_window = "--no-window" in sys.argv
     url = None
     if not first_copy():
-        for _ in range(40):              # the first copy may still be starting: wait for its ui.port
-            url = already_running()
-            if url:
-                break
-            time.sleep(0.5)
-        if not url:
-            if not no_window:
-                show_existing("")
-            return                       # never start a second server next to a live one
-    else:
-        url = already_running()          # a copy started before 0.6.8 (no mutex)
-    if url:
+        # Never start a second copy. If the running copy's window was closed (it keeps serving for a
+        # minute, or while a job or a share runs), reopening its window is not a second copy.
+        url = already_running()
         if not no_window:
-            show_existing(url)
-        print(url)
+            if url and not find_app_window():
+                open_window(url)
+            else:
+                refuse_second_copy()
+                show_existing("")
+        if url:
+            print(url)
         return
     try:
         os.makedirs(movies_root(), exist_ok=True)      # the library's movies folder (Movies page)

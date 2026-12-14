@@ -24,12 +24,10 @@ import hashlib
 import hmac
 import html
 import json
-import mimetypes
 import os
 import re
 import secrets
 import subprocess
-import tempfile
 import zipfile
 import threading
 import time
@@ -85,6 +83,24 @@ def norm_code(c):
 
 def code_hash(c):
     return hashlib.sha256(("cdas-share:" + norm_code(c)).encode()).hexdigest()
+
+
+# The owner's logs, hash lists and read-recovery reports stay on this PC.
+PRIVATE_SUFFIXES = (".log", ".hashes.txt", "read_report.md", "read_log.jsonl", "read_result.json", ".part.mp4", ".mpg.tmp")
+
+
+class _Sink:
+    """Write-only wrapper around the socket so zipfile streams (data descriptors, no seeking)."""
+    def __init__(self, w):
+        self.w, self.n = w, 0
+
+    def write(self, b):
+        self.w.write(b)
+        self.n += len(b)
+        return len(b)
+
+    def flush(self):
+        self.w.flush()
 
 
 class Share:
@@ -176,6 +192,35 @@ class Share:
         inv = self.invite(r["invite"]) or {"name": "?"}
         self.log("you", f"{'approved' if approve else 'denied'} {inv['name']}'s request for {r['title']} disc {r['disc']} ({r['copy']})")
         return True
+
+    def clear(self, what):
+        """Owner tidy-up. "requests": denied, withdrawn and expired requests. "invites": revoked and
+        expired invites with their requests. "activity": the on-screen activity list. "old": requests
+        + invites. logs\\sharing.log is never touched, so the audit trail stays."""
+        now = time.time()
+        gone = lambda r: r["status"] in ("denied", "revoked", "expired") or (
+            r["status"] == "approved" and (r.get("until") or 0) < now)
+        n = 0
+        with self.lock:
+            if what in ("invites", "old"):
+                dead = {i["id"] for i in self.state["invites"] if i.get("revoked") or i["expires"] < now}
+                n += len(dead)
+                self.state["invites"] = [i for i in self.state["invites"] if i["id"] not in dead]
+                self.state["requests"] = [r for r in self.state["requests"] if r["invite"] not in dead]
+                for sid in [k for k, v in self.sessions.items() if v["invite"] in dead]:
+                    del self.sessions[sid]
+            if what in ("requests", "old"):
+                before = len(self.state["requests"])
+                self.state["requests"] = [r for r in self.state["requests"] if not gone(r)]
+                n += before - len(self.state["requests"])
+            if what == "activity":
+                n = len(self.state["activity"])
+                self.state["activity"] = []
+            if what not in ("invites", "requests", "old", "activity"):
+                return None
+            self._save()
+        self.log("you", f"cleared the {what} list ({n} removed)")
+        return n
 
     def public_invite(self, i):
         return {k: i.get(k) for k in ("id", "name", "created", "expires", "scope", "revoked", "last_seen")}
@@ -272,6 +317,8 @@ class Share:
             for f in sorted(fs):
                 full = os.path.join(dp, f)
                 if os.path.islink(full) or not os.path.realpath(full).startswith(real_root + os.sep):
+                    continue
+                if f.lower().endswith(PRIVATE_SUFFIXES):          # owner-only diagnostics never leave the PC
                     continue
                 out.append((os.path.relpath(full, root).replace("\\", "/"), os.path.getsize(full), full))
         return out
@@ -463,54 +510,40 @@ class GuestHandler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "not found"})
 
     def _download(self, inv, rid):
+        """One ZIP per approved disc, streamed as it is built: no temporary copy on the owner's disk and
+        the first bytes leave at once (Cloudflare gives up on a response that takes 100 s to start).
+        Closing the browser's download stops the stream; nothing is left behind."""
         S = self.S
         with S.lock:
             r = next((x for x in S.state["requests"] if x["id"] == rid and x["invite"] == inv["id"]), None)
         if not r or r["status"] != "approved" or (r.get("until") or 0) < time.time():
             return self._send(403, {"error": "this download is not approved (or the approval has expired)"})
-        files = S.files_for(r)
+        files = [(rel, full) for rel, _, full in S.files_for(r) if os.path.isfile(full)]
         if not files:
-            return self._send(404, {"error": "the completed package is no longer available"})
-        fd, archive = tempfile.mkstemp(prefix="cdas-share-", suffix=".zip")
-        os.close(fd)
+            return self._send(404, {"error": "the finished copy is no longer available"})
+        safe = re.sub(r"[^A-Za-z0-9._ ()-]", "_", r["title"]).strip(" ._") or "CD-Archive"
+        filename = f"{safe} - Disc {int(r['disc']):02d}.zip"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Connection", "close")
+        self._security_headers()
+        self.end_headers()
+        self.close_connection = True
+        with S.lock:
+            r["downloads"] = r.get("downloads", 0) + 1
+            S._save()
+        S.log(inv["name"], f"started downloading {r['title']} disc {r['disc']} ({len(files)} files)")
+        sink = _Sink(self.wfile)
         try:
-            with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
-                for rel, size, full in files:
-                    low = rel.lower()
-                    if low.endswith((".log", ".hashes.txt", "read_report.md", "read_log.jsonl", "read_result.json")):
-                        continue
-                    if os.path.isfile(full) and not os.path.islink(full):
-                        zf.write(full, rel.replace(chr(92), "/"))
-            total = os.path.getsize(archive)
-            if total <= 22:
-                return self._send(404, {"error": "no downloadable files in this package"})
-            safe = re.sub(r"[^A-Za-z0-9._ -]", "_", r["title"]).strip() or "CD-Archive"
-            filename = safe + "-Disc-" + str(int(r["disc"])).zfill(2) + ".zip"
-            self.send_response(200)
-            self.send_header("Content-Type", "application/zip")
-            self.send_header("Content-Length", str(total))
-            self.send_header("Content-Disposition", "attachment; filename=" + chr(34) + filename + chr(34))
-            self.send_header("Cache-Control", "no-store")
-            self._security_headers()
-            self.end_headers()
-            with S.lock:
-                r["downloads"] = r.get("downloads", 0) + 1
-                S._save()
-            S.log(inv["name"], "started package download: " + r["title"])
-            try:
-                with open(archive, "rb") as f:
-                    while True:
-                        block = f.read(1 << 20)
-                        if not block:
-                            break
-                        self.wfile.write(block)
-            except (BrokenPipeError, ConnectionResetError, OSError):
-                S.log(inv["name"], "download cancelled or interrupted: " + r["title"])
-        finally:
-            try:
-                os.remove(archive)
-            except OSError:
-                pass
+            with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
+                for rel, full in files:
+                    zf.write(full, rel.replace("\\", "/"))
+            self.wfile.flush()
+            S.log(inv["name"], f"finished downloading {r['title']} disc {r['disc']} ({sink.n} bytes)")
+        except (ConnectionError, OSError, ValueError):
+            S.log(inv["name"], f"download stopped before the end: {r['title']} disc {r['disc']}")
+
 
 GUEST_PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -525,6 +558,7 @@ h1{font-size:26px;margin:0 0 4px}.muted{color:var(--muted)}
 .btn{padding:10px 16px;border-radius:12px;border:1px solid var(--line);background:#1c2232;color:var(--text);cursor:pointer;font-weight:600;font-size:14px}
 .btn.p{background:linear-gradient(120deg,var(--acc),var(--acc2));border:0;color:#06101d}
 .btn:disabled{opacity:.45;cursor:default}
+a.btn{display:inline-block;text-decoration:none}
 .game{display:flex;gap:14px;align-items:flex-start;border-top:1px solid var(--line);padding:14px 0}
 .game:first-child{border-top:0}
 .disc{width:46px;height:46px;border-radius:50%;flex:none;background:conic-gradient(#4fd1ff,#9b7bff,#ff7ad9,#ffc552,#34e3a0,#4fd1ff);position:relative}
@@ -563,15 +597,8 @@ function draw(){const q=$('#q').value.toLowerCase();const items=LIB.filter(p=>!q
  ${d.verdict?`<div class="muted" style="font-size:13px">${esc(d.verdict)}</div>`:''}
  <div class="row"><select data-p="${esc(p.package)}" data-d="${esc(d.disc)}">${d.copies.map(c=>`<option value="${esc(c)}">${esc(COPY_LABEL[c]||'Completed archive')}${d.sizes&&d.sizes[c]?' · '+fmtB(d.sizes[c]):''}</option>`).join('')}</select><button class="btn" data-req>Request download</button></div>`}).join('')}</div></div>`).join(''):'<p class="muted">Nothing shared yet.</p>';
  document.querySelectorAll('[data-req]').forEach(b=>b.onclick=async()=>{const s=b.previousElementSibling;b.disabled=true;try{await api('/api/request',{package:s.dataset.p,disc:s.dataset.d,copy:s.value});b.textContent='Requested';reqs()}catch(e){b.textContent=e.message}});}
-const transfers=new Map();
 async function reqs(){let r=[];try{r=await api('/api/requests')}catch(e){return}
- $('#reqs').innerHTML=r.length?'<table>'+r.map(x=>`<tr><td><b>${esc(x.title)}</b> disc ${esc(x.disc)}</td><td>${{pending:'<span class="b info">Waiting for approval</span>',approved:'<span class="b ok">Approved</span>',denied:'<span class="b bad">Declined</span>',expired:'<span class="b warn">Expired</span>',revoked:'<span class="b bad">Withdrawn</span>'}[x.status]||esc(x.status)}</td><td>${x.status==='approved'&&x.ready?`<button class="btn" data-download="${esc(x.id)}">Download · ${fmtB(x.download_size)}</button>`:''}<span data-transfer="${esc(x.id)}"></span></td></tr>`).join('')+'</table>':'None yet.';
- document.querySelectorAll('[data-download]').forEach(b=>b.onclick=()=>download(b.dataset.download,b));
-}
-async function download(id,b){const ctl=new AbortController();transfers.set(id,ctl);const slot=document.querySelector('[data-transfer="'+id+'"]');b.disabled=true;slot.innerHTML='<button class="btn" data-cancel>Cancel transfer</button> <span class="muted">Preparing…</span>';slot.querySelector('[data-cancel]').onclick=()=>ctl.abort();
- try{const response=await fetch('/dl/'+id,{credentials:'same-origin',signal:ctl.signal});if(!response.ok)throw new Error('Download unavailable');const total=Number(response.headers.get('Content-Length'))||0;const reader=response.body.getReader();let loaded=0,chunks=[];while(true){const part=await reader.read();if(part.done)break;chunks.push(part.value);loaded+=part.value.length;slot.querySelector('span').textContent=total?Math.round(loaded/total*100)+'%':'Downloading '+fmtB(loaded);}if(ctl.signal.aborted)return;const blob=new Blob(chunks,{type:'application/zip'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='CD-Archive-Disc.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);slot.textContent='Complete';}
- catch(e){slot.textContent=e.name==='AbortError'?'Cancelled':'Download failed';}
- finally{transfers.delete(id);b.disabled=false;}
+ $('#reqs').innerHTML=r.length?'<table>'+r.map(x=>`<tr><td><b>${esc(x.title)}</b> disc ${esc(x.disc)}</td><td>${{pending:'<span class="b info">Waiting for approval</span>',approved:'<span class="b ok">Approved</span>',denied:'<span class="b bad">Declined</span>',expired:'<span class="b warn">Expired</span>',revoked:'<span class="b bad">Withdrawn</span>'}[x.status]||esc(x.status)}</td><td>${x.status==='approved'&&x.ready?`<a class="btn" href="/dl/${esc(x.id)}" download>Download · ${fmtB(x.download_size)}</a> <span class="muted" style="font-size:13px">One ZIP file. Your browser shows the progress and can cancel it.</span>`:''}</td></tr>`).join('')+'</table>':'None yet.';
 }
 $('#go').onclick=async()=>{$('#msg').textContent='Checking…';try{await api('/api/login',{code:$('#code').value});$('#msg').textContent='';start()}catch(e){$('#msg').textContent=e.message}};
 $('#code').addEventListener('keydown',e=>{if(e.key==='Enter')$('#go').click()});
