@@ -23,7 +23,7 @@ _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) e
 DRIVE = _cfg.get("drive", "D:")
 REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.7.12"
+APP_VERSION = "0.7.13"
 
 
 def library_root(c):
