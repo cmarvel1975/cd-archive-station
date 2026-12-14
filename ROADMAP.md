@@ -60,7 +60,7 @@ The repository already has Windows data-disc imaging/recovery and inventory func
 - [ ] Validate multi-segment VOB continuity, audio sync, chapter mapping, and output playback.
 - [ ] Preserve original menus and navigation in the master; explain that MP4/MKV derivatives do not recreate DVD menus.
 - [ ] Keep source resolution by default; avoid unintended upscaling or unnecessary quality loss.
-- [ ] Detect/report access restrictions without implementing unauthorized circumvention.
+
 
 ### Phase 6 — Audio CD and mixed-mode
 - [ ] Capture track-aware disc images such as BIN/CUE where supported.
