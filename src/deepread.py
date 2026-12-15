@@ -58,6 +58,12 @@ TRIM_MIN = 600
 SCRAPE_FAILS = 3        # consecutive unreadable sectors that end the scrape of a stretch
 SCRAPE_WINDOW = 16      # ...or half of the last 16 (at least 8 tried): a weak band of mixed sectors
 FINISH_FILE = None      # set by the caller: when this file exists, the retries end early ("Finish now")
+# A chip or radial scratch damages the same spot on every turn of the disc: one or two unreadable sectors every
+# 9 (inner edge) to 22 (outer edge) sectors. Once the turn length is known from a few damaged spots, the readable
+# sectors between two spots are read in one go and only the predicted spot is left for the repair rounds,
+# instead of paying ~10 s of drive retries for every spot along a band of tens of thousands of sectors.
+TURN_MIN, TURN_MAX = 6, 60     # sectors per turn a chip can show (CD: ~9 at the hub, ~22 at the rim)
+TURN_SPOTS = 5                 # damaged spots needed before trusting a turn length
 
 
 def finish_requested():
@@ -67,6 +73,37 @@ def finish_requested():
 def _past(deadline):
     """True once the deadline has passed or the owner asked to finish now."""
     return time.time() > deadline or finish_requested()
+
+
+def damaged_spots(lbas):
+    """Sorted unreadable sectors -> the first sector of each spot (a spot of 2-3 neighbours counts once)."""
+    out = []
+    for l in sorted(set(lbas)):
+        if out and l - last <= 2:
+            last = l
+            continue
+        out.append(l)
+        last = l
+    return out
+
+
+def turn_period(lbas):
+    """Sectors per disc turn when the damage repeats once per turn (a chip, a scratch from the hub outward),
+    else None. Gaps of two or three turns (a spot that happened to read) are allowed."""
+    spots = damaged_spots(lbas)
+    if len(spots) < TURN_SPOTS:
+        return None
+    gaps = sorted(b - a for a, b in zip(spots, spots[1:]))
+    m = gaps[len(gaps) // 2]
+    if not TURN_MIN <= m <= TURN_MAX:
+        return None
+    turns = 0
+    for a, b in zip(spots, spots[1:]):
+        k = round((b - a) / m)
+        if k < 1 or k > 3 or abs((b - a) - k * m) > 2 + k:
+            return None
+        turns += k
+    return (spots[-1] - spots[0]) / turns
 
 
 def lba_runs(lbas):
@@ -625,6 +662,11 @@ class DataReader:
                 fails = fails + 1 if bad_now else 0
                 recent.append(1 if bad_now else 0)
                 pos += 1
+                if bad_now and fails == 1:
+                    per = turn_period(self._bad_before(pos, TURN_MAX * 12))
+                    if per:
+                        pos = self._read_by_turns(j, pos - 1, end, per, deadline)
+                        break
             if end > pos:
                 self._classify(pos, [None] * (end - pos))
                 left += end - pos
@@ -633,6 +675,100 @@ class DataReader:
             self.say(f"Damaged spots: {j + 1} of {len(self.damaged)} trimmed, {len(self.map.bad)} sector(s) left to repair")
         self.map.write(force=True)
         log("trim_done", stretches=len(self.damaged), left=left)
+
+    def _bad_before(self, pos, span):
+        """Unreadable sectors among the `span` sectors before pos."""
+        a = max(self.start, pos - span)
+        return [a + i for i, st in enumerate(self.status[a - self.start:pos - self.start]) if st == BAD]
+
+    def _read_by_turns(self, j, spot, end, per, deadline):
+        """The damage repeats once per turn (`per` sectors): read the sectors between two predicted spots in one
+        command and leave each predicted spot (2-3 sectors) for the repair rounds. A read that fails means the
+        prediction drifted: the spot is found sector by sector and the turn length corrected from it.
+        `spot` is a damaged sector just read. Returns where reading stopped."""
+        log("turn_damage", at=spot, sectors_per_turn=round(per, 2))
+        self.notes.append(f"damage repeats on every turn of the disc from sector {spot} ({per:.1f} sectors per "
+                          "turn, like a chip in the disc's layer): read between the damaged spots")
+        pos = spot + 1
+        while pos < end and pos - spot <= 2 and self.status[pos - self.start] == BAD:
+            pos += 1                                      # its neighbour, part of the same spot
+        seen = [spot]                                      # damaged spots actually seen, for the turn length
+        anchor = spot + 0.5                                # a spot's true middle lies inside its first sector
+        def bad1(x):                                       # one sector on its own: True when unreadable
+            one = self._one(x, 1)
+            self._classify(x, one or [None])
+            return not one or self.status[x - self.start] == BAD
+
+        while pos < end and not _past(deadline):
+            self._tick(j, pos)
+            pred = anchor + per
+            while pred < pos + 1:
+                pred += per
+            lo = min(end, max(pos, int(pred) - 1))        # the sectors the next spot may cover: [lo, hi)
+            hi = min(end, int(pred) + 2)
+            a, b, found = pos, lo, None
+            if a < b:              # first sector on its own: a damaged one is the last spot running long
+                if bad1(a):
+                    first = a - 1 if self.status[a - 1 - self.start] == BAD else a
+                    per = self._turn_seen(seen, first, per)
+                    anchor = first + 0.5                   # the prediction ran early: move it on
+                    pos = a + 1
+                    continue
+                a += 1
+            if a < b and bad1(b - 1):   # last sector on its own: a damaged one is the next spot coming early
+                found, b = b - 1, b - 1
+            while a < b:                                   # the readable sectors between, in one go
+                n = min(CHUNK, b - a)
+                it = self._one(a, n)
+                if it:
+                    self._classify(a, it)
+                    a += n
+                    continue
+                for x in range(a, a + n):                  # drifted further: find the spot sector by sector
+                    if bad1(x):
+                        found = x
+                        break
+                break
+            if found is not None:
+                per = self._turn_seen(seen, found, per)
+                anchor = found + 0.5
+                pos = found + 1
+                while pos < end and pos - found <= 2 and self.status[pos - self.start] != GOOD and bad1(pos):
+                    pos += 1
+                continue
+            if hi > lo:
+                self._classify(lo, [None] * (hi - lo))     # left for the repair rounds
+            anchor = pred
+            pos = max(hi, pos)
+        return pos
+
+    def sweep_turns(self, todo, deadline):
+        """Saved reads from before 0.8.4 wrote off a chipped band as one big block once their time ran out.
+        Each long unproven run that follows damage repeating once per turn is read turn by turn first."""
+        todo_set = set(todo)
+        runs = [(a, a + n) for a, n in lba_runs(todo) if n >= 4 * TURN_MAX]
+        self.damaged = runs
+        for j, (a, b) in enumerate(runs):
+            if _past(deadline):
+                break
+            before = [x for x in range(max(self.start, a - 12 * TURN_MAX), a) if x in todo_set]
+            per = turn_period(before)
+            if not per:
+                continue
+            self._read_by_turns(j, damaged_spots(before)[-1], b, per, deadline)
+            self.map.write()
+
+    @staticmethod
+    def _turn_seen(seen, spot, per):
+        """Note a damaged spot that was actually seen; returns the turn length measured over the last few."""
+        if seen and spot <= seen[-1]:
+            return per
+        seen.append(spot)
+        del seen[:-12]
+        k = round((spot - seen[0]) / per)
+        if k >= 3:                                         # a long baseline: the turn grows slowly outward
+            per = min(TURN_MAX, max(TURN_MIN, (spot - seen[0]) / k))
+        return per
 
     def _settle(self, e):
         """After a command timeout (Windows error 121; on Linux the host reports a timeout) the drive keeps
@@ -1331,9 +1467,10 @@ def refine(drive, ddir, base, res, progress=None, find_games=None, plan="deep", 
                     r.map.bad.add(lba)
             say(f"Trying {len(todo)} damaged sector(s) again")
             log("refine", sectors=len(todo), plan=plan)
+            r.sweep_turns(todo, time.time() + (budget_min * 60 if budget_min else 3600) / 2)
             r.recover()
             out.flush()
-        got = [l for l in todo if 0 <= l < count and r.status[l] == RECOVERED]
+        got = [l for l in todo if 0 <= l < count and r.status[l] in (GOOD, RECOVERED)]
         still = [l for l in todo if l not in set(got)]
         user_off = 24 if r.mode == 2 else 16
         iso_n = res.get("iso_sectors", count)
@@ -1347,8 +1484,9 @@ def refine(drive, ddir, base, res, progress=None, find_games=None, plan="deep", 
     # the result, as a fresh read would have written it
     gs = set(got)
     res = dict(res)
-    res["recovered"] = (res.get("recovered", []) + [{"lba": l, "how": r.sec[l].how + " (tried again later)",
-                                                     "reads": len(r.sec[l].reads)} for l in got])[:5000]
+    res["recovered"] = (res.get("recovered", []) + [
+        {"lba": l, "how": (r.sec[l].how if l in r.sec else "clean read") + " (tried again later)",
+         "reads": len(r.sec[l].reads) if l in r.sec else 1} for l in got])[:5000]
     res["unrecovered"] = [u for u in res.get("unrecovered", []) if u["lba"] not in gs][:5000]
     res["unrecovered_runs"] = lba_runs(still)
     t1 = dict(t1, recovered=t1.get("recovered", 0) + len(got), bad_count=len(still),
