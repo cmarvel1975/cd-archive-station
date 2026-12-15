@@ -5,6 +5,13 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.8.4] - 2026-12-15
+
+### Improved
+- **Chipped or cracked discs: the readable sectors between the damaged spots are now read.** A chip in the foil hits the same angle once per turn of the disc, so the damage is a row of small spots a fixed distance apart (on Games Disk 1 about every 17 sectors near the outer edge and every 11 near the centre), with good sectors in between. Before, the reader treated the whole stretch as one long bad area and, once its time ran out, left tens of thousands of good sectors unread (Games Disk 1: a 46,580-sector block never tried). Now it spots the repeating pattern, measures the turn length, and from then on reads the good sectors in big fast reads and only tries the expected bad spot of each turn one sector at a time. In a simulated chipped disc the readable sectors left unread dropped from about 25,600 to about 2,900, inside the same time limit.
+- **Read damaged parts again** uses the same turn-by-turn reading on a disc saved by an older version, so an old saved read with a big unread block (like Games Disk 1) gets its good sectors back without reading the whole disc again (simulated: 22,140 left unread down to 2,394).
+- Sectors that read fine during "Read damaged parts again" are now counted as recovered.
+
 ## [0.8.3] - 2026-12-15
 
 ### Added
