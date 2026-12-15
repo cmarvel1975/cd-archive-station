@@ -23,6 +23,8 @@ import subprocess
 import threading
 import time
 
+import wineextras
+
 VERSIONS = ("win95", "win98", "winxp", "win7", "win10")
 DEFAULT_VERSION = "winxp"
 OVERRIDES = "mscoree,mshtml=;winemenubuilder.exe=d"       # no Mono/Gecko download prompts, no menu clutter
@@ -131,6 +133,7 @@ def status():
         except (OSError, subprocess.SubprocessError):
             pass
     st["ready"] = st["wine"] and st["win32"]
+    st["vulkan"] = wineextras.vulkan_ready()            # DXVK needs it
     return st
 
 
@@ -161,7 +164,8 @@ def add_support(log=None):
 # ---------------------------------------------------------------- the per-game prefix
 def wine_env(pfx, base=None):
     env = dict(os.environ if base is None else base)
-    env.update(WINEPREFIX=pfx, WINEDEBUG="-all", WINEDLLOVERRIDES=OVERRIDES)
+    extra = wineextras.overrides(pfx)            # cnc-ddraw / DXVK switched on for this game
+    env.update(WINEPREFIX=pfx, WINEDEBUG="-all", WINEDLLOVERRIDES=OVERRIDES + (";" + extra if extra else ""))
     return env
 
 

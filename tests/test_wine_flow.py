@@ -91,5 +91,81 @@ class WineFlowTests(unittest.TestCase):
         self.assertIn("Install", msg)
 
 
+    def wait_job(self):
+        for _ in range(100):
+            if station_ui.WINE.state.get("stage") in ("done", "error"):
+                break
+            time.sleep(0.05)
+        return station_ui.WINE.state
+
+    def installed(self):
+        ok, msg = station_ui.wine_op("windows_setup", "Alien Legacy", "1", "/lib/G.iso", self.info(), {})
+        self.assertTrue(ok, msg)
+        self.assertEqual(self.wait_job()["stage"], "done")
+
+    def test_cnc_ddraw_switch_goes_beside_the_game_and_comes_off_again(self):
+        import wineextras
+        self.installed()
+        placed = []
+
+        def enable(key, pfx, game_dir, cache_dir, get, spec=None):
+            placed.append((key, game_dir))
+            return {}
+        with patch.object(wineextras, "enable", enable), patch.object(wineextras, "disable",
+                                                                       lambda k, p: placed.append(("off", k))):
+            ok, msg = station_ui.wine_op("wine_extra", "Alien Legacy", "1", "/lib/G.iso", self.info(),
+                                         {"name": "cncddraw", "on": True})
+            self.assertTrue(ok, msg)
+            self.assertEqual(self.wait_job()["stage"], "done", station_ui.WINE.state)
+            self.assertEqual(placed[0][0], "cncddraw")
+            self.assertTrue(placed[0][1].endswith(os.path.join("drive_c", "Games", "Alien")))
+            self.assertTrue(mountplay.settings(self.lib, "Alien Legacy").get("wine_cncddraw"))
+            ok, msg = station_ui.wine_op("wine_extra", "Alien Legacy", "1", "/lib/G.iso", self.info(),
+                                         {"name": "cncddraw", "on": False})
+            self.assertTrue(ok, msg)
+            self.assertEqual(placed[-1], ("off", "cncddraw"))
+            self.assertFalse(mountplay.settings(self.lib, "Alien Legacy").get("wine_cncddraw"))
+
+    def test_dxvk_needs_vulkan(self):
+        import wineextras
+        self.installed()
+        with patch.object(wineextras, "vulkan_ready", lambda *a, **k: False):
+            ok, msg = station_ui.wine_op("wine_extra", "Alien Legacy", "1", "/lib/G.iso", self.info(),
+                                         {"name": "dxvk", "on": True})
+        self.assertFalse(ok)
+        self.assertIn("Vulkan", msg)
+
+    def test_extras_need_the_game_installed_first(self):
+        ok, msg = station_ui.wine_op("wine_extra", "Alien Legacy", "1", "/lib/G.iso", self.info(),
+                                     {"name": "cncddraw", "on": True})
+        self.assertFalse(ok)
+        self.assertIn("Install", msg)
+
+
+    def test_the_page_routes_the_extra_switches(self):
+        seen = []
+        with patch.object(station_ui, "wine_op", lambda op, *a: seen.append(op) or (True, "")), \
+                patch.object(station_ui, "disc_info", lambda pkg, disc: {"copies": {}}, create=True), \
+                patch.object(station_ui, "play_info", lambda pkg, disc: {"images": {"original": "/x.iso"},
+                                                                         "settings": {}, "installers": []}):
+            try:
+                station_ui.play_op({"op": "wine_extra", "package": "Alien Legacy", "disc": "1", "name": "dxvk",
+                                    "on": True})
+            except Exception:
+                pass
+        self.assertEqual(seen, ["wine_extra"])
+
+
+class ExtraSwitchPageTests(unittest.TestCase):
+    def test_switches_have_labels_and_tooltips(self):
+        html = (Path(station_ui.__file__).parent / "ui" / "index.html").read_text(encoding="utf-8")
+        for key in ("cncddraw", "dxvk"):
+            self.assertIn(f'id="p-x-{key}"', html)
+        self.assertIn("body.name", html)
+        import re
+        for m in re.finditer(r'<label class="check"[^>]*for="p-x-\w+"[^>]*>', html):
+            self.assertIn("title=", m.group(0))
+
+
 if __name__ == "__main__":
     unittest.main()
