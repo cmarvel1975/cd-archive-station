@@ -308,7 +308,7 @@ class DriveWatch(threading.Thread):
                     st["tray"] = scsi.tray_state(letter)
                 except Exception:
                     pass
-            st.update(letter=letter, drives=cds, virtual=[d for d in cds if self.kinds.get(d) == "virtual"])
+            st.update(letter=letter, drives=cds, scanned=True, virtual=[d for d in cds if self.kinds.get(d) == "virtual"])
             st["insert"] = self.inserts.update(st)
             self.state = st
             time.sleep(2)
@@ -1276,7 +1276,17 @@ def _share():
         c = cfg()
         SHARE.slots = max(1, min(10, int(c.get("upload_slots") or share.UPLOAD_SLOTS)))
         SHARE.station = {"name": station_name(c), "version": APP_VERSION}
+        SHARE.beacon_server = board_server(c)
     return SHARE
+
+
+def board_server(c):
+    """The notice board for 'my link is now ...' (beacon.py): ntfy.sh unless the owner set their own or
+    turned it off on the Network page."""
+    import beacon
+    if not c.get("link_board_on", True):
+        return None
+    return beacon.clean_server(c.get("link_board") or beacon.DEFAULT_SERVER)
 
 
 def _direct_start(S):
@@ -1512,6 +1522,9 @@ def network_view():
     v["direct"] = {"on": bool(cfg().get("direct_transfers", True)), "running": bool(D and D.srv),
                    "port": D.port if D else None, "mapped": (f"{D.mapped[2]}, {D.mapped[0]}:{D.mapped[1]}" if D and D.mapped else ""),
                    "ipv6": bool(D and D.srv and any(k == "ipv6" for _, k in D.addresses()))}
+    bs = board_server(cfg())
+    v["board"] = {"on": bool(bs), "server": (bs or "").split("//")[-1],
+                  "posted": SHARE.beacon_posted if SHARE and bs else 0}
     return v
 
 
@@ -1556,6 +1569,12 @@ def network_op(d):
                 elif not c["direct_transfers"] and SHARE.direct:
                     SHARE.direct.stop()
                     SHARE.direct = None
+        if "board" in d:
+            c["link_board_on"] = bool(d["board"])
+            if SHARE:
+                SHARE.beacon_server = board_server(c)
+                if SHARE.beacon_server and SHARE.url:
+                    threading.Thread(target=SHARE.publish_link, daemon=True).start()
         if "station_name" in d:
             c["station_name"] = re.sub(r"[\x00-\x1f<>]", "", str(d["station_name"])).strip()[:60]
             if SHARE:

@@ -601,6 +601,9 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
             <label class="setline" style="margin:12px 0 0;cursor:pointer"><input type="checkbox" id="n-direct">
               <span><b>Direct transfers</b>: friends download straight from this PC when they can reach it (same home network, IPv6, or a port your router opens), encrypted and checked piece by piece. Otherwise through the Cloudflare link. Windows may ask once to let Python on your network: choose Allow.</span></label>
             <div id="n-directst" class="muted" style="font-size:13px;margin:4px 0 0 26px;min-height:18px"></div>
+            <label class="setline" style="margin:12px 0 0;cursor:pointer"><input type="checkbox" id="n-board">
+              <span><b>Post my new link for friends</b>: your link changes every time sharing starts. The new one is posted on a free public notice board (ntfy.sh), sealed so only friends you invited can read it, and their stations move to it by themselves.</span></label>
+            <div id="n-boardst" class="muted" style="font-size:13px;margin:4px 0 0 26px;min-height:18px"></div>
             <p class="muted" style="font-size:13px;margin:10px 0 0">Friends see what their invite lets them see. Downloads wait for your OK unless you mark that friend as trusted. When every upload slot is busy, the next friend waits in a queue and sees their place.</p></div></div>
         <div class="stack"><div class="card glass"><h2>Add a friend's library</h2>
           <div class="fone"><label class="f" for="n-url">Their share link</label><input class="in" id="n-url" placeholder="https://….trycloudflare.com"></div>
@@ -608,7 +611,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
             <div><label class="f" for="n-fname">Their name (optional)</label><input class="in" id="n-fname" maxlength="60" placeholder="e.g. Mike"></div></div>
           <button class="btn primary" id="n-add" style="width:100%;margin-top:6px">Add friend</button>
           <div id="n-addmsg" class="muted" style="font-size:13.5px;margin-top:8px;min-height:20px"></div>
-          <p class="muted" style="font-size:13px;margin:4px 0 0">The code is checked right away and kept encrypted on this PC. Their link changes each time they start sharing: when it does, press the pencil next to their name and paste the new one.</p></div></div></div></div>
+          <p class="muted" style="font-size:13px;margin:4px 0 0">The code is checked right away and kept encrypted on this PC. Their link changes each time they start sharing. Stations on 0.8.2 or newer post the new link for friends and yours follows it by itself; for an older one, press the pencil next to their name and paste the new link.</p></div></div></div></div>
       <div class="npane" id="n-transfers">
         <div class="card glass" style="margin-bottom:18px"><h2>Downloads <span class="sub" id="n-dlsum"></span></h2>
           <div class="nwrap" style="max-height:none;min-height:0"><table class="ntbl" id="n-dl"><colgroup><col style="width:30%"><col style="width:13%"><col style="width:31%"><col style="width:13%"><col style="width:13%"><col style="width:252px"></colgroup>
@@ -908,12 +911,13 @@ function render(s) {
   $('#ver').textContent = 'v' + s.version + (s.computer ? ' · ' + s.computer : '');
   const d = s.drive || {}, job = s.job || {}, run = job.running;
   // drive card
-  $('#dname').textContent = (d.letter || '?').replace('/dev/', '') + ' drive';
+  const nodrive = !run && d.scanned && !(d.drives || []).length;     // no CD/DVD drive plugged in at all
+  $('#dname').textContent = nodrive ? 'No disc drive' : (d.letter || '?').replace('/dev/', '') + ' drive';
   $('#ddot').className = 'dot ' + (run ? 'busy' : d.ready ? 'ok' : d.busy ? 'warn' : '');
-  $('#dsub').innerHTML = run ? 'Busy: ' + esc(job.action) : d.ready ? `<b style="color:var(--text)">${esc(d.label || 'Untitled disc')}</b> · ${fmtB(d.size)}` : d.busy ? 'Drive is slow to answer' : d.tray === 'open' ? 'Tray is open' : 'No disc';
+  $('#dsub').innerHTML = run ? 'Busy: ' + esc(job.action) : d.ready ? `<b style="color:var(--text)">${esc(d.label || 'Untitled disc')}</b> · ${fmtB(d.size)}` : d.busy ? 'Drive is slow to answer' : nodrive ? 'Plug one in to read discs' : d.tray === 'open' ? 'Tray is open' : 'No disc';
   $('#disk').textContent = s.disk ? `Archive disk: ${fmtB(s.disk.free)} free of ${fmtB(s.disk.total)}` : '';
   // buttons
-  ['#b-image','#b-ident','#b-salv','#b-eject','#b-finish'].forEach(b => $(b).disabled = run);
+  ['#b-image','#b-ident','#b-salv','#b-eject','#b-finish'].forEach(b => $(b).disabled = run || (nodrive && b !== '#b-finish'));
   renderSet(s.game_set);
   $('#b-cancel').style.display = run && !job.stopping ? 'flex' : 'none';
   $('#b-finishnow').style.display = run && job.action === 'image' && job.engine === 'deep' && !job.stopping && !job.finishing ? 'flex' : 'none';
@@ -937,6 +941,7 @@ function render(s) {
     // the progress line belongs to the last disc read: show it only for a disc task, never for a refusal
     sub = (ok && DISC_ACTS.includes(job.action) ? txt : why.replace(/^(EXISTS|MOVE FAILED): /, '')) || txt || '';
   } else if (d.ready) { title = 'Disc ready'; sub = 'Identify it, check the title, then press Image.'; }
+  else if (nodrive) { title = 'No CD/DVD drive found'; sub = 'Plug in a CD or DVD drive; USB is fine. Until then, Library and Network still work.'; }
   else if (d.tray === 'open') { title = 'The tray is open'; sub = 'Put the disc in and push the tray in until it clicks. This drive can\'t close it by itself.'; }
   else if (d.tray === 'starting') { title = 'Disc is starting up'; sub = 'Give it a few seconds.'; }
   else { title = 'Waiting for a disc'; sub = 'Put a CD in the ' + (d.letter || '') + ' drive.'; }
@@ -1477,6 +1482,10 @@ function drawNet() {
   $('#n-directst').textContent = !v.direct.on ? 'Off: friends download through the Cloudflare link.'
     : !v.direct.running ? (sh.status === 'on' ? (v.direct.error || 'Starting…') : 'Starts with sharing.')
     : `Listening on port ${v.direct.port}. ` + (v.direct.mapped ? `Your router opened it for the internet (${v.direct.mapped}).` : 'Reachable on your home network' + (v.direct.ipv6 ? ' and over IPv6.' : '; your router didn\'t open a port (UPnP off?), so friends elsewhere use the Cloudflare link.'));
+  $('#n-board').checked = v.board.on;
+  $('#n-boardst').textContent = !v.board.on ? 'Off: when your link changes, send friends the new one yourself.'
+    : v.board.posted ? `Posted on ${v.board.server} at ${new Date(v.board.posted * 1000).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'})}; posted again every 6 hours while sharing.`
+    : (sh.status === 'on' ? 'Posting…' : 'Posts when sharing starts.');
   // downloads
   $('#n-dlempty').style.display = v.transfers.length ? 'none' : '';
   const active = v.transfers.filter(t => t.state === 'downloading');
@@ -1565,6 +1574,7 @@ $('#n-add').onclick = async () => {
 };
 $('#n-inv').addEventListener('change', async e => { const c = e.target.closest('[data-trust]'); if (!c) return;
   try { await api('/api/network', {op:'trust', id:c.dataset.trust, on:c.checked}); toast(c.checked ? 'Trusted: their downloads start without asking you' : 'Their downloads need your OK again'); } catch (err) { toast(err.message); } });
+$('#n-board').onchange = () => api('/api/network', {op:'settings', board:$('#n-board').checked}).catch(e => toast(e.message));
 $('#n-direct').onchange = () => api('/api/network', {op:'settings', direct:$('#n-direct').checked}).catch(e => toast(e.message));
 $('#n-slots').onchange = () => api('/api/network', {op:'settings', slots:+$('#n-slots').value}).catch(e => toast(e.message));
 $('#n-max').onchange = () => api('/api/network', {op:'settings', max_active:+$('#n-max').value}).catch(e => toast(e.message));

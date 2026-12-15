@@ -1,0 +1,18 @@
+"""Every program file in src/ must ship in the Windows installers (and so in the Linux packages, which
+take the same list): a new module left out installs fine and then fails on the user's PC at import."""
+import os
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+
+class PackagingTests(unittest.TestCase):
+    def test_every_source_module_is_shipped(self):
+        import build_installer
+        import build_msi
+        src = {f for f in os.listdir(ROOT / "src") if f.endswith(".py")}
+        self.assertEqual(sorted(src - set(build_msi.APP_FILES)), [])
+        self.assertEqual(sorted(src - set(build_installer.APP_FILES)), [])

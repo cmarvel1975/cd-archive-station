@@ -62,7 +62,7 @@ Comment={SUMMARY}
 Exec=cd-archive-station
 Icon={NAME}
 Terminal=false
-Categories=Utility;Archiving;DiscBurning;
+Categories=Utility;Archiving;
 Keywords=CD;DVD;ISO;redump;archive;disc;image;
 StartupNotify=true
 """
