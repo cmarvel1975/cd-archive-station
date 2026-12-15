@@ -588,21 +588,28 @@ def delete_copies(pkg, disc, copy):
                 shutil.rmtree(parent)
     if copy in ("all", "original"):
         inv = os.path.join(library_root(), "INVENTORY.csv")
-        try:
-            with open(inv, encoding="utf-8-sig", newline="") as f:      # read everything BEFORE rewriting the file
-                rd = csv.DictReader(f)
-                fields, rows = list(rd.fieldnames or []), list(rd)
-        except OSError:
-            return gone
-        keep = [r for r in rows if not (r.get("software_package") == pkg and
-                                        (not disc.isdigit() or str(r.get("disc_number")) == str(int(disc))))]
-        if fields and len(keep) != len(rows):
-            with open(inv + ".tmp", "w", newline="", encoding="utf-8") as f:
-                w = csv.DictWriter(f, fields, extrasaction="ignore")
-                w.writeheader()
-                w.writerows(keep)
-            os.replace(inv + ".tmp", inv)
+        with hostos.file_lock(inv):
+            _drop_rows(inv, pkg, disc)
     return gone
+
+
+def _drop_rows(inv, pkg, disc):
+    """Drop the INVENTORY.csv rows of a deleted game or disc (caller holds the inventory lock)."""
+    try:
+        with open(inv, encoding="utf-8-sig", newline="") as f:      # read everything BEFORE rewriting the file
+            rd = csv.DictReader(f)
+            fields, rows = list(rd.fieldnames or []), list(rd)
+    except OSError:
+        return
+    keep = [r for r in rows if not (r.get("software_package") == pkg and
+                                    (not disc.isdigit() or str(r.get("disc_number")) == str(int(disc))))]
+    if fields and len(keep) != len(rows):
+        tmp = f"{inv}.{os.getpid()}.tmp"
+        with open(tmp, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fields, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(keep)
+        os.replace(tmp, inv)
 
 
 def inventory():
@@ -1324,7 +1331,10 @@ def network_file(t, folder):
     import cdarchive
     import imageconv
     import importer
+    import network
     pkg, disc = t["package"], int(t["disc"])
+    if not network.valid_package(pkg) or t["copy"] not in network.COPY_NAMES:   # a friend's name never becomes a path
+        raise ValueError("that download has a name this library can't use; not filed")
     src = f"{t['friend_name']}'s library"
     if t.get("kind") == "movie" or pkg.startswith("movies/"):
         dest = os.path.join(library_root(), "downloads", importer.safe_package(t["title"]), f"Disc_{disc:02d}")
@@ -1342,6 +1352,8 @@ def network_file(t, folder):
                                                              "IMPORTED": "in your library; every data sector checks out"}[st]}
     else:
         dest = os.path.join(copy_root(t["copy"]), pkg, f"Disc_{disc:02d}")
+    if not inside_roots(dest):
+        raise ValueError("that download would land outside your library; not filed")
     if os.path.isdir(dest) and os.listdir(dest):
         raise ValueError(f"{t['title']} disc {disc} ({t['copy']}) is already in your library")
     os.makedirs(os.path.dirname(dest), exist_ok=True)

@@ -79,6 +79,43 @@ def _need(path, why=""):
     return path
 
 
+def _in_folder(folder, name):
+    """A file a sheet or descriptor names: always the plain name in the sheet's own folder (never a path, a drive,
+    a network share or a link out of it)."""
+    base = os.path.basename(str(name).replace("\\", "/"))
+    if base in ("", ".", "..") or ":" in base:
+        raise ValueError(f"The image names a file in another folder ({name}); only files next to it are used.")
+    p = _find_case(folder, base)
+    real, top = os.path.realpath(p), os.path.realpath(folder)
+    if os.path.commonpath([real, top]) != top or (os.path.exists(p) and not os.path.isfile(p)):
+        raise ValueError(f"The image names a file outside its folder ({name}); not imported.")
+    return p
+
+
+SECTOR_SIZES = (2048, 2324, 2336, 2352, 2448)    # what a stored CD sector can be (2448 = 2352 + subchannel)
+MAX_SECTORS = 500_000                            # 111 minutes: more than any CD holds
+
+
+def _validate(lay):
+    """Every number read from a sheet or descriptor, checked before anything is written from it."""
+    total = 0
+    for t in lay.tracks:
+        for p in t.pieces:
+            if p.audio:
+                continue
+            if p.count < 0:
+                raise ValueError(f"Track {t.number} ends before it starts (its sheet's numbers go backwards); not imported.")
+            total += p.count
+            if p.kind == "file":
+                if p.stride not in SECTOR_SIZES or not 0 < p.size <= p.stride or p.size not in (2048, 2324, 2336, 2352):
+                    raise ValueError(f"Track {t.number} has a sector size ({p.stride}) no CD has; not imported.")
+                if p.offset < 0 or p.offset + p.count * p.stride > os.path.getsize(p.path):
+                    raise ValueError(f"{os.path.basename(p.path)} is shorter than its sheet says (a download that was cut off?).")
+    if total > MAX_SECTORS:
+        raise ValueError("The image claims more than a CD can hold; not imported.")
+    return lay
+
+
 def _find_case(folder, name):
     """A file in folder, ignoring letter case (CUE sheets made on Windows often differ)."""
     p = os.path.join(folder, name)
@@ -102,6 +139,10 @@ def _sibling(path, *exts):
 
 # ---------------------------------------------------------------- entry point
 def open_image(path):
+    return _validate(_open_image(path))
+
+
+def _open_image(path):
     path = os.path.abspath(path)
     if not os.path.isfile(path):
         raise ValueError("That file doesn't exist.")
@@ -215,8 +256,7 @@ def _cue(cue):
         up = line.upper()
         if up.startswith("FILE"):
             m = re.match(r'FILE\s+"([^"]+)"\s*(\S*)', line, re.I) or re.match(r"FILE\s+(\S+)\s*(\S*)", line, re.I)
-            name = os.path.basename(m.group(1).replace("\\", "/"))
-            cur = {"path": _find_case(folder, name), "type": (m.group(2) or "BINARY").upper(), "tracks": []}
+            cur = {"path": _in_folder(folder, m.group(1)), "type": (m.group(2) or "BINARY").upper(), "tracks": []}
             files.append(cur)
         elif up.startswith("TRACK"):
             parts = line.split()
@@ -383,11 +423,19 @@ def _mds(mds):
     out, files = [], [mds]
     prev_end = None
     for k, (point, mode, sub, ssize, start, off, gap, length, name) in enumerate(sorted(raw_tracks)):
-        mdf = os.path.splitext(mds)[0] + name[1:] if name.startswith("*") else _find_case(os.path.dirname(mds), name)
+        if name.startswith("*"):                     # "*.mdf" = this descriptor's own name with that extension
+            if re.search(r"[\\/:]", name):
+                raise ValueError(f"The .mds names a file in another folder ({name}); not imported.")
+            name = os.path.basename(os.path.splitext(mds)[0]) + name[1:]
+        elif name != os.path.basename(name.replace("\\", "/")):
+            raise ValueError(f"The .mds names a file in another folder ({name}); not imported.")
+        mdf = _in_folder(os.path.dirname(mds), name)
         _need(mdf, ", which the .mds needs")
         if mdf not in files:
             files.append(mdf)
         main = ssize - (96 if sub == 0x08 else 0)
+        if ssize not in SECTOR_SIZES or main <= 0:
+            raise ValueError(f"Track {point} of the .mds has a sector size ({ssize}) no CD has; not imported.")
         md = "AUDIO" if mode == 0x09 else "MODE1/2352" if mode == 0x0A else "MODE2/2352"
         if os.path.getsize(mdf) < off + length * ssize:
             raise ValueError(f"{os.path.basename(mdf)} is shorter than the .mds says (a download that was cut off?).")
@@ -422,6 +470,8 @@ def _nrg(path):
             old, start = True, struct.unpack(">I", tail[8:])[0]
         else:
             raise ValueError(f"{os.path.basename(path)} isn't a Nero image (or the download was cut off).")
+        if not 0 < start < size - 12 or size - start > (16 << 20):
+            raise ValueError(f"{os.path.basename(path)} has a damaged track list (its trailer points to the wrong place).")
         f.seek(start)
         meta = f.read(size - start)
     pos, daos, etns = 0, [], []
@@ -452,6 +502,8 @@ def _nrg(path):
             if mode not in _NRG_MODE:
                 raise ValueError(f"Track {k + 1} of this Nero image uses a sector type (0x{mode:02x}) this app can't import yet.")
             md, main = _NRG_MODE[mode]
+            if ss not in SECTOR_SIZES or not pre <= st <= end:
+                raise ValueError(f"Track {k + 1} of this Nero image has numbers no CD has (sector size {ss}); not imported.")
             if end > start:
                 raise ValueError(f"{os.path.basename(path)} is shorter than its track list says (a download that was cut off?).")
             first = pre if k > 0 else st                  # the lead-in pregap before track 1 is not part of the image

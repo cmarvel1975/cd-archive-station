@@ -51,7 +51,7 @@ class _Friend:
                 self.S.decide(r["id"], True)
 
 
-class NetworkTests(unittest.TestCase):
+class NetworkBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = self.tmp.name
@@ -86,6 +86,17 @@ class NetworkTests(unittest.TestCase):
     def add(self):
         return self.N.add_friend(self.f.url, self.code)
 
+    def _download(self, approve=True):
+        fr = self.add()
+        t = self.N.add_download(fr["id"], "Mafia", 1, "original")
+        self.N.start()
+        if approve:
+            self.assertTrue(wait(lambda: any(r["status"] == "pending" for r in self.f.S.state["requests"])))
+            self.f.approve_all()
+        return t
+
+
+class NetworkTests(NetworkBase):
     def test_add_friend_keeps_the_code_out_of_the_friend_list(self):
         fr = self.add()
         self.assertEqual(fr["name"], "Mike's station")
@@ -112,14 +123,6 @@ class NetworkTests(unittest.TestCase):
         self.assertEqual((hits[0]["friend"], hits[0]["disc"], hits[0]["copy"]), (fr["id"], 1, "original"))
         self.assertEqual(self.N.search("doom"), [])
 
-    def _download(self, approve=True):
-        fr = self.add()
-        t = self.N.add_download(fr["id"], "Mafia", 1, "original")
-        self.N.start()
-        if approve:
-            self.assertTrue(wait(lambda: any(r["status"] == "pending" for r in self.f.S.state["requests"])))
-            self.f.approve_all()
-        return t
 
     def test_download_waits_for_approval_then_files_it(self):
         t = self._download(approve=False)

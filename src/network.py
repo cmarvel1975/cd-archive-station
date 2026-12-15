@@ -32,16 +32,48 @@ REFRESH_S = 120
 STATES_RUNNING = ("requesting", "waiting", "queued_there", "downloading", "checking", "filing")
 
 
+COPY_NAMES = ("original", "fixed", "patched", "files", "movie")
+_PKG = re.compile(r"(?:movies/)?[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
+MAX_JSON = 4 << 20          # a friend's reply (library list, requests) never needs more than this
+ZIP_SLACK = 64 << 20        # ZIP headers and directory on top of the files' own size
+MAX_DISC = 10 << 30         # the biggest disc there is (DVD-9, 8.5 GB) with room to spare
+
+
+def valid_package(p):
+    """A friend's package name is used to make folders here, so only plain names pass (no paths, no dots-only)."""
+    return isinstance(p, str) and bool(_PKG.fullmatch(p)) and ".." not in p
+
+
 def clean_url(u):
-    """A friend's share link: https only (http just for this PC, for tests). Returns scheme://host[:port]."""
+    """A friend's share link: an https://<name>.trycloudflare.com link (http just for this PC, for tests).
+    Returns scheme://host[:port]. Anything else would send the invite code somewhere it doesn't belong."""
     u = str(u or "").strip()
     m = re.match(r"^(https?)://([A-Za-z0-9.-]+)(?::(\d{1,5}))?/?(?:\?.*)?$", u)
     if not m:
         raise ValueError("That doesn't look like a share link (it starts with https://).")
     scheme, host, port = m.group(1).lower(), m.group(2).lower(), m.group(3)
-    if scheme == "http" and host not in ("127.0.0.1", "localhost"):
+    local = host in ("127.0.0.1", "localhost")
+    if scheme == "http" and not local:
         raise ValueError("Share links start with https://.")
+    if scheme == "https" and not local and not re.fullmatch(r"[a-z0-9-]+\.trycloudflare\.com", host):
+        raise ValueError("Share links look like https://some-words.trycloudflare.com (copy the whole link your friend sent).")
     return f"{scheme}://{host}" + (f":{port}" if port else "")
+
+
+def clean_name(s, n=60):
+    return re.sub(r"[\x00-\x1f<>\x7f]", "", str(s or "")).strip()[:n]
+
+
+def check_zip(z, size):
+    """A downloaded disc ZIP before it is tested or unpacked: sharing only ever sends stored (uncompressed) files,
+    so anything packed, or files adding up to more than the ZIP itself, is not ours (a ZIP bomb)."""
+    infos = z.infolist()
+    if len(infos) > 20000:
+        raise ValueError("the download holds too many files; not unpacked")
+    if any(i.compress_type != zipfile.ZIP_STORED for i in infos):
+        raise ValueError("the download isn't a CD Archive Station disc ZIP (packed files); not unpacked")
+    if sum(i.file_size for i in infos) > size:
+        raise ValueError("the download claims more data than it holds; not unpacked")
 
 
 def merge(ranges, a, b):
@@ -83,6 +115,7 @@ class Client:
         p = urllib.parse.urlsplit(self.url)
         self.https, self.host, self.port = p.scheme == "https", p.hostname, p.port
         self.sid = None
+        self.refused = 0
 
     def _conn(self, timeout=None):
         cls = http.client.HTTPSConnection if self.https else http.client.HTTPConnection
@@ -104,7 +137,7 @@ class Client:
         except (OSError, http.client.HTTPException) as e:
             c.close()
             raise FriendError(f"can't reach their station ({e.__class__.__name__}): is their sharing on?") from e
-        if r.status == 401 and retry and path != "/api/login":
+        if r.status == 401 and retry and path != "/api/login" and self.code:
             r.read()
             c.close()
             self.login()
@@ -112,7 +145,9 @@ class Client:
         if stream:
             return r, c
         try:
-            raw = r.read()
+            raw = r.read(MAX_JSON + 1)
+            if len(raw) > MAX_JSON:
+                raise FriendError("their station sent far more than expected")
         finally:
             c.close()
         try:
@@ -123,7 +158,11 @@ class Client:
 
     def login(self):
         self.sid = None
+        if self.refused and time.time() - self.refused < 1800:
+            raise FriendError("their station refused the code: ask your friend for a new one (Edit the friend)")
         st, hdr, js = self._req("POST", "/api/login", {"code": self.code})
+        if st == 403 and "Too many" not in str((js or {}).get("error")):
+            self.refused = time.time()             # a wrong or revoked code: don't keep knocking every refresh
         if st != 200:
             raise FriendError((js or {}).get("error") or f"sign-in refused ({st})")
         m = re.search(r"cdas_s=([A-Za-z0-9_\-]+)", hdr.get("Set-Cookie", ""))
@@ -152,8 +191,11 @@ class Client:
             raise FriendError((js or {}).get("error") or f"request refused ({st})")
         return js
 
-    def open_range(self, rid, a, b):
-        r, c = self._req("GET", f"/dl/{rid}", headers={"Range": f"bytes={a}-{b}"}, stream=True)
+    def open_range(self, rid, a, b, etag=""):
+        h = {"Range": f"bytes={a}-{b}"}
+        if etag:
+            h["If-Range"] = etag                     # their copy changed? then the whole new ZIP comes back (200), not a piece
+        r, c = self._req("GET", f"/dl/{rid}", headers=h, stream=True)
         return r, c
 
 
@@ -220,7 +262,7 @@ class Network:
         c.login()                                          # proves link + code before anything is saved
         me = c.me()
         fid = secrets.token_hex(6)
-        f = {"id": fid, "name": re.sub(r"[\x00-\x1f<>]", "", str(name or "")).strip()[:60] or me.get("station") or url.split("//")[1].split(".")[0],
+        f = {"id": fid, "name": clean_name(name) or clean_name(me.get("station")) or url.split("//")[1].split(".")[0],
              "url": url, "added": time.time()}
         self.set_secret("friend_" + fid, code)
         with self.lock:
@@ -247,7 +289,7 @@ class Network:
         if code:
             self.set_secret("friend_" + fid, re.sub(r"[^A-Za-z0-9-]", "", str(code)).upper()[:40])
         if name:
-            f["name"] = re.sub(r"[\x00-\x1f<>]", "", str(name)).strip()[:60] or f["name"]
+            f["name"] = clean_name(name) or f["name"]
         self.clients.pop(fid, None)
         self.save()
         self.refresh(fid)
@@ -281,8 +323,9 @@ class Network:
                     c.login()
                     me = c.me()
                 lib = c.library()
+                lib = [p for p in (lib if isinstance(lib, list) else []) if isinstance(p, dict) and valid_package(p.get("package"))]
                 self.cache[f["id"]] = {"online": True, "ping": round((time.time() - t0) * 1000 / 3), "library": lib,
-                                       "station": me.get("station", ""), "version": me.get("version", ""),
+                                       "station": clean_name(me.get("station")), "version": clean_name(me.get("version"), 20),
                                        "slots": me.get("slots"), "error": "", "checked": time.time()}
                 f["last_seen"] = time.time()
             except FriendError as e:
@@ -299,6 +342,8 @@ class Network:
                 continue
             c = self.cache.get(f["id"], {})
             for p in c.get("library", []):
+                if not valid_package(p.get("package")):
+                    continue
                 hay = (p.get("title", "") + " " + p.get("package", "")).lower()
                 if words and not all(w in hay for w in words):
                     continue
@@ -306,6 +351,8 @@ class Network:
                     if verified_only and d.get("status") not in ("VERIFIED", "PROTECTED", "REPAIRED"):
                         continue
                     for cp in d.get("copies", []):
+                        if cp not in COPY_NAMES:
+                            continue
                         out.append({"friend": f["id"], "friend_name": f["name"], "online": c.get("online", False),
                                     "ping": c.get("ping"), "package": p["package"], "title": p.get("title") or p["package"],
                                     "kind": p.get("kind", "game"), "disc": d["disc"], "copy": cp,
@@ -324,6 +371,8 @@ class Network:
         f = self.friend(fid)
         if not f:
             raise ValueError("no such friend")
+        if not valid_package(package) or copy not in COPY_NAMES or not str(disc).isdigit():
+            raise ValueError("That isn't a disc this station can download.")
         hit = next((r for r in self.search(friend=fid) if r["package"] == package and str(r["disc"]) == str(disc)
                     and r["copy"] == copy), None)
         if not hit:
@@ -336,7 +385,7 @@ class Network:
             if dup:
                 return dup
             t = {"id": secrets.token_hex(6), "friend": fid, "friend_name": f["name"], "package": package,
-                 "title": hit["title"], "kind": hit["kind"], "disc": int(disc), "copy": copy, "size": hit["size"],
+                 "title": clean_name(hit["title"], 120), "kind": hit["kind"], "disc": int(disc), "copy": copy, "size": hit["size"],
                  "total": 0, "done": [], "etag": "", "rid": "", "state": "queued", "message": "", "speed": 0,
                  "added": time.time(), "order": max([x.get("order", 0) for x in self.state["transfers"]] + [0]) + 1,
                  "result": None}
@@ -483,13 +532,17 @@ class Network:
         # 1. ask (or find the request we made before)
         if not t["rid"]:
             self._set(t, "requesting", "asking your friend's station")
-            c.ask(t["package"], t["disc"], t["copy"], note="from CD Archive Station")
-            reqs = c.requests()
-            mine = next((r for r in reqs if r["title"] == t["title"] and str(r["disc"]) == str(t["disc"]) and r["copy"] == t["copy"]
-                         and r["status"] in ("pending", "approved")), None)
-            if not mine:
+            js = c.ask(t["package"], t["disc"], t["copy"], note="from CD Archive Station")
+            rid = js.get("id") if isinstance(js.get("id"), str) else ""
+            if not rid:                              # an older station: find it by package (or title) in its list
+                reqs = c.requests()
+                mine = next((r for r in reqs if r.get("package", t["package"]) == t["package"] and r["title"] == t["title"]
+                             and str(r["disc"]) == str(t["disc"]) and r["copy"] == t["copy"]
+                             and r["status"] in ("pending", "approved")), None)
+                rid = mine["id"] if mine else ""
+            if not re.fullmatch(r"[0-9a-f]{16}", rid or ""):
                 raise FriendError("their station didn't take the request")
-            t["rid"] = mine["id"]
+            t["rid"] = rid
             self.save()
         # 2. wait for approval and the prepared ZIP
         while True:
@@ -511,7 +564,12 @@ class Network:
                 if t["etag"] and r.get("etag") and r["etag"] != t["etag"]:
                     self._discard(t)                         # their copy changed: the old pieces don't fit
                     t["message"] = "their copy changed, starting over"
-                t["total"], t["etag"] = r["download_size"], r.get("etag", "")
+                size = r.get("download_size")
+                cap = int(t.get("size") or 0) + ZIP_SLACK
+                if not isinstance(size, int) or size <= 0 or size > MAX_DISC or (t.get("size") and size > cap):
+                    self._discard(t)
+                    raise ValueError(f"their station gave a download size ({size}) that doesn't fit this disc; not downloaded")
+                t["total"], t["etag"] = size, str(r.get("etag", ""))[:80]
                 break
             for _ in range(10):
                 if self._flag(t):
@@ -523,6 +581,9 @@ class Network:
         if not os.path.exists(part) or os.path.getsize(part) != t["total"]:
             if os.path.exists(part) and t["done"]:
                 t["done"] = []
+            free = shutil.disk_usage(os.path.dirname(part)).free
+            if free < t["total"] * 2 + (256 << 20):      # the ZIP, then its unpacked copy, while it is filed
+                raise ValueError(f"not enough free space for it ({t['total'] * 2 / 1e9:.1f} GB needed while it is unpacked)")
             with open(part, "ab") as f:
                 f.truncate(t["total"])
         self._set(t, "downloading", "")
@@ -571,19 +632,10 @@ class Network:
             raise FriendError("some pieces are still missing")
         # 4. check, unpack, file
         self._set(t, "checking", "testing every file in the download (CRC-32)")
-        dest = part[:-9] + ".unpack"
-        shutil.rmtree(dest, ignore_errors=True)
-        with zipfile.ZipFile(part) as z:
-            bad = z.testzip()
-            if bad:
-                self._discard(t)
-                raise ValueError(f"{bad} arrived damaged; press Start to download it again")
-            real = os.path.realpath(dest)
-            for m in z.infolist():
-                target = os.path.realpath(os.path.join(dest, m.filename))
-                if not target.startswith(real + os.sep):
-                    raise ValueError("the download holds a file outside its folder; not unpacked")
-            z.extractall(dest)
+        dest = self._unpack(t, part)
+        if self._flag(t):
+            shutil.rmtree(dest, ignore_errors=True)
+            return
         self._set(t, "filing", "adding it to your library")
         res = self.file_download(t, dest)
         shutil.rmtree(dest, ignore_errors=True)
@@ -595,8 +647,37 @@ class Network:
             self.save()
         self.log(f"downloaded {t['title']} disc {t['disc']} ({t['copy']}) from {t['friend_name']}: {res.get('status', '')}")
 
+    def _unpack(self, t, part):
+        """Check the finished ZIP and unpack it next to the part file. A ZIP that is damaged in any way is thrown
+        away, so Start downloads it again instead of failing the same check forever."""
+        dest = part[:-9] + ".unpack"
+        shutil.rmtree(dest, ignore_errors=True)
+        try:
+            with zipfile.ZipFile(part) as z:
+                check_zip(z, os.path.getsize(part))
+                bad = z.testzip()
+                if bad:
+                    raise zipfile.BadZipFile(f"{bad} arrived damaged")
+                real = os.path.realpath(dest)
+                for m in z.infolist():
+                    target = os.path.realpath(os.path.join(dest, m.filename))
+                    if not target.startswith(real + os.sep) or (m.external_attr >> 16) & 0o170000 == 0o120000:
+                        raise ValueError("the download holds a file outside its folder; not unpacked")
+                z.extractall(dest)
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, OSError) as e:
+            shutil.rmtree(dest, ignore_errors=True)
+            with self.lock:
+                self._discard(t)
+            raise ValueError(f"the download arrived damaged ({e}); press Start to download it again") from e
+        except ValueError:
+            shutil.rmtree(dest, ignore_errors=True)
+            with self.lock:
+                self._discard(t)
+            raise
+        return dest
+
     def _fetch(self, c, t, fo, a, b, rate):
-        r, conn = c.open_range(t["rid"], a, b)
+        r, conn = c.open_range(t["rid"], a, b, t.get("etag", ""))
         try:
             if r.status == 503:
                 body = r.read(2000)
@@ -607,8 +688,13 @@ class Network:
                 pos = js.get("queue")
                 raise _Busy(f"waiting for a free upload slot at your friend's (place {pos} in the queue)" if pos
                             else "your friend's station is getting it ready")
+            if r.status == 200 and t.get("etag"):
+                raise FriendError("their copy changed while downloading; it starts over")
             if r.status != 206:
                 raise FriendError(f"their station answered {r.status} for a piece")
+            cr = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", r.getheader("Content-Range") or "")
+            if not cr or (int(cr.group(1)), int(cr.group(2)), int(cr.group(3))) != (a, b, t["total"]):
+                raise FriendError("their station sent a different piece than the one asked for")
             if t["etag"] and r.getheader("ETag") and r.getheader("ETag") != t["etag"]:
                 raise FriendError("their copy changed while downloading")
             pos = a
@@ -620,6 +706,7 @@ class Network:
                     raise FriendError("the connection dropped")
                 fo.seek(pos)
                 fo.write(chunk)
+                fo.flush()                          # on its way to the disk before it counts as done
                 with self.lock:
                     t["done"] = merge(t["done"], pos, pos + len(chunk) - 1)
                     rate[1] += len(chunk)

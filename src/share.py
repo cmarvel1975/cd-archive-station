@@ -426,9 +426,15 @@ class Share:
         now = time.time()
         with self.lock:
             self.all_fails = [t for t in self.all_fails if t > now - 600]
+            self.fails = {k: v for k, v in self.fails.items() if v and v[-1] > now - 600}
             mine = self.fails[ip] = [t for t in self.fails.get(ip, []) if t > now - 600]
-            if len(mine) >= 5 or len(self.all_fails) >= 30:
+            if len(mine) >= 5:
                 return None, "Too many wrong codes. Wait 10 minutes and try again."
+        if len(self.all_fails) >= 30:
+            # many wrong codes from many places: slow every try down (guessing a 60-bit code stays hopeless),
+            # but never lock real friends out, which anyone with the link could otherwise do on purpose
+            time.sleep(min(5.0, 0.1 * (len(self.all_fails) - 29)))
+        with self.lock:
             h = code_hash(code)
             inv = next((i for i in self.state["invites"] if hmac.compare_digest(i["hash"], h)), None)
             if not inv or inv.get("revoked") or inv["expires"] < now:
@@ -598,7 +604,7 @@ class Share:
             st = r["status"]
             if st == "approved" and (r.get("until") or 0) < now:
                 st = "expired"
-            e = {k: r[k] for k in ("id", "title", "disc", "copy", "created")}
+            e = {k: r[k] for k in ("id", "package", "title", "disc", "copy", "created")}
             e["status"] = st
             if st == "approved":
                 e["until"] = r["until"]
@@ -712,8 +718,11 @@ class GuestHandler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
 
     def _body(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > 8192:
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return None
+        if not 0 <= n <= 8192:
             return None
         try:
             return json.loads(self.rfile.read(n) or b"{}")
@@ -796,7 +805,7 @@ class GuestHandler(BaseHTTPRequestHandler):
             return self._send(401, {"error": "sign in first"})
         if self.path == "/api/request":
             r, err = S.add_request(inv, str(d.get("package", "")), str(d.get("disc", "")), str(d.get("copy", "")), d.get("note"))
-            return self._send(200 if r else 409, {"ok": bool(r), "error": err})
+            return self._send(200 if r else 409, {"ok": bool(r), "error": err, "id": r["id"] if r else None})
         return self._send(404, {"error": "not found"})
 
     def _download(self, inv, rid):
@@ -827,6 +836,9 @@ class GuestHandler(BaseHTTPRequestHandler):
         rng = parse_range(self.headers.get("Range"), total)
         if rng is False:
             return self._send(416, {"error": "bad range"}, extra={"Content-Range": f"bytes */{total}"})
+        ir = self.headers.get("If-Range")
+        if rng and ir and ir.strip() != layout_etag(lay):     # their part is of an older copy: send the whole new one
+            rng = None
         a, b = rng if rng else (0, total - 1)
         filename = download_name(r)
         self.send_response(206 if rng else 200)

@@ -1574,13 +1574,16 @@ def append_inventory(row):
     """One row per disc: a new attempt replaces the earlier row (attempt history stays in imaging.log / SESSION_LOG.md)."""
     if row.get("verification_status") != "FAILED":
         remember_disc(row.get("volume_label"), row.get("volume_serial"), row.get("title"), row.get("software_package"))
-    rs = [r for r in rows() if not (r["software_package"] == row["software_package"]
-                                     and str(r["disc_number"]) == str(row["disc_number"]))]
-    rs.append(row)
-    with open(INV, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, FIELDS, extrasaction="ignore")
-        w.writeheader()
-        w.writerows(rs)
+    with hostos.file_lock(INV):                        # the app may be filing a download at the same moment
+        rs = [r for r in rows() if not (r["software_package"] == row["software_package"]
+                                         and str(r["disc_number"]) == str(row["disc_number"]))]
+        rs.append(row)
+        tmp = f"{INV}.{os.getpid()}.tmp"
+        with open(tmp, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, FIELDS, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rs)
+        os.replace(tmp, INV)
 
 
 def rows():
