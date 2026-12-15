@@ -215,7 +215,8 @@ class RunTests(unittest.TestCase):
             def wait(self):
                 return 0
         with tempfile.TemporaryDirectory() as pfx, \
-                patch.object(winerun.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw))):
+                patch.object(winerun.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw))), \
+                patch.object(winerun, "wineserver_for", lambda wine: "/usr/lib/wine/wineserver"):
             job = winerun.Job()
             job.run_install(pfx, "D:\\SETUP.EXE", "/media/x", wine="/usr/bin/wine", popen=P, block=True)
         self.assertEqual(calls[0][0], ["/usr/bin/wine", "D:\\SETUP.EXE"])
@@ -226,3 +227,29 @@ class RunTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WineserverTests(unittest.TestCase):
+    def test_found_in_a_distro_specific_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "usr", "lib", "x86_64-linux-gnu", "wine", "x86_64-unix", "wineserver")
+            os.makedirs(os.path.dirname(p))
+            open(p, "w").close()
+            os.chmod(p, 0o755)
+            with patch.object(winerun.shutil, "which", return_value=None):
+                self.assertEqual(winerun.wineserver_for(os.path.join(d, "bin", "wine"), roots=(os.path.join(d, "usr", "lib"),)), p)
+
+    def test_none_when_missing(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(winerun.shutil, "which", return_value=None):
+            self.assertIsNone(winerun.wineserver_for(os.path.join(d, "wine"), roots=(d,)))
+
+    def test_wait_without_wineserver_watches_the_prefix_processes(self):
+        import subprocess as sp
+        with tempfile.TemporaryDirectory() as pfx:
+            env = dict(os.environ, WINEPREFIX=pfx)
+            p = sp.Popen([sys.executable, "-c", "import time; time.sleep(1.5)"], env=env)
+            t = __import__("time").time()
+            with patch.object(winerun, "wineserver_for", return_value=None):
+                winerun.wait_prefix(pfx, "/usr/bin/wine")
+            self.assertGreaterEqual(__import__("time").time() - t, 1.0)
+            p.wait()

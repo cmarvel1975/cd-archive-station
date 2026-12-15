@@ -37,14 +37,56 @@ def find_wine():
     return shutil.which("wine")
 
 
-def wineserver_for(wine):
-    """wineserver that belongs to wine (Debian keeps it off PATH)."""
-    for c in (shutil.which("wineserver"), os.path.join(os.path.dirname(wine or "/usr/bin/wine"), "wineserver"),
-              "/usr/lib/wine/wineserver", "/usr/lib/wine/wineserver64", "/usr/lib/x86_64-linux-gnu/wine/wineserver",
-              "/usr/lib64/wine/wineserver", "/opt/wine-stable/bin/wineserver"):
+def wineserver_for(wine, roots=LIB_ROOTS):
+    """wineserver that belongs to wine, or None. Debian and Ubuntu keep it off PATH, in a folder that
+    changes between releases, so look for it."""
+    cands = [shutil.which("wineserver"), os.path.join(os.path.dirname(wine or "/usr/bin/wine"), "wineserver")]
+    for r in roots:
+        for pat in ("wine/wineserver*", "*/wine/wineserver*", "wine/*/wineserver*", "*/wine/*/wineserver*"):
+            cands += sorted(glob.glob(os.path.join(r, pat)))
+    for c in cands:
         if c and os.path.isfile(c) and os.access(c, os.X_OK):
             return c
-    return "wineserver"
+    return None
+
+
+def prefix_pids(pfx):
+    """Our own processes running in this prefix (wine programs and their wineserver)."""
+    want = b"WINEPREFIX=" + os.fsencode(pfx) + b"\0"
+    out = []
+    for d in os.listdir("/proc") if os.path.isdir("/proc") else []:
+        if d.isdigit() and int(d) != os.getpid():
+            try:
+                with open(f"/proc/{d}/environ", "rb") as f:
+                    if want in f.read() + b"\0":
+                        out.append(int(d))
+            except OSError:
+                pass
+    return out
+
+
+def wait_prefix(pfx, wine, timeout=6 * 3600):
+    """Wait until every Wine program of the prefix has ended (wineserver -w, or watching the processes)."""
+    ws = wineserver_for(wine)
+    if ws:
+        subprocess.run([ws, "-w"], env=wine_env(pfx), timeout=timeout)
+        return
+    end = time.time() + timeout
+    while prefix_pids(pfx) and time.time() < end:
+        time.sleep(0.5)
+
+
+def kill_prefix(pfx, wine):
+    ws = wineserver_for(wine)
+    if ws:
+        subprocess.run([ws, "-k"], env=wine_env(pfx), timeout=60)
+        return
+    import signal
+    for pid in prefix_pids(pfx):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 def has_32bit(roots=LIB_ROOTS):
@@ -137,7 +179,8 @@ def init_prefix(pfx, version=DEFAULT_VERSION, wine=None, run=subprocess.run):
     if not os.path.exists(os.path.join(pfx, "system.reg")):
         os.makedirs(pfx, exist_ok=True)
         run([wine, "wineboot", "-i"], env=env, capture_output=True, text=True, timeout=600)
-        run([wineserver_for(wine), "-w"], env=env, capture_output=True, timeout=600)
+        if run is subprocess.run:
+            wait_prefix(pfx, wine, 600)
         if not os.path.exists(os.path.join(pfx, "system.reg")):
             raise RuntimeError("Wine could not set up its folder for this game (wineboot failed).")
     _close_off(pfx)
@@ -352,7 +395,7 @@ class Job:
         def wait():
             try:
                 p.wait()
-                subprocess.run([wineserver_for(wine), "-w"], env=env, timeout=6 * 3600)   # its child programs too
+                wait_prefix(pfx, wine)                # its child programs too
                 res = on_done() if on_done else None
                 self.state.update(stage="done", message=res or "Setup has finished.")
             except Exception as e:                    # noqa: BLE001  shown to the user
@@ -369,7 +412,7 @@ class Job:
     def stop(self):
         """End every Wine program of the running install (wineserver -k)."""
         if self.pfx:
-            subprocess.run([wineserver_for(self.wine), "-k"], env=wine_env(self.pfx), timeout=60)
+            kill_prefix(self.pfx, self.wine)
             self.state.update(stage="error", message="Stopped: every Wine window of this game was closed.")
 
 
