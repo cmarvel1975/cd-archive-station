@@ -24,6 +24,7 @@ import tempfile
 import urllib.parse
 import urllib.request
 
+import hostos
 import iso9660
 import isowrite
 import rawgen
@@ -32,6 +33,14 @@ import tools
 
 UA = {"User-Agent": "CDArchiveStation/0.6 (disc repair)"}
 IMAGE_EXT = (".iso", ".bin", ".img")
+
+
+def _work(prefix):
+    """A new work folder on disk (Linux: ~/.cache, not RAM-backed /tmp; downloads can be hundreds of MB)."""
+    try:
+        return tempfile.mkdtemp(prefix=prefix, dir=hostos.work_dir())
+    except OSError:
+        return tempfile.mkdtemp(prefix=prefix)
 
 
 # ---------------------------------------------------------------- what is damaged
@@ -326,7 +335,7 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
         return report
     want_names = {os.path.basename(d["path"]) for d in dmg}
     want_sizes = {d["size"] for d in dmg}
-    work = tempfile.mkdtemp(prefix="cdas_repair_")
+    work = _work("cdas_repair_")
     fills = {}     # lba -> 2048 bytes
     try:
         with iso9660.Image(src_img) as img:
@@ -440,7 +449,7 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
 def make_patched(image_path, patch_source, patched_dir, base, volume_id, say=lambda m: None):
     """New ISO = disc files with the patch's files replacing same-named files (anywhere on the disc),
     new files added under PATCH\\. Returns a report."""
-    work = tempfile.mkdtemp(prefix="cdas_patch_")
+    work = _work("cdas_patch_")
     try:
         tree = os.path.join(work, "disc")
         say("Copying the disc's files out of the image")

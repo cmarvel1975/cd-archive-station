@@ -37,7 +37,7 @@ NO_WINDOW = hostos.NO_WINDOW
 
 # Linux: the distribution's own packages (signed by Ubuntu / Fedora) instead of downloads.
 LINUX_PACKAGES = {"7z": ("7zip", "7zip"), "dosbox": ("dosbox", "dosbox-staging"), "ffmpeg": ("ffmpeg", "ffmpeg-free"),
-                  "wine": ("wine", "wine"), "clamscan": ("clamav", "clamav clamav-update"),
+                  "wine": ("wine", "wine"), "clamscan": ("clamav", "clamav clamav-freshclam"),
                   "chdman": ("mame-tools", "mame-tools")}
 
 
@@ -73,6 +73,12 @@ DIRECTX = {"url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4
            "sha256": "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b", "signer": "Microsoft Corporation"}
 HELPERS = ("wincdemu", "directx", "directplay")
 DOSBOX_REPO = "dosbox-staging/dosbox-staging"
+# Linux: one pinned build for every distribution (Ubuntu/Debian ship 0.74, Fedora 0.82). Its own libraries are
+# inside the tarball. SHA-256 = GitHub's published digest for the asset (checked 2026-12-15).
+DOSBOX_LINUX = {"version": "0.83.1",
+                "url": "https://github.com/dosbox-staging/dosbox-staging/releases/download/v0.83.1/"
+                       "dosbox-staging-linux-x86_64-v0.83.1.tar.xz",
+                "sha256": "3c7c925e28a5c88ae9f9f1a315ad07d91176b135fbe5f6f240eeee148ed176b0"}
 CLOUDFLARED_REPO = "cloudflare/cloudflared"
 FFMPEG_REPO = "BtbN/FFmpeg-Builds"           # official FFmpeg Windows builds linked from ffmpeg.org
 REDUMPER = {"tag": "b779", "repo": "superg/redumper",          # same build the Windows installer pins
@@ -209,11 +215,74 @@ def chdman():
     return exe
 
 
+def parse_dosbox_version(text):
+    """(major, minor) from 'dosbox --version' output, or None."""
+    m = re.search(r"version\s+(\d+)\.(\d+)", text or "", re.I)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+_VERSIONS = {}
+
+
+def tool_version(exe):
+    """(major, minor) of a DOSBox program, asked once per path."""
+    if exe not in _VERSIONS:
+        try:
+            r = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=20)
+            _VERSIONS[exe] = parse_dosbox_version(r.stdout + r.stderr)
+        except (OSError, subprocess.SubprocessError):
+            _VERSIONS[exe] = None
+    return _VERSIONS[exe]
+
+
+def dosbox_bundled():
+    """Linux: the pinned DOSBox Staging build this app downloaded, or None."""
+    root = os.path.join(TOOLS, "dosbox")
+    for dp, _, fs in os.walk(root):
+        if "dosbox" in fs and os.access(os.path.join(dp, "dosbox"), os.X_OK):
+            return os.path.join(dp, "dosbox")
+    return None
+
+
+def dosbox_download_linux():
+    """Download the pinned DOSBox Staging tarball, check its SHA-256, unpack it under tools/dosbox."""
+    import io
+    import tarfile
+    spec = DOSBOX_LINUX
+    data = _get(spec["url"], 600)
+    _check(data, spec["sha256"], "DOSBox Staging")
+    root = os.path.join(TOOLS, "dosbox")
+    tmp = root + ".part"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as t:
+        for m in t.getmembers():
+            name = os.path.normpath(m.name)
+            if name.startswith(("..", "/")) or not (m.isfile() or m.isdir()):
+                continue                                 # nothing outside the folder, no links or devices
+            dest = os.path.join(tmp, name)
+            if m.isdir():
+                os.makedirs(dest, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with t.extractfile(m) as src, open(dest, "wb") as out:
+                shutil.copyfileobj(src, out)
+            os.chmod(dest, 0o755 if m.mode & 0o111 else 0o644)
+    shutil.rmtree(root, ignore_errors=True)
+    os.replace(tmp, root)
+    with open(os.path.join(root, "VERSION.txt"), "w") as f:
+        f.write(spec["version"])
+    exe = dosbox_bundled()
+    if not exe:
+        raise RuntimeError("the DOSBox Staging download has no dosbox program in it")
+    return exe
+
+
 def dosbox():
     """Path to dosbox.exe (DOSBox Staging, portable), downloading the newest release on first use.
-    Linux: the system's DOSBox (Staging on Fedora, DOSBox on Ubuntu; both read the same settings)."""
+    Linux: the pinned DOSBox Staging build when downloaded, else the system's DOSBox, else download it."""
     if hostos.LINUX:
-        return _need("dosbox", "dosbox", "dosbox-staging")
+        return dosbox_bundled() or system_tool("dosbox-staging", "dosbox") or dosbox_download_linux()
     root = os.path.join(TOOLS, "dosbox")
     for dp, _, fs in os.walk(root):
         for f in fs:
@@ -521,7 +590,10 @@ def status():
     def has(p):
         return bool(p and os.path.exists(p))
     if hostos.LINUX:
-        return {"sevenzip": bool(system_tool("7z", "7zz", "7za")), "dosbox": bool(system_tool("dosbox", "dosbox-staging")),
+        sysdb = system_tool("dosbox-staging", "dosbox")
+        old = not dosbox_bundled() and bool(sysdb) and (tool_version(sysdb) or (0, 0)) < (0, 83)
+        return {"sevenzip": bool(system_tool("7z", "7zz", "7za")), "dosbox": bool(dosbox_bundled() or sysdb),
+                "dosbox_old": old, "dosbox_pinned": DOSBOX_LINUX["version"],
                 "cloudflared": bool(system_tool("cloudflared")) or has(os.path.join(TOOLS, "cloudflared", "cloudflared")),
                 "ffmpeg": bool(system_tool("ffmpeg")), "wine": bool(system_tool("wine")), "linux": True,
                 "redumper": bool(redumper_path()), "clamav": bool(system_tool("clamdscan", "clamscan")),

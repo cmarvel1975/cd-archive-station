@@ -239,6 +239,7 @@ class Network:
             t["speed"] = 0
         self.cache = {}                                     # friend id -> {online, ping, library, error, checked}
         self.clients = {}
+        self.board_checked = {}                             # friend id -> last look at their link notice
         self.workers = {}                                   # transfer id -> thread
         self.flags = {}                                     # transfer id -> "pause" | "stop" | "restart"
         self._stop = threading.Event()
@@ -321,6 +322,7 @@ class Network:
             self.state["friends"] = [x for x in self.state["friends"] if x["id"] != fid]
             self.save()
         self.set_secret("friend_" + fid, "")
+        self.set_secret("beacon_" + fid, "")
         self.cache.pop(fid, None)
         self.clients.pop(fid, None)
         self.log(f"removed friend {f['name']}")
@@ -330,23 +332,77 @@ class Network:
         for f in list(self.state["friends"]):
             if fid and f["id"] != fid:
                 continue
-            t0 = time.time()
             try:
-                c = self.client(f["id"])
-                me = c.me()
-                if not me.get("signed_in"):
-                    c.login()
-                    me = c.me()
-                lib = c.library()
-                lib = [p for p in (lib if isinstance(lib, list) else []) if isinstance(p, dict) and valid_package(p.get("package"))]
-                self.cache[f["id"]] = {"online": True, "ping": round((time.time() - t0) * 1000 / 3), "library": lib,
-                                       "station": clean_name(me.get("station")), "version": clean_name(me.get("version"), 20),
-                                       "slots": me.get("slots"), "error": "", "checked": time.time()}
-                f["last_seen"] = time.time()
+                self._refresh_one(f)
             except FriendError as e:
+                try:
+                    moved = self._follow_link(f)
+                except Exception:                    # noqa: BLE001  the board is a bonus: never break refresh
+                    moved = False
+                if moved:
+                    try:
+                        self._refresh_one(f)
+                        continue
+                    except FriendError as e2:
+                        e = e2
                 old = self.cache.get(f["id"], {})
                 self.cache[f["id"]] = {"online": False, "ping": None, "library": old.get("library", []),
                                        "error": str(e), "checked": time.time()}
+
+    def _refresh_one(self, f):
+        t0 = time.time()
+        c = self.client(f["id"])
+        me = c.me()
+        if not me.get("signed_in"):
+            c.login()
+            me = c.me()
+        lib = c.library()
+        lib = [p for p in (lib if isinstance(lib, list) else []) if isinstance(p, dict) and valid_package(p.get("package"))]
+        self.cache[f["id"]] = {"online": True, "ping": round((time.time() - t0) * 1000 / 3), "library": lib,
+                               "station": clean_name(me.get("station")), "version": clean_name(me.get("version"), 20),
+                               "slots": me.get("slots"), "error": "", "checked": time.time()}
+        f["last_seen"] = time.time()
+        self._keep_beacon(f, me.get("beacon"))
+
+    def _keep_beacon(self, f, b):
+        """Remember where the friend posts their next link (see beacon.py); the key goes with the secrets."""
+        import beacon
+        ok = (isinstance(b, dict) and beacon.clean_server(b.get("server")) and beacon.valid_key(b.get("key"))
+              and b.get("topic") == beacon.topic(b["key"]))
+        with self.lock:
+            if ok:
+                new = {"server": beacon.clean_server(b["server"]), "topic": b["topic"]}
+                if f.get("beacon") != new or self.get_secret("beacon_" + f["id"]) != b["key"]:
+                    f["beacon"] = new
+                    self.set_secret("beacon_" + f["id"], b["key"])
+                    self.save()
+            elif "beacon" in f:
+                f.pop("beacon")
+                self.set_secret("beacon_" + f["id"], "")
+                self.save()
+
+    def _follow_link(self, f):
+        """Their link stopped answering: read their sealed notice and move to the newer link. True if moved."""
+        import beacon
+        b, key = f.get("beacon"), self.get_secret("beacon_" + f["id"])
+        if not b or not key or time.time() - self.board_checked.get(f["id"], 0) < 60:
+            return False
+        self.board_checked[f["id"]] = time.time()
+        n = beacon.latest(b["server"], key)
+        if not n or not isinstance(n.get("url"), str) or n["t"] <= f.get("link_t", 0):
+            return False
+        try:
+            url = clean_url(n["url"])
+        except ValueError:
+            return False
+        if url == f["url"]:
+            return False
+        with self.lock:
+            f["url"], f["link_t"] = url, n["t"]
+            self.clients.pop(f["id"], None)
+            self.save()
+        self.log(f"{f['name']} started sharing again at a new link; following it ({url})")
+        return True
 
     # ------------------------------------------------------------------ search
     def search(self, q="", friend=None, verified_only=False):

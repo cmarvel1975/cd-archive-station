@@ -7,6 +7,7 @@ C2 error flags, every sector of the track (also past the file system), the read 
 SCSI error codes. No administrator rights are needed for a CD drive on Windows 10/11.
 """
 import ctypes
+import threading
 import ctypes.wintypes as wt
 import os
 import struct
@@ -45,6 +46,9 @@ if os.name == "nt":
     _k32.DeviceIoControl.argtypes = [wt.HANDLE, wt.DWORD, ctypes.c_void_p, wt.DWORD, ctypes.c_void_p, wt.DWORD,
                                      ctypes.POINTER(wt.DWORD), ctypes.c_void_p]
     _k32.CloseHandle.argtypes = [wt.HANDLE]
+    _k32.OpenThread.restype = wt.HANDLE
+    _k32.OpenThread.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    _k32.CancelSynchronousIo.argtypes = [wt.HANDLE]
 else:
     _k32 = None
 
@@ -98,12 +102,54 @@ class ScsiError(OSError):
         self.key, self.asc, self.ascq = key, asc, ascq
 
     @property
+    def hung(self):
+        return False
+
+    @property
     def medium(self):
         return self.key == 0x03
 
     @property
     def out_of_range(self):
         return self.key == 0x05 and self.asc == 0x21
+
+
+class DriveHung(ScsiError):
+    """The drive (or its USB bridge) gave no answer at all within the time limit and the command was
+    cancelled. Further commands usually hang too until the drive is unplugged and plugged back in."""
+
+    @property
+    def hung(self):
+        return True
+
+
+HANG_GRACE_S = 20          # on top of the command's own time limit, which a wedged USB bridge ignores
+
+
+def with_watchdog(fn, seconds, cancel):
+    """fn(), but call cancel() if it has not returned after seconds, and then raise DriveHung."""
+    fired = threading.Event()
+
+    def fire():
+        fired.set()
+        try:
+            cancel()
+        except Exception:                       # noqa: BLE001  best effort
+            pass
+    t = threading.Timer(seconds, fire)
+    t.daemon = True
+    t.start()
+    try:
+        r = fn()
+    except OSError:
+        if fired.is_set():
+            raise DriveHung(f"The drive stopped answering: no reply in {int(seconds)} s") from None
+        raise
+    finally:
+        t.cancel()
+    if fired.is_set():
+        raise DriveHung(f"The drive stopped answering: no reply in {int(seconds)} s")
+    return r
 
 
 SENSE_TEXT_Q = {
@@ -258,8 +304,21 @@ class Drive:
             s.s.Cdb[i] = b
         got = wt.DWORD()
         self.commands += 1
-        ok = _k32.DeviceIoControl(self.h, IOCTL_SCSI_PASS_THROUGH_DIRECT, ctypes.byref(s), ctypes.sizeof(s),
-                                  ctypes.byref(s), ctypes.sizeof(s), ctypes.byref(got), None)
+        if getattr(self, "hangs", 0) >= 2:
+            raise DriveHung("The drive is not answering any more: unplug it and plug it back in")
+        th = _k32.OpenThread(0x0001, False, _k32.GetCurrentThreadId())     # THREAD_TERMINATE: needed to cancel
+        try:
+            ok = with_watchdog(lambda: _k32.DeviceIoControl(self.h, IOCTL_SCSI_PASS_THROUGH_DIRECT, ctypes.byref(s),
+                                                            ctypes.sizeof(s), ctypes.byref(s), ctypes.sizeof(s),
+                                                            ctypes.byref(got), None),
+                               timeout + HANG_GRACE_S, cancel=lambda: _k32.CancelSynchronousIo(th))
+        except DriveHung:
+            self.errors += 1
+            self.hangs = getattr(self, "hangs", 0) + 1
+            raise
+        finally:
+            if th:
+                _k32.CloseHandle(th)
         if not ok:
             self.errors += 1
             err = ctypes.get_last_error()

@@ -20,7 +20,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.8.1"
+APP_VERSION = "0.8.2"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -171,14 +171,18 @@ class InsertTracker:
         return self.seq
 
 
-VIRTUAL_NAMES = ("VIRTUAL", "WINCDEMU", "BAZIS", "DAEMON", "DTSOFT", "ALCOHOL", "MAGICISO", "POWERISO")
+VIRTUAL_NAMES = ("VIRTUAL", "WINCDEMU", "BAZIS", "DAEMON", "DTSOFT", "ALCOHOL", "MAGICISO", "POWERISO", "CDEMU")
+
+
+def is_virtual_name(text):
+    """True for a drive name that belongs to an image mounter (Windows or Linux CDEmu)."""
+    return any(n in str(text).upper() for n in VIRTUAL_NAMES)
 
 
 def is_virtual_inquiry(inq):
     """Windows' own image mounter answers "Msft Virtual DVD-ROM"; WinCDEmu, DAEMON Tools and friends name
     themselves too. A drive like that has no tray and no disc of its own."""
-    text = f"{inq.get('vendor', '')} {inq.get('product', '')}".upper()
-    return any(n in text for n in VIRTUAL_NAMES)
+    return is_virtual_name(f"{inq.get('vendor', '')} {inq.get('product', '')}")
 
 
 def clean_drive(v, linux=None):
@@ -208,6 +212,43 @@ def choose_drive(saved, cds, kind_of, ready_of):
     return cds[0], False
 
 
+class Bounded:
+    """Asks a drive something in a helper thread and waits at most `seconds`. A question the drive never
+    answers (a wedged USB drive holds the call inside Windows for hours) keeps that drive busy: later
+    questions for it return None at once instead of piling up one more stuck thread every poll."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.busy = {}     # key -> (thread, started)
+
+    def call(self, key, fn, seconds):
+        with self.lock:
+            old = self.busy.get(key)
+            if old and old[0].is_alive():
+                return None
+            box = {}
+
+            def run():
+                try:
+                    box["v"] = fn()
+                except Exception:
+                    pass
+            t = threading.Thread(target=run, daemon=True)
+            self.busy[key] = (t, time.time())
+            t.start()
+        t.join(seconds)
+        return box.get("v")
+
+    def stuck_for(self, key):
+        """Seconds the drive has been sitting on an unanswered question (0 when it is not)."""
+        with self.lock:
+            old = self.busy.get(key)
+        return time.time() - old[1] if old and old[0].is_alive() else 0
+
+
+STUCK_AFTER_S = 30     # a question unanswered this long: tell the owner to replug the drive
+
+
 class DriveWatch(threading.Thread):
     daemon = True
 
@@ -217,6 +258,7 @@ class DriveWatch(threading.Thread):
                       "insert": 0}
         self.inserts = InsertTracker()
         self.kinds = {}
+        self.ask = Bounded()
 
     def kind_of(self, letter):
         """ "real" or "virtual" from the drive's own name (SCSI INQUIRY), asked once per letter; None while
@@ -225,27 +267,18 @@ class DriveWatch(threading.Thread):
             return self.kinds[letter]
         if JOB.running() or movie_busy():
             return None
-        res = {}
 
         def ask():
-            try:
-                import scsi
-                with scsi.Drive(letter) as d:
-                    res["v"] = "virtual" if is_virtual_inquiry(d.inquiry()) else "real"
-            except Exception:
-                pass
-        t = threading.Thread(target=ask, daemon=True)
-        t.start()
-        t.join(5)
-        if "v" in res:
-            self.kinds[letter] = res["v"]
-        return res.get("v")
+            import scsi
+            with scsi.Drive(letter) as d:
+                return "virtual" if is_virtual_inquiry(d.inquiry()) else "real"
+        v = self.ask.call(letter, ask, 5)
+        if v:
+            self.kinds[letter] = v
+        return v
 
     def quick_ready(self, letter):
-        res = {}
-        t = threading.Thread(target=lambda: res.update(self.probe(letter)), daemon=True)
-        t.start()
-        t.join(3)
+        res = self.ask.call(letter, lambda: self.probe(letter), 3) or {}
         return bool(res.get("ready"))
 
     @staticmethod
@@ -297,24 +330,23 @@ class DriveWatch(threading.Thread):
             if keep and c.get("drive", "") != letter:
                 c["drive"] = letter
                 save_cfg(c)
-            res = {}
-            t = threading.Thread(target=lambda: res.update(self.probe(letter)), daemon=True)
-            t.start()
-            t.join(8)                                   # a struggling drive can hang this call
+            res = self.ask.call(letter, lambda: self.probe(letter), 8)   # a struggling drive can hang this call
             st = res or {"ready": False, "label": "", "fs": "", "serial": "", "size": 0, "busy": True}
+            if not res and self.ask.stuck_for(letter) >= STUCK_AFTER_S and not JOB.running() and not movie_busy():
+                st["stuck"] = True
             if not st.get("ready") and not st.get("busy") and not JOB.running() and not movie_busy():
                 try:   # ask the drive why: an open tray looks the same as an empty one to Windows
                     import scsi
                     st["tray"] = scsi.tray_state(letter)
                 except Exception:
                     pass
-            st.update(letter=letter, drives=cds, virtual=[d for d in cds if self.kinds.get(d) == "virtual"])
+            st.update(letter=letter, drives=cds, scanned=True, virtual=[d for d in cds if self.kinds.get(d) == "virtual"])
             st["insert"] = self.inserts.update(st)
             self.state = st
             time.sleep(2)
 
 
-DONE_TITLES = {"image": "Disc read", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
+DONE_TITLES = {"image": "Disc read", "refine": "Second try at damaged sectors", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
                "extract": "File copy"}
 
 
@@ -528,6 +560,15 @@ def run_action(d):
         if len(args) == 5:
             return False, "Add at least one place to look (a file, folder, archive, disc image, link or archive.org item)."
         return JOB.start("repair", args, meta, env={"CDAS_VT_KEY": get_secret("virustotal_key")})
+    if a == "refine":
+        if not (pkg and disc.isdigit()):
+            return False, "Choose a disc first."
+        c = cfg()
+        args = ["refine", "--package", pkg, "--disc", disc, "--plan", d.get("plan") or c.get("read_plan", "deep"),
+                "--budget", str(int(c.get("reread_minutes", 90)))]
+        if c.get("eject_after", True):
+            args.append("--eject")
+        return JOB.start("refine", args, meta)
     if a == "patch":
         if not (pkg and disc.isdigit() and str(d.get("patch", "")).strip()):
             return False, "Choose the patch file or folder."
@@ -647,6 +688,9 @@ def disc_info(pkg, disc):
         out["impact"] = r.get("impact")
         out["recovered"] = len(r.get("recovered", []))
         out["unrecovered"] = [x["lba"] for x in r.get("unrecovered", [])][:2000]
+        out["bad_sectors"] = r.get("bad_sectors", 0)
+        out["refinable"] = bool(str(r.get("engine", "")).startswith("deep") and r.get("bad_sectors")
+                                and (r.get("tracks") or [{}])[0].get("bad_count"))
         out["redump"] = {"game": r.get("redump_game"), "tracks": r.get("redump_tracks"), "exact": r.get("redump_exact")}
         out["seconds"] = r.get("seconds")
     except (OSError, ValueError):
@@ -763,7 +807,7 @@ def state():
                                                "github_token_set": bool(c.get("github_token_dpapi") or c.get("github_token")),
                                                "virustotal_key_set": has_secret(c, "virustotal_key"),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
-            "update": dict(UPDATE), "tools": dict(TOOLS_STATE), "import": dict(IMPORT_STATE), "movie": dict(MOVIE_STATE),
+            "update": dict(UPDATE), "tools": dict(TOOLS_STATE), "wine": dict(WINE.state), "import": dict(IMPORT_STATE), "movie": dict(MOVIE_STATE),
             "helpers": helpers_banner(c), "game_set": current_set(c),
             "drive": DRIVE.state, "job": {**JOB.info, "running": JOB.running(), "log": list(JOB.log)[-150:]},
             "progress": read_progress(), "map": read_map() if JOB.running() else None, "disk": disk,
@@ -826,6 +870,168 @@ def _bg_tool(name, fn):
     return True
 
 
+_PLATFORM = {}
+
+
+def _platform(img):
+    """mountplay.disc_platform(img), remembered per image file."""
+    import mountplay
+    try:
+        key = (img, os.path.getmtime(img))
+    except OSError:
+        return {}
+    if key not in _PLATFORM:
+        _PLATFORM[key] = mountplay.disc_platform(img)
+    return _PLATFORM[key]
+
+
+_WINE_ST = {"t": 0, "v": None}
+
+
+def wine_status():
+    """winerun.status(), asked at most every 30 s (it starts 'wine --version')."""
+    import winerun
+    if time.time() - _WINE_ST["t"] > 30 or _WINE_ST["v"] is None:
+        _WINE_ST.update(t=time.time(), v=winerun.status())
+    return dict(_WINE_ST["v"])
+
+
+class _WineJob:
+    """Placeholder until winerun is imported (Windows never imports it)."""
+    state = {"stage": None, "message": "", "pkg": None}
+
+    def busy(self):
+        return False
+
+
+WINE = _WineJob()
+
+
+def _wine_job():
+    global WINE
+    import winerun
+    if not isinstance(WINE, winerun.Job):
+        WINE = winerun.Job()
+    return WINE
+
+
+def wine_ready_disc(pkg, img, prefix_version=None):
+    """Mount the disc, set up the game's Wine folder, make D: the disc. Returns (prefix, mount folder)."""
+    import mountplay, winerun
+    lib = library_root()
+    music = img.lower().endswith(".cue") and mountplay.cdemu_ready()      # CD music needs a real (CDEmu) drive
+    folder = mountplay.mount(img, music=music)
+    dev = mountplay.cdemu_device(img) if music else None
+    vol = mountplay.volume_of(img) or {}
+    pfx = os.path.join(lib, "play", pkg, "wine")
+    st = mountplay.settings(lib, pkg)
+    winerun.init_prefix(pfx, prefix_version or st.get("winver") or winerun.DEFAULT_VERSION)
+    winerun.attach_cd(pfx, folder, vol.get("label", ""), vol.get("serial", ""), device=dev)
+    return pfx, folder
+
+
+def wine_op(op, pkg, disc, img, info, d):
+    import mountplay, winerun
+    lib = library_root()
+    st = info["settings"]
+    job = _wine_job()
+    if op == "wine_stop":
+        job.stop()
+        return True, "Stopped"
+    if op == "wine_version":
+        v = str(d.get("version", ""))
+        if v not in winerun.VERSIONS:
+            return False, "unknown Windows version"
+        st["winver"] = v
+        mountplay.save_settings(lib, pkg, st)
+        pfx = os.path.join(lib, "play", pkg, "wine")
+        if os.path.exists(os.path.join(pfx, "system.reg")):
+            winerun.init_prefix(pfx, v)
+        return True, f"This game now sees Windows {v[3:].upper() if v != 'winxp' else 'XP'}"
+    if op == "wine_folder":
+        p = os.path.join(lib, "play", pkg, "wine", "drive_c")
+        if not os.path.isdir(p):
+            return False, "Install the game first."
+        hostos.open_path(p)
+        return True, "Opened"
+    if op == "wine_menu":
+        if d.get("on") is False:
+            winerun.remove_launcher(pkg)
+            return True, "Removed from the app menu"
+        if not st.get("wine_play"):
+            return False, "Pick the game's program first."
+        winerun.write_launcher(pkg, disc, pkg)
+        return True, "Added to the app menu"
+    if not wine_status().get("wine"):
+        return False, "Wine is not installed: press 'Add Windows game support' first."
+    if job.busy():
+        return False, "A Wine install is running: finish or stop it first."
+    if op == "windows_setup":
+        prog = d.get("program") or (info["installers"] or [""])[0]
+        if not prog:
+            return False, "This disc has no install program in its main folder."
+
+        def go():
+            try:
+                job.state = {"stage": "working", "message": "Mounting the disc and setting up Wine for this game "
+                             "(the first time takes up to a minute)…", "pkg": pkg, "started": time.time()}
+                pfx, folder = wine_ready_disc(pkg, img)
+                before = winerun.snapshot(pfx)
+
+                def done():
+                    progs = winerun.find_programs(pfx, before)
+                    s2 = mountplay.settings(lib, pkg)
+                    known = {p["path"].lower() for p in s2.get("wine_programs", [])}
+                    s2["wine_programs"] = progs + [p for p in s2.get("wine_programs", []) if p["path"].lower() not in
+                                                   {x["path"].lower() for x in progs}]
+                    if progs and not s2.get("wine_play"):
+                        s2["wine_play"] = progs[0]["path"]
+                    mountplay.save_settings(lib, pkg, s2)
+                    if s2.get("wine_play"):
+                        winerun.write_launcher(pkg, disc, pkg)
+                    if not s2.get("wine_play"):
+                        return ("Setup has finished, but no game program was found. Use 'Open the game's C: drive' "
+                                "to look, or install again.")
+                    new = len([p for p in progs if p["path"].lower() not in known])
+                    return (f"Installed ({new} new program(s)). Play starts {s2['wine_play'].split(chr(92))[-1]}; "
+                            "it is in your app menu too.")
+                cd = os.path.join(lib, "play", pkg, "cd")
+                job.run_install(pfx, "D:\\" + prog.lstrip("\\"), cd, on_done=done, pkg=pkg,
+                                log=os.path.join(lib, "play", pkg, "wine.log"))
+            except Exception as e:                    # noqa: BLE001  shown to the user
+                job.state = {"stage": "error", "message": f"Wine install: {e}", "pkg": pkg}
+        threading.Thread(target=go, daemon=True).start()
+        return True, f"Starting {prog} with Wine…"
+    if op == "wine_play":
+        run = d.get("program") or st.get("wine_play")
+        if not run:
+            return False, "Install the game first, then pick its program."
+        pfx, _ = wine_ready_disc(pkg, img)
+        winerun.play(pfx, run, log=os.path.join(lib, "play", pkg, "wine.log"))
+        if run != st.get("wine_play"):
+            st["wine_play"] = run
+            mountplay.save_settings(lib, pkg, st)
+        return True, f"Starting {run.split(chr(92))[-1]}"
+    return False, "unknown operation"
+
+
+def play_from_menu(pkg, disc):
+    """'cd-archive-station --play <game> <disc>' from an app-menu entry: mount the disc and start the game."""
+    try:
+        info = play_info(pkg, str(disc))
+        img = info["images"].get("patched") or info["images"].get("fixed") or info["images"].get("original")
+        run = info["settings"].get("wine_play")
+        if not img or not run:
+            raise RuntimeError("This game is not installed yet: open CD Archive Station, Mount & Play.")
+        import winerun
+        pfx, _ = wine_ready_disc(pkg, img)
+        winerun.play(pfx, run, log=os.path.join(library_root(), "play", pkg, "wine.log"))
+        return 0
+    except Exception as e:                            # noqa: BLE001  shown to the user
+        hostos.error_box("CD Archive Station", f"Could not start {pkg}: {e}")
+        return 1
+
+
 def play_info(pkg, disc):
     import mountplay, tools
     info = disc_info(pkg, disc)
@@ -839,11 +1045,20 @@ def play_info(pkg, disc):
             imgs[c] = img
     info["images"] = imgs
     best = imgs.get("patched") or imgs.get("fixed") or imgs.get("original")
-    info["installers"] = mountplay.installers(best.replace(".cue", ".iso") if best and best.endswith(".cue") and
-                                              os.path.exists(best[:-4] + ".iso") else best) if best else []
+    info["installers"] = mountplay.installers(best) if best else []
+    info["platform"] = _platform(best) if best else {}
     info["programs"] = mountplay.programs(lib, pkg)
     info["settings"] = mountplay.settings(lib, pkg)
+    if hostos.LINUX:
+        import winerun
+        info["wine"] = wine_status()
+        info["wine_job"] = dict(WINE.state) if WINE.state.get("pkg") in (None, pkg) else {}
+        info["launcher"] = os.path.exists(winerun.launcher_path(pkg))
+        info["wine_versions"] = list(winerun.VERSIONS)
     info["tools"] = tools.status()
+    if hostos.LINUX:
+        info["tools"]["cdemu"] = mountplay.cdemu_ready()
+        info["tools"]["cdemu_installed"] = bool(shutil.which("cdemu"))
     try:
         info["mounted"] = mountplay.mounted()
     except Exception:
@@ -855,6 +1070,16 @@ def play_op(d):
     import mountplay, tools
     op = d.get("op")
     lib = library_root()
+    if op == "wine_support" and hostos.LINUX:
+        import winerun
+        _WINE_ST["t"] = 0
+        return (_bg_tool("Windows game support", lambda: winerun.add_support(os.path.join(lib, "logs", "wine-support.log"))),
+                "Your system asks for your password, then installs Wine from its own software source.")
+    if op == "cdemu_support" and hostos.LINUX:
+        return (_bg_tool("CD music support (CDEmu)", lambda: mountplay.add_cdemu_support(os.path.join(lib, "logs", "wine-support.log"))),
+                "Your system asks for your password, then installs CDEmu.")
+    if op == "install_dosbox" and hostos.LINUX:
+        return _bg_tool(f"DOSBox Staging {tools.DOSBOX_LINUX['version']}", tools.dosbox_download_linux), "started"
     if op == "install_redumper" and hostos.LINUX:
         return _bg_tool("redumper", tools.redumper), "started"
     if op == "install_tools":
@@ -880,7 +1105,7 @@ def play_op(d):
         hostos.open_path(letter if hostos.LINUX else letter + "\\")
         return True, (f"Mounted at {letter}" if hostos.LINUX else f"Mounted as {letter}")
     if op == "unmount" and hostos.LINUX:
-        mountplay.unmount_all()
+        mountplay.unmount_all([lib] + [copy_root(c) for c in ("original", "fixed", "patched")])
         return True, "Unmounted"
     if op == "unmount":
         mountplay.unmount_all_wincdemu()
@@ -905,14 +1130,8 @@ def play_op(d):
             mountplay.save_settings(lib, pkg, st)
         mountplay.launch_dosbox(lib, pkg, img, run if run and run != "D:\\" else None, title=pkg)
         return True, "DOSBox started"
-    if op == "windows_setup" and hostos.LINUX:
-        folder = mountplay.mount(iso)
-        prog = d.get("program") or (info["installers"] or [""])[0]
-        started = mountplay.run_with_wine(os.path.join(folder, prog)) if prog else False
-        if not started:
-            hostos.open_path(folder)
-        return True, f"Mounted at {folder}" + (f", started {prog} with Wine" if started else
-                                               (". Install Wine to run Windows setup programs" if prog else ""))
+    if hostos.LINUX and op in ("windows_setup", "wine_play", "wine_stop", "wine_version", "wine_menu", "wine_folder"):
+        return wine_op(op, pkg, disc, img, info, d)
     if op == "windows_setup":
         letter = mountplay.mount(iso)
         prog = d.get("program") or (info["installers"] or [""])[0]
@@ -1276,7 +1495,17 @@ def _share():
         c = cfg()
         SHARE.slots = max(1, min(10, int(c.get("upload_slots") or share.UPLOAD_SLOTS)))
         SHARE.station = {"name": station_name(c), "version": APP_VERSION}
+        SHARE.beacon_server = board_server(c)
     return SHARE
+
+
+def board_server(c):
+    """The notice board for 'my link is now ...' (beacon.py): ntfy.sh unless the owner set their own or
+    turned it off on the Network page."""
+    import beacon
+    if not c.get("link_board_on", True):
+        return None
+    return beacon.clean_server(c.get("link_board") or beacon.DEFAULT_SERVER)
 
 
 def _direct_start(S):
@@ -1512,6 +1741,9 @@ def network_view():
     v["direct"] = {"on": bool(cfg().get("direct_transfers", True)), "running": bool(D and D.srv),
                    "port": D.port if D else None, "mapped": (f"{D.mapped[2]}, {D.mapped[0]}:{D.mapped[1]}" if D and D.mapped else ""),
                    "ipv6": bool(D and D.srv and any(k == "ipv6" for _, k in D.addresses()))}
+    bs = board_server(cfg())
+    v["board"] = {"on": bool(bs), "server": (bs or "").split("//")[-1],
+                  "posted": SHARE.beacon_posted if SHARE and bs else 0}
     return v
 
 
@@ -1556,6 +1788,12 @@ def network_op(d):
                 elif not c["direct_transfers"] and SHARE.direct:
                     SHARE.direct.stop()
                     SHARE.direct = None
+        if "board" in d:
+            c["link_board_on"] = bool(d["board"])
+            if SHARE:
+                SHARE.beacon_server = board_server(c)
+                if SHARE.beacon_server and SHARE.url:
+                    threading.Thread(target=SHARE.publish_link, daemon=True).start()
         if "station_name" in d:
             c["station_name"] = re.sub(r"[\x00-\x1f<>]", "", str(d["station_name"])).strip()[:60]
             if SHARE:
@@ -2226,6 +2464,12 @@ def refresh_redump():
 
 
 def main():
+    if "--play" in sys.argv and hostos.LINUX:            # app-menu entry of a Wine game: no window, no server
+        i = sys.argv.index("--play")
+        args = sys.argv[i + 1:i + 3]
+        if len(args) == 2 and args[1].isdigit() and not any(ch in args[0] for ch in "/\\") and not args[0].startswith("."):
+            sys.exit(play_from_menu(args[0], args[1]))
+        sys.exit(2)
     no_window = "--no-window" in sys.argv
     url = None
     if not first_copy():

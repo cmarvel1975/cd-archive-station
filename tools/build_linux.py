@@ -47,7 +47,9 @@ DEB_RECOMMENDS = ["firefox | chromium | chromium-browser | www-browser", "7zip |
                   "ffmpeg", "clamav", "wine", "mame-tools"]
 RPM_REQUIRES = ["python3 >= 3.10", "udisks2", "polkit", "xdg-utils", "libnotify", "zenity", "libsecret",
                 "util-linux", "systemd"]
-RPM_RECOMMENDS = ["(firefox or chromium)", "7zip", "dosbox-staging", "ffmpeg-free", "clamav", "clamav-update", "wine", "mame-tools"]
+RPM_RECOMMENDS = ["(firefox or chromium)", "7zip", "dosbox-staging", "ffmpeg-free", "clamav", "clamav-freshclam", "wine", "mame-tools"]
+
+MODPROBE = "modprobe sg >/dev/null 2>&1 || :\n"   # now; usr/lib/modules-load.d loads it at every boot
 
 LAUNCHER = f"""#!/bin/sh
 # CD Archive Station: opens the app window (a second start only brings the open window forward).
@@ -62,7 +64,7 @@ Comment={SUMMARY}
 Exec=cd-archive-station
 Icon={NAME}
 Terminal=false
-Categories=Utility;Archiving;DiscBurning;
+Categories=Utility;Archiving;
 Keywords=CD;DVD;ISO;redump;archive;disc;image;
 StartupNotify=true
 """
@@ -131,6 +133,9 @@ def stage(dest):
     os.makedirs(dest + "/usr/share/metainfo")
     with open(dest + "/usr/share/metainfo/io.github.cmarvel1975.cd_archive_station.metainfo.xml", "w") as f:
         f.write(metainfo(version()))
+    os.makedirs(dest + "/usr/lib/modules-load.d")       # sg: the generic SCSI device redumper reads through
+    with open(dest + f"/usr/lib/modules-load.d/{NAME}.conf", "w") as f:
+        f.write("sg\n")
     doc = dest + f"/usr/share/doc/{NAME}"
     os.makedirs(doc)
     shutil.copy2(os.path.join(ROOT, "CHANGELOG.md"), os.path.join(doc, "CHANGELOG.md"))
@@ -191,7 +196,8 @@ def build_deb(dist, tree):
                 "if command -v gtk-update-icon-cache >/dev/null 2>&1; then "
                 "gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true; fi\n")
     ctrl = _tar(tree, [], "control.tar.gz", [("control", control.encode(), 0o644), ("md5sums", md5.encode(), 0o644),
-                                             ("postinst", postinst.encode(), 0o755), ("postrm", postinst.encode(), 0o755)])
+                                             ("postinst", (postinst + MODPROBE).encode(), 0o755),
+                                             ("postrm", postinst.encode(), 0o755)])
     data = _tar(tree, files, "data.tar.gz")
     out = os.path.join(dist, f"{NAME}_{v}_all.deb")
 
@@ -252,7 +258,7 @@ cp -a {tree}/. %{{buildroot}}/
 %post
 update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || :
 gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || :
-
+{MODPROBE}
 %postun
 update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || :
 """

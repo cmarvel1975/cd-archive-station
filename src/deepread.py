@@ -22,6 +22,7 @@ How a disc is read (every step is written to read_log.jsonl and summarised in RE
 6. Output      true raw BIN/CUE (the bytes on the disc, not rebuilt), ISO of the file system, a sector
                map, and the list of files touched by any sector that could not be proven.
 """
+import datetime
 import hashlib
 import json
 import os
@@ -30,7 +31,7 @@ import zlib
 
 import cdsector
 import rawgen
-from scsi import Drive, ScsiError, c2_count
+from scsi import Drive, DriveHung, ScsiError, c2_count
 
 RAW = 2352
 CHUNK = 24
@@ -888,6 +889,8 @@ class DataReader:
                 got = d.read_cd(lba - 2, 3, c2=True)[2]
             else:
                 got = d.read_cd(lba, 1, c2=True)[0]
+        except DriveHung:
+            raise
         except ScsiError as e:
             self._err(e)
             log("reread_error", lba=lba, attempt=attempt, speed=speed_label, error=str(e))
@@ -898,6 +901,8 @@ class DataReader:
                 data = d.read_user(lba, 1)
                 if self.mode in (None, 1):
                     s.add(rawgen.sector_ref(lba, data), None)
+            except DriveHung:
+                raise
             except ScsiError as e:
                 self._err(e)
         if s.reads and s.solve(self.mode or 1):
@@ -905,6 +910,15 @@ class DataReader:
         return False
 
     def recover(self):
+        try:
+            return self._recover()
+        except DriveHung as e:
+            self.notes.append(f"{e}. Re-reading stopped; everything read so far is saved. Unplug the drive and "
+                              "plug it back in before the next disc (use 'Read damaged parts again' later)")
+            log("drive_hung", error=str(e))
+            return self._end_recover(set(), drive_ok=False)
+
+    def _recover(self):
         t0 = time.time()
         dead = set()          # LBAs of zones given up: only sampled from now on
         idle_rounds = 0
@@ -978,12 +992,19 @@ class DataReader:
                 break
         self._end_recover(dead)
 
-    def _end_recover(self, dead):
+    def _end_recover(self, dead, drive_ok=True):
         left = sum(1 for l in dead if self.status[l - self.start] == BAD)
         if left:
             self.notes.append(f"gave up on {left} sector(s) in damaged zones where nothing came back "
                               f"(tried from both edges, then sampled); another drive may read them")
-        self.d.set_speed(None)
+        if drive_ok:
+            try:
+                self.d.set_speed(None)
+            except DriveHung as e:
+                self.notes.append(f"{e}. Unplug the drive and plug it back in before the next disc")
+                log("drive_hung", error=str(e))
+            except ScsiError:
+                pass
         self.map.write(force=True)
 
 
@@ -1270,3 +1291,99 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
     audio_ok = all(t["passes_agree"] and not t["bad_count"] and not t.get("c2_left") for t in res["tracks"] if t["kind"] == "audio") or audio_proven
     res["verified"] = bool(res.get("redump_exact")) or (data_ok and audio_ok and not res["mismatch"] and not prot_left)
     return res
+
+
+class NotTheSameDisc(Exception):
+    """The disc in the drive is not the one the saved image came from."""
+
+
+def refine(drive, ddir, base, res, progress=None, find_games=None, plan="deep", budget_min=30):
+    """Try the never-proven data sectors of a saved deep read again: after cleaning the disc, or with another
+    drive. Only those sectors are read; each one that now proves itself is written into the image and its ISO.
+    Returns (updated result, recovered sectors). The disc must have the same table of contents and size."""
+    say = progress or (lambda m: None)
+    t_start = time.time()
+    bin1 = os.path.join(ddir, f"{base} (Track 01).bin")
+    iso = os.path.join(ddir, base + ".iso")
+    todo = sorted(set(unproven_lbas(res, bin1)))
+    if not todo:
+        return res, []
+    t1 = res["tracks"][0]
+    count = t1["sectors"]
+    with Drive(drive) as d:
+        toc, cap = d.toc(), d.capacity()
+        same = cap == res.get("capacity") and [(t["n"], t["lba"]) for t in toc] == \
+            [(t["n"], t["lba"]) for t in res.get("toc", [])]
+        if not same:
+            raise NotTheSameDisc("this is not the disc the saved image came from (its size or track list differs)")
+        if not d.caps().get("c2_pointers", True):
+            d.use_c2, d.c2_checked = False, True
+        leadout = next(t for t in toc if t["n"] == 0xAA)["lba"]
+        with open(bin1, "r+b") as out:
+            r = DataReader(d, 0, count, out, say, PLANS.get(plan, PLANS["deep"]), leadout,
+                           budget_s=budget_min * 60 if budget_min else None)
+            r.mode = res.get("data_mode") or 1
+            for i in range(count):
+                r.status[i] = GOOD
+            for lba in todo:
+                if 0 <= lba < count:
+                    r.status[lba] = BAD
+                    r.map.bad.add(lba)
+            say(f"Trying {len(todo)} damaged sector(s) again")
+            log("refine", sectors=len(todo), plan=plan)
+            r.recover()
+            out.flush()
+        got = [l for l in todo if 0 <= l < count and r.status[l] == RECOVERED]
+        still = [l for l in todo if l not in set(got)]
+        user_off = 24 if r.mode == 2 else 16
+        iso_n = res.get("iso_sectors", count)
+        if got and os.path.exists(iso):
+            with open(bin1, "rb") as fi, open(iso, "r+b") as fo:
+                for l in got:
+                    if l < iso_n:
+                        fi.seek(l * RAW)
+                        fo.seek(l * 2048)
+                        fo.write(fi.read(RAW)[user_off:user_off + 2048])
+    # the result, as a fresh read would have written it
+    gs = set(got)
+    res = dict(res)
+    res["recovered"] = (res.get("recovered", []) + [{"lba": l, "how": r.sec[l].how + " (tried again later)",
+                                                     "reads": len(r.sec[l].reads)} for l in got])[:5000]
+    res["unrecovered"] = [u for u in res.get("unrecovered", []) if u["lba"] not in gs][:5000]
+    res["unrecovered_runs"] = lba_runs(still)
+    t1 = dict(t1, recovered=t1.get("recovered", 0) + len(got), bad_count=len(still),
+              proven=count - len(still), bad_lbas=still[:500])
+    res["tracks"] = [t1] + res["tracks"][1:]
+    res["bad_sectors"] = max(0, res.get("bad_sectors", 0) - len(got))
+    res["notes"] = res.get("notes", []) + [
+        f"damaged sectors tried again on {datetime.datetime.now():%Y-%m-%d %H:%M}: {len(got)} of {len(todo)} came back"]
+    res["seconds"] = round(res.get("seconds", 0) + time.time() - t_start, 1)
+    # redump again: the data track changed
+    tr = [t for t in res.get("toc", []) if t["n"] != 0xAA]
+    names = [f"{base} (Track {t['n']:02d}).bin" for t in tr]
+    paths = [os.path.join(ddir, n) for n in names]
+    if all(os.path.exists(p) for p in paths):
+        shas = []
+        for p in paths:
+            h = hashlib.sha1()
+            with open(p, "rb") as fi:
+                for b in iter(lambda: fi.read(8 << 20), b""):
+                    h.update(b)
+            shas.append(h.hexdigest())
+        res["track_sha1"] = shas
+        cands = find_games([os.path.getsize(p) for p in paths]) if find_games else []
+        best = None
+        for name, roms in cands:
+            per = [shas[k] == roms[k][3] for k in range(len(shas))]
+            if best is None or sum(per) > sum(best[1]):
+                best = (name, per)
+        if best:
+            res["redump_game"], res["redump_tracks"], res["redump_exact"] = best[0], best[1], all(best[1])
+    prot = res.get("protection") or {}
+    prot_left = bool(prot and (prot.get("unreadable") or prot.get("not_read")))
+    audio_ok = all(t["passes_agree"] and not t["bad_count"] and not t.get("c2_left")
+                   for t in res["tracks"] if t.get("kind") == "audio") or all(
+        t.get("proven_by_redump") for t in res["tracks"] if t.get("kind") == "audio")
+    res["verified"] = bool(res.get("redump_exact")) or (not still and audio_ok and not res.get("mismatch") and not prot_left)
+    log("refine_done", recovered=len(got), left=len(still))
+    return res, got

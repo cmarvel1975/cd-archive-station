@@ -295,6 +295,52 @@ class Share:
         self.queue = {}                    # request id -> [first asked, last asked] (waiting for a slot)
         self.rates = {}                    # request id -> [(time, bytes)] of the last seconds, for the speed
         self.station = {"name": "", "version": ""}
+        self.beacon_server = None          # ntfy server for the sealed "my link is now ..." notice; None = off
+        self.beacon_posted = 0
+
+    # ------------------------------------------------------------------ link notice (see beacon.py)
+    def beacon_key(self):
+        import beacon
+        with self.lock:
+            if not beacon.valid_key(self.state.get("beacon_key", "")):
+                self.state["beacon_key"] = beacon.new_key()
+                self._save()
+            return self.state["beacon_key"]
+
+    def beacon_info(self):
+        """What a signed-in friend needs to find this station's next link, or None when the board is off."""
+        import beacon
+        server = beacon.clean_server(self.beacon_server) if self.beacon_server else None
+        if not server:
+            return None
+        key = self.beacon_key()
+        return {"server": server, "topic": beacon.topic(key), "key": key}
+
+    def publish_link(self, url=None):
+        """Post the current link to the board. True when the board took it."""
+        import beacon
+        info, url = self.beacon_info(), url or self.url
+        if not info or not url:
+            return False
+        try:
+            ok = beacon.post(info["server"], info["key"], {"url": url, "t": time.time(),
+                                                           "station": self.station.get("name", "")})
+        except (OSError, ValueError) as e:
+            if time.time() - self.beacon_posted > 3600:
+                self.log("you", f"couldn't post the new link for friends ({e.__class__.__name__}); they'll need it by hand")
+            return False
+        if ok:
+            self.beacon_posted = time.time()
+        return ok
+
+    def _keep_posting(self, url):
+        import beacon
+        while self.url == url and self.status == "on":
+            self.publish_link(url)
+            for _ in range(int(beacon.REPOST_SECONDS // 30)):
+                if self.url != url or self.status != "on":
+                    return
+                time.sleep(30)
 
     # ------------------------------------------------------------------ state
     def _save(self):
@@ -681,6 +727,8 @@ class Share:
                 if m and not self.url:
                     self.url, self.status = m.group(0), "on"
                     self.log("you", f"started sharing at {self.url}")
+                    if self.beacon_server:
+                        threading.Thread(target=self._keep_posting, args=(self.url,), daemon=True).start()
             if self.status != "off":
                 self.status, self.error = "error", "the tunnel stopped (no internet, or Cloudflare refused it); press Start again"
         except Exception as e:                       # noqa: BLE001  shown in the app
@@ -784,7 +832,8 @@ class GuestHandler(BaseHTTPRequestHandler):
         if path == "/api/me":
             return self._send(200, {"signed_in": bool(inv), "name": inv["name"] if inv else "",
                                     "station": S.station.get("name", "") if inv else "",
-                                    "version": S.station.get("version", "") if inv else "", "slots": S.slots if inv else None})
+                                    "version": S.station.get("version", "") if inv else "", "slots": S.slots if inv else None,
+                                    "beacon": S.beacon_info() if inv else None})
         if not inv:
             return self._send(401, {"error": "sign in first"})
         if path == "/api/library":

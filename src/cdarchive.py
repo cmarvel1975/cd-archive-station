@@ -36,7 +36,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.8.1"
+APP_VERSION = "0.8.2"
 
 
 def library_root(c):
@@ -154,7 +154,7 @@ def volume_info():
             "serial": f"{serial.value >> 16:04X}-{serial.value & 0xFFFF:04X}"}
 
 
-AWAKE_COMMANDS = {"image", "standard", "deep", "salvage", "fill", "repair", "patch", "extract"}
+AWAKE_COMMANDS = {"image", "standard", "deep", "refine", "salvage", "fill", "repair", "patch", "extract"}
 
 
 def _kernel32():
@@ -942,6 +942,100 @@ def cmd_standard(a):
     cmd_report(None)
     stage(base, f"Finished: {status}")
     print("RESULT", json.dumps({**row, "dir": ddir, "redump_tracks": per, "mount": mt["summary"]}, default=str), flush=True)
+
+def cmd_refine(a):
+    """Read only the damaged sectors of a saved deep read again (cleaned disc, or another drive) and update
+    the image, its hashes, report, submission file and library row."""
+    import deepread
+    pkg = norm(a.package)
+    nn = f"{a.disc:02d}"
+    base = f"{pkg}_Disc_{nn}"
+    ddir = os.path.join(ROOT, pkg, f"Disc_{nn}")
+    try:
+        res = json.load(open(os.path.join(ddir, "read_result.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        print("ERROR this disc has no deep read result to work from")
+        sys.exit(6)
+    if not str(res.get("engine", "")).startswith("deep") or not os.path.exists(os.path.join(ddir, f"{base} (Track 01).bin")):
+        print("ERROR only a disc saved by the deep read can have its damaged sectors tried again")
+        sys.exit(6)
+    old = next((x for x in rows() if x["software_package"] == pkg and str(x["disc_number"]) == str(a.disc)), None) or {}
+    vi = volume_info() or {"label": "", "serial": "", "filesystem": ""}
+    if old.get("volume_serial") and vi.get("serial") and old["volume_serial"] != vi["serial"]:
+        print(f"ERROR the disc in the drive ({vi.get('label') or 'no label'}) is not {old.get('title') or pkg} disc {a.disc}")
+        sys.exit(6)
+    todo = deepread.unproven_lbas(res, os.path.join(ddir, f"{base} (Track 01).bin"))
+    if not todo:
+        print("Nothing to do: every sector of this disc is already proven.")
+        return
+    log_session(f"START second try {pkg} disc {nn}: {len(todo)} damaged sector(s), plan {a.plan}")
+    t0 = time.time()
+
+    def find_games(sizes):
+        g = redump.load()[0]
+        return [(c, g[c]) for c in redump.candidates(sizes)]
+    deepread.MAP_FILE = os.path.join(LIB, ".readmap.json")
+    deepread.FINISH_FILE = os.path.join(LIB, ".finish_now")
+    try:
+        os.remove(deepread.FINISH_FILE)
+    except OSError:
+        pass
+    deepread.LOG = os.path.join(ddir, "read_log.jsonl")
+    try:
+        r, got = deepread.refine(DRIVE, ddir, base, res, progress=lambda m: stage(base, m), find_games=find_games,
+                                 plan=a.plan, budget_min=a.budget)
+    except deepread.NotTheSameDisc as e:
+        print(f"ERROR {e}")
+        sys.exit(6)
+    stage(base, "Hashing and checking the image")
+    files = sorted(os.path.join(ddir, f) for f in os.listdir(ddir) if f.startswith(base) and f.endswith(".bin"))
+    iso = os.path.join(ddir, base + ".iso")
+    files = [os.path.join(ddir, base + ".cue")] + files + ([iso] if os.path.exists(iso) else [])
+    hs = write_hash_manifest(ddir, base, files, old.get("title") or pkg)
+    bad = deepread.unproven_lbas(r)
+    try:
+        imp = iso9660.impact(files[1], bad) if bad else {"files": [], "outside": 0}
+    except Exception as e:
+        imp = {"files": [], "outside": len(bad), "error": str(e)}
+    mt = mount_test(iso) if os.path.exists(iso) else {"ok": True, "summary": "no data track"}
+    r["mount_test"] = mt["summary"]
+    mt_ok = mt["ok"] or "could not run" in mt["summary"]
+    prot = r.get("protection") or {}
+    if r["verified"] and mt_ok:
+        status = "VERIFIED"
+    elif mt_ok and not r["bad_sectors"] and (prot.get("unreadable") or prot.get("not_read")):
+        status = "PROTECTED"
+    else:
+        status = "COMPLETED_WITH_ERRORS"
+    verdict = _verdict(r, imp)
+    r.update(impact=imp, status=status, verdict=verdict)
+    with open(os.path.join(ddir, "read_result.json"), "w", encoding="utf-8") as fo:
+        json.dump(r, fo, indent=1, default=str)
+    try:
+        write_submission(ddir, base, old.get("title") or pkg, r, hs, status, vi)
+    except Exception as e:
+        applog(f"{base}: submission file not written ({e})", "WARN")
+    write_read_report(ddir, base, old.get("title") or pkg, r, imp, status, verdict)
+    if old:
+        per = r.get("redump_tracks") or []
+        real = [f for f in imp.get("files", []) if not f["path"].endswith("\\")]
+        row = dict(old)
+        row.update({"verification_status": status, "read_errors": r["bad_sectors"],
+                    "repaired_sectors": sum(t.get("recovered", 0) for t in r["tracks"]),
+                    "proven_sectors": r["tracks"][0]["proven"],
+                    "sha256": hs[os.path.basename(iso)]["sha256"] if os.path.exists(iso) else old.get("sha256", ""),
+                    "redump": (f"{r['redump_game']}: {sum(per)}/{len(per)} tracks" if r.get("redump_game") else old.get("redump", "")),
+                    "notes": "; ".join([verdict, f"second try: {len(got)} of {len(todo)} damaged sector(s) came back"]
+                                       + [x for x in str(old.get("notes", "")).split("; ")[1:] if x][:6]),
+                    "impact": ("none" if not bad else f"{len(real)} file(s)" if real else "outside files")})
+        append_inventory(row)
+        update_pkg_md(pkg, old.get("title") or pkg)
+    log_session(f"END second try {pkg} disc {nn}: {len(got)} of {len(todo)} back, {status}, {int(time.time() - t0)} s")
+    cmd_report(None)
+    stage(base, f"Finished: {len(got)} of {len(todo)} damaged sector(s) came back; {status}")
+    if a.eject:
+        cmd_eject(None)
+
 
 # ---------------------------------------------------------------- deep read (0.6)
 def _protected_verdict(p):
@@ -1870,6 +1964,11 @@ def main():
     dp.add_argument("--plan", choices=["quick", "deep", "max"], default="deep")
     dp.add_argument("--budget", type=int, default=90, help="minutes allowed for re-read rounds")
     dp.add_argument("--eject", action="store_true")
+    rf = sp.add_parser("refine", help="read only the damaged sectors of a saved deep read again")
+    rf.add_argument("--package", required=True); rf.add_argument("--disc", type=int, required=True)
+    rf.add_argument("--plan", choices=["quick", "deep", "max"], default="deep")
+    rf.add_argument("--budget", type=int, default=90, help="minutes allowed")
+    rf.add_argument("--eject", action="store_true")
     rp = sp.add_parser("repair", help="fixed copy: fill unproven sectors from byte-proven copies of the files")
     rp.add_argument("--package", required=True); rp.add_argument("--disc", type=int, required=True)
     rp.add_argument("--source", action="append", default=[]); rp.add_argument("--ia", action="append", default=[])
@@ -1888,7 +1987,7 @@ def main():
     a = ap.parse_args()
     fn = {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
      "finish": cmd_finish, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill,
-     "deep": cmd_deep, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
+     "deep": cmd_deep, "refine": cmd_refine, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
      "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
     code = 0
     if a.c in AWAKE_COMMANDS:

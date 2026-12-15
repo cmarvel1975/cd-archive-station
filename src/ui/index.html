@@ -293,6 +293,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
 .gamepick{max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:6px 10px;margin-top:8px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .lx .win-only{display:none!important}
+body:not(.lx) .lx-only{display:none!important}
 /* network (friends' libraries) */
 .ntabs{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:14px;background:var(--panel2)}
 .ntab{border:0;background:none;color:var(--text2);font-weight:650;font-size:14px;padding:8px 16px;border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
@@ -466,9 +467,10 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
             <div id="p-images"><div class="muted">Pick a disc at the top.</div></div>
             <div class="btns" style="grid-template-columns:1fr auto auto">
               <button class="btn" data-op="mount" data-lx="Mount the image">Mount in Windows</button><button class="iconbtn" data-op="unmount" title="Unmount all virtual discs" aria-label="Unmount all virtual discs"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5l7 9H5z"/><path d="M5 19h14"/></svg></button><button class="iconbtn" data-op="test" title="Test the image against its hashes" aria-label="Test the image against its hashes"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></button></div>
-            <label class="check win-only" style="margin-top:10px"><input type="checkbox" id="p-music"> Mount with music tracks (BIN/CUE, needs WinCDEmu)</label>
+            <label class="check" style="margin-top:10px"><input type="checkbox" id="p-music"> <span data-lx="Mount with music tracks (BIN/CUE, needs CDEmu)">Mount with music tracks (BIN/CUE, needs WinCDEmu)</span></label>
             <p class="muted" style="font-size:13px;margin:8px 0 0" data-lx="Mounts the .iso read-only, like a USB stick: it shows up in your file manager. No password needed. (Music tracks play in DOSBox.)">Mounts on the last free drive letter (Z:, then Y:, and so on), never on a letter your PC already uses.</p>
             <div id="p-mounted" class="muted" style="font-size:13.5px;margin-top:8px"></div>
+            <div id="p-plat" class="muted" style="font-size:13px;margin-top:8px;line-height:1.45"></div>
             <div id="p-test"></div>
           </div>
           <div class="card glass"><h2>DOS games: DOSBox</h2>
@@ -480,8 +482,25 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
             <p class="muted" style="font-size:13px;margin:10px 0 0">Inside DOSBox the CD is drive D: (with its music tracks) and the game gets its own C: drive, the folder <b id="p-cdir">play\&lt;game&gt;\C</b> in the library. These letters exist only inside DOSBox: your PC's own C: and D: drives are never touched.</p>
           </div>
           <div class="card glass"><h2 data-lx="Windows games (with Wine)">Windows games</h2>
+            <div class="win-only">
             <button class="btn" data-op="windows_setup" style="width:100%">Mount and run the installer</button>
-            <p class="muted" style="font-size:13px;margin:10px 0 0" data-lx="Mounts the CD and starts the install program chosen above with Wine. Without Wine it opens the CD in your file manager.">Mounts the CD on the last free drive letter and starts the install program chosen above. No admin rights needed.</p>
+            <p class="muted" style="font-size:13px;margin:10px 0 0">Mounts the CD on the last free drive letter and starts the install program chosen above. No admin rights needed.</p>
+            </div>
+            <div class="lx-only" id="p-wine">
+              <div id="p-wst"></div>
+              <div class="frow" style="grid-template-columns:1fr auto;margin-top:12px"><div><label class="f" for="p-winst">Install program on the CD</label><select class="in" id="p-winst"></select></div>
+                <div style="align-self:end"><button class="btn primary" id="p-wgo" data-op="windows_setup">Install with Wine</button></div></div>
+              <div style="display:grid;grid-template-columns:1fr 40px;gap:10px;align-items:center;margin-bottom:14px">
+                <div><div class="muted" id="p-wmsg" style="font-size:13px;line-height:1.45;height:38px;overflow:hidden"></div><div class="pbar" id="p-wbar" style="visibility:hidden" aria-hidden="true"><i></i></div></div>
+                <button class="iconbtn" id="p-wstop" data-op="wine_stop" style="visibility:hidden" title="Stop the install: closes every Wine window of this game" aria-label="Stop the install: closes every Wine window of this game"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button></div>
+              <div class="frow" style="grid-template-columns:1fr auto"><div><label class="f" for="p-wprog">Game program, after installing</label><select class="in" id="p-wprog"></select></div>
+                <div style="align-self:end"><button class="btn primary" data-op="wine_play">Play</button></div></div>
+              <div class="frow" style="grid-template-columns:1fr auto auto;align-items:end"><div><label class="f" for="p-winver">Windows version the game sees</label><select class="in" id="p-winver">
+                <option value="win95">Windows 95</option><option value="win98">Windows 98</option><option value="winxp">Windows XP (most games)</option><option value="win7">Windows 7</option><option value="win10">Windows 10</option></select></div>
+                <label class="check" style="height:40px" title="A Play entry in your desktop's app menu; it mounts the disc first"><input type="checkbox" id="p-wmenu"> In app menu</label>
+                <button class="iconbtn" data-op="wine_folder" title="Open the game's C: drive in the file manager" aria-label="Open the game's C: drive in the file manager"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></div>
+              <p class="muted" style="font-size:13px;margin:0">Each game gets its own Wine folder, <b>play/&lt;game&gt;/wine</b> in the library. Inside it the CD is drive D: with the disc's own label and serial, and the game can't see your home folder. Removing that folder removes the game.</p>
+            </div>
           </div>
         </div>
         <div class="stack">
@@ -601,6 +620,9 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
             <label class="setline" style="margin:12px 0 0;cursor:pointer"><input type="checkbox" id="n-direct">
               <span><b>Direct transfers</b>: friends download straight from this PC when they can reach it (same home network, IPv6, or a port your router opens), encrypted and checked piece by piece. Otherwise through the Cloudflare link. Windows may ask once to let Python on your network: choose Allow.</span></label>
             <div id="n-directst" class="muted" style="font-size:13px;margin:4px 0 0 26px;min-height:18px"></div>
+            <label class="setline" style="margin:12px 0 0;cursor:pointer"><input type="checkbox" id="n-board">
+              <span><b>Post my new link for friends</b>: your link changes every time sharing starts. The new one is posted on a free public notice board (ntfy.sh), sealed so only friends you invited can read it, and their stations move to it by themselves.</span></label>
+            <div id="n-boardst" class="muted" style="font-size:13px;margin:4px 0 0 26px;min-height:18px"></div>
             <p class="muted" style="font-size:13px;margin:10px 0 0">Friends see what their invite lets them see. Downloads wait for your OK unless you mark that friend as trusted. When every upload slot is busy, the next friend waits in a queue and sees their place.</p></div></div>
         <div class="stack"><div class="card glass"><h2>Add a friend's library</h2>
           <div class="fone"><label class="f" for="n-url">Their share link</label><input class="in" id="n-url" placeholder="https://….trycloudflare.com"></div>
@@ -608,7 +630,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
             <div><label class="f" for="n-fname">Their name (optional)</label><input class="in" id="n-fname" maxlength="60" placeholder="e.g. Mike"></div></div>
           <button class="btn primary" id="n-add" style="width:100%;margin-top:6px">Add friend</button>
           <div id="n-addmsg" class="muted" style="font-size:13.5px;margin-top:8px;min-height:20px"></div>
-          <p class="muted" style="font-size:13px;margin:4px 0 0">The code is checked right away and kept encrypted on this PC. Their link changes each time they start sharing: when it does, press the pencil next to their name and paste the new one.</p></div></div></div></div>
+          <p class="muted" style="font-size:13px;margin:4px 0 0">The code is checked right away and kept encrypted on this PC. Their link changes each time they start sharing. Stations on 0.8.2 or newer post the new link for friends and yours follows it by itself; for an older one, press the pencil next to their name and paste the new link.</p></div></div></div></div>
       <div class="npane" id="n-transfers">
         <div class="card glass" style="margin-bottom:18px"><h2>Downloads <span class="sub" id="n-dlsum"></span></h2>
           <div class="nwrap" style="max-height:none;min-height:0"><table class="ntbl" id="n-dl"><colgroup><col style="width:30%"><col style="width:13%"><col style="width:31%"><col style="width:13%"><col style="width:13%"><col style="width:252px"></colgroup>
@@ -908,12 +930,13 @@ function render(s) {
   $('#ver').textContent = 'v' + s.version + (s.computer ? ' · ' + s.computer : '');
   const d = s.drive || {}, job = s.job || {}, run = job.running;
   // drive card
-  $('#dname').textContent = (d.letter || '?').replace('/dev/', '') + ' drive';
+  const nodrive = !run && d.scanned && !(d.drives || []).length;     // no CD/DVD drive plugged in at all
+  $('#dname').textContent = nodrive ? 'No disc drive' : (d.letter || '?').replace('/dev/', '') + ' drive';
   $('#ddot').className = 'dot ' + (run ? 'busy' : d.ready ? 'ok' : d.busy ? 'warn' : '');
-  $('#dsub').innerHTML = run ? 'Busy: ' + esc(job.action) : d.ready ? `<b style="color:var(--text)">${esc(d.label || 'Untitled disc')}</b> · ${fmtB(d.size)}` : d.busy ? 'Drive is slow to answer' : d.tray === 'open' ? 'Tray is open' : 'No disc';
+  $('#dsub').innerHTML = run ? 'Busy: ' + esc(job.action) : d.ready ? `<b style="color:var(--text)">${esc(d.label || 'Untitled disc')}</b> · ${fmtB(d.size)}` : d.stuck ? 'Drive stopped answering: unplug it and plug it back in' : d.busy ? 'Drive is slow to answer' : nodrive ? 'Plug one in to read discs' : d.tray === 'open' ? 'Tray is open' : 'No disc';
   $('#disk').textContent = s.disk ? `Archive disk: ${fmtB(s.disk.free)} free of ${fmtB(s.disk.total)}` : '';
   // buttons
-  ['#b-image','#b-ident','#b-salv','#b-eject','#b-finish'].forEach(b => $(b).disabled = run);
+  ['#b-image','#b-ident','#b-salv','#b-eject','#b-finish'].forEach(b => $(b).disabled = run || (nodrive && b !== '#b-finish'));
   renderSet(s.game_set);
   $('#b-cancel').style.display = run && !job.stopping ? 'flex' : 'none';
   $('#b-finishnow').style.display = run && job.action === 'image' && job.engine === 'deep' && !job.stopping && !job.finishing ? 'flex' : 'none';
@@ -923,7 +946,7 @@ function render(s) {
   document.getElementById('app').classList.toggle('running', !!run);
   let title, sub;
   if (run) {
-    title = {identify:'Identifying the disc…', image:'Reading the disc', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', salvage:'Copying every file', eject:'Ejecting…', finish:'Closing the game', report:'Updating reports'}[job.action] || 'Working…';
+    title = {identify:'Identifying the disc…', image:'Reading the disc', refine:'Trying the damaged sectors again', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', salvage:'Copying every file', eject:'Ejecting…', finish:'Closing the game', report:'Updating reports'}[job.action] || 'Working…';
     const mm = txt.match(/^(.*?), pass (\d) of (\d) (\d+)%/);
     if (!mm && /^data track, reading/i.test(txt)) { sub = txt; }
     else sub = mm ? `Reading the ${mm[1].toLowerCase()} · pass ${mm[2]} of ${mm[3]} · ${mm[4]}%` : (txt || 'Starting…');
@@ -937,6 +960,7 @@ function render(s) {
     // the progress line belongs to the last disc read: show it only for a disc task, never for a refusal
     sub = (ok && DISC_ACTS.includes(job.action) ? txt : why.replace(/^(EXISTS|MOVE FAILED): /, '')) || txt || '';
   } else if (d.ready) { title = 'Disc ready'; sub = 'Identify it, check the title, then press Image.'; }
+  else if (nodrive) { title = 'No CD/DVD drive found'; sub = 'Plug in a CD or DVD drive; USB is fine. Until then, Library and Network still work.'; }
   else if (d.tray === 'open') { title = 'The tray is open'; sub = 'Put the disc in and push the tray in until it clicks. This drive can\'t close it by itself.'; }
   else if (d.tray === 'starting') { title = 'Disc is starting up'; sub = 'Give it a few seconds.'; }
   else { title = 'Waiting for a disc'; sub = 'Put a CD in the ' + (d.letter || '') + ' drive.'; }
@@ -1011,6 +1035,12 @@ function render(s) {
   if (render.toolSeq !== undefined && tsx0.seq !== render.toolSeq && document.querySelector('#v-play.on')) loadPlay();   // helper list after an install
   render.toolSeq = tsx0.seq;
   setBar('#p-toolbar', tsx0); setBar('#hb-bar', tsx0);
+  const wj = s.wine || {};
+  if (LX && document.querySelector('#v-play.on') && PLAY.info && (!wj.pkg || PLAY.key.split('|')[0] === wj.pkg)) {
+    drawWineJob(wj);
+    if (render.wineStage === 'working' && wj.stage !== 'working') loadPlay();
+  }
+  render.wineStage = wj.stage;
   if (tsx0.stage === 'working' && $('#p-toolmsg')) $('#p-toolmsg').textContent = tsx0.message + (tsx0.total ? ` · ${Math.floor(tsx0.got / tsx0.total * 100)}% of ${fmtB(tsx0.total)}` : '');
   const hb = s.helpers || {}, tsx = tsx0, hbOn = (hb.missing || []).length && (!hb.dismissed || tsx.stage === 'working' || HB.asked);
   $('#helperbar').style.display = hbOn ? 'flex' : 'none';
@@ -1251,6 +1281,7 @@ function discBox(pkg, n, info, row) {
     ${impactHtml(info.impact)}
     <div class="acts">
       <button class="btn" onclick="goPlay('${esc(pkg)}','${n}')">▶ Mount &amp; Play</button>
+      ${info.refinable && cs.includes('original') ? `<button class="btn" onclick="toggleForm('${id}t')">💿 Read damaged parts again</button>` : ''}
       ${cs.includes('original') ? `<button class="btn" onclick="toggleForm('${id}r')">🛠 Repair</button><button class="btn" onclick="toggleForm('${id}p')">⬆ Patch</button>
       <button class="btn" onclick="doAction('extract','${esc(pkg)}','${n}',{copy:'${cs.includes('patched') ? 'patched' : cs.includes('fixed') ? 'fixed' : 'original'}'})">🗂 Copy files out</button>` : ''}
       <button class="iconbtn" onclick="logsFor('${esc(pkg)}','${n}')" title="Read the log" aria-label="Read the log"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h7"/></svg></button>
@@ -1263,6 +1294,10 @@ function discBox(pkg, n, info, row) {
       <div><label class="f" for="${id}mn">Disc #</label><input class="in" id="${id}mn" type="number" min="1" max="99" value="${n}"></div></div>
       <datalist id="pkglist">${LIB.filter(x => x.package !== pkg).map(x => `<option value="${esc(x.package)}">${esc(x.title)}</option>`).join('')}</datalist>
       <button class="btn primary" style="margin-top:10px" onclick="runMove('${esc(pkg)}','${n}','${id}')">Move disc</button>
+    </div>
+    <div class="subform" id="${id}t">
+      <b>Read the damaged parts again</b><p class="muted" style="font-size:13px;margin:4px 0 10px">${info.bad_sectors} sector(s) of this disc were never proven. Clean the disc (or put it in another drive), put it in, then press Start: only those sectors are read, and every one that now checks out goes into the saved image. Nothing that is already proven is touched.</p>
+      <button class="btn primary" onclick="doAction('refine','${esc(pkg)}','${n}',{})">Start</button>
     </div>
     <div class="subform" id="${id}r">
       <b>Repair damaged files</b><p class="muted" style="font-size:13px;margin:4px 0 10px">Point at anything that may hold the same files: a patch, another disc image, a folder, a ZIP/7z/RAR, or a download link. A file is used only if every byte the disc read cleanly matches it, and every file is virus-checked first (VirusTotal by fingerprint and <span data-lx="ClamAV">Windows Defender</span>). Torrents are never used. The result goes to <b>fixed</b>; the original is never changed.</p>
@@ -1361,7 +1396,34 @@ async function loadPlay() {
   $('#p-cdir').textContent = LX ? 'play/' + pkg + '/C' : 'play\\' + pkg + '\\C';
   $('#p-mounted').textContent = (I.mounted || []).length ? 'Mounted now: ' + I.mounted.map(m => m.letter + ' ' + m.image.split(/[\\/]/).pop()).join(', ') : 'Nothing mounted.';
   drawTools(I.tools);
+  if (LX) drawWine(I);
+  const pl = I.platform || {};
+  $('#p-plat').innerHTML = !pl.linux ? '' : LX
+    ? `🐧 This disc has a <b>Linux version</b> of the game${pl.linux_setup ? ` (its installer is <b>${esc(pl.linux_setup)}</b>)` : ''}. Mount the disc and start it from a terminal. Installers from around 2000 may need old libraries; the Windows version on the same disc runs with Wine if not.`
+    : `🐧 This is a <b>Linux</b> game disc. Windows can't run Linux programs directly; for many of these games a free Windows engine can use the data on this disc (for example ioquake3 for Quake III, OldUnreal for Unreal Tournament).`;
 }
+function drawWine(I) {
+  const w = I.wine || {}, st = I.settings || {};
+  const kind = w.kind === 'rpm' ? 'Fedora' : w.kind === 'deb' ? 'Ubuntu/Debian' : 'your system';
+  const ok = w.wine && w.win32;
+  $('#p-wst').innerHTML = `<div class="toolrow" style="border-bottom:0;padding:0"><span class="dot ${ok ? 'ok' : 'warn'}"></span><div><b>${w.wine ? esc(w.version || 'Wine') : 'Wine is not installed'}</b><div class="muted" style="font-size:12.5px">${ok ? 'Ready for 32-bit and 64-bit Windows games.' : w.wine ? 'Older (32-bit) games need Wine\'s 32-bit part as well.' : 'Wine runs Windows install programs and games. Free, from ' + esc(kind) + '\'s own software source.'}</div></div>${ok ? '<span class="badge b-ok">Ready</span>' : `<button class="btn" data-op="wine_support" title="Install Wine with 32-bit support from ${esc(kind)}'s own packages; the system asks for your password" aria-label="Add Windows game support">Add Windows game support</button>`}</div>`;
+  $('#p-wst').querySelectorAll('[data-op]').forEach(b => b.onclick = () => playOp(b.dataset.op));
+  $('#p-winst').innerHTML = (I.installers || []).map(x => `<option>${esc(x)}</option>`).join('') || '<option value="">(no program found on the CD)</option>';
+  const progs = st.wine_programs || [];
+  $('#p-wprog').innerHTML = progs.map(p => `<option value="${esc(p.path)}" ${p.path === st.wine_play ? 'selected' : ''}>${esc(p.name)} · ${esc(p.path.split('\\').pop())}</option>`).join('') || '<option value="">(install the game first)</option>';
+  $('#p-winver').value = st.winver || 'winxp';
+  $('#p-wmenu').checked = !!I.launcher; $('#p-wmenu').disabled = !st.wine_play;
+  drawWineJob(I.wine_job);
+}
+function drawWineJob(j) {
+  j = j || {}; const on = j.stage === 'working';
+  $('#p-wmsg').textContent = j.message || 'Setup opens in its own window. This page waits until every setup window has closed, then finds the game for Play.';
+  setBar('#p-wbar', on ? {stage:'working'} : null);
+  $('#p-wstop').style.visibility = on ? 'visible' : 'hidden';
+  $('#p-wgo').disabled = on;
+}
+$('#p-winver').onchange = () => playOp('wine_version');
+$('#p-wmenu').onchange = () => playOp('wine_menu');
 function linuxPage() {
   LX = true; FM = 'Open in the file manager';
   document.body.classList.add('lx');
@@ -1381,9 +1443,9 @@ function drawTools(t, _) {
       row(t.udisks !== false, 'udisks', 'Mounts images read-only without a password, like the file manager does.', '<span class="badge b-warn">Install udisks2</span>') +
       row(t.redumper, 'redumper', 'Only for drives that can read scrambled sectors (redump-style reads). The deep read needs nothing extra.', '<button class="btn" onclick="playOp(\'install_redumper\')" title="Download the official redumper release (checked against its SHA-256)" aria-label="Download redumper">Get it</button>') +
       row(t.clamav, 'ClamAV', 'Virus check for replacement files that Repair downloads.', hint('clamscan')) +
-      row(t.dosbox, 'DOSBox', 'Runs DOS games with the CD image and its music. Free, open source.', hint('dosbox')) +
+      row(t.dosbox && !t.dosbox_old, 'DOSBox Staging', t.dosbox_old ? 'Your system\'s DOSBox is old (no MDS images, weaker CD music). Get DOSBox Staging ' + esc(t.dosbox_pinned || '') + ' just for this app.' : 'Runs DOS games with the CD image and its music. Free, open source.', `<button class="btn" onclick="playOp('install_dosbox')" title="Download DOSBox Staging ${esc(t.dosbox_pinned || '')} (checked against its SHA-256)" aria-label="Download DOSBox Staging">Get it</button>`) +
       row(t.sevenzip, '7-Zip', 'Opens patch archives (7z, RAR, CAB, self-extracting EXE) for Repair and Patch.', hint('7z')) +
-      row(t.wine, 'Wine', 'Runs Windows install programs and games.', hint('wine')) +
+      row(t.cdemu, 'CDEmu', t.cdemu_installed && !t.cdemu ? 'Installed, but its drive is not ready yet: restart the PC once (Secure Boot may ask to enroll a key).' : 'A virtual CD drive: discs with music tracks play their music in Windows games, like WinCDEmu on Windows.', t.cdemu_installed ? '<span class="badge b-warn">Restart needed</span>' : '<button class="btn" onclick="playOp(\'cdemu_support\')" title="Install CDEmu (the system asks for your password)" aria-label="Install CDEmu">Get it</button>') +
       row(t.ffmpeg, 'FFmpeg', 'Turns home DVDs and video files into MP4 on the Movies page.', hint('ffmpeg'));
     const ts = S && S.tools; $('#p-toolmsg').textContent = ts && ts.message ? ts.message : '';
     return;
@@ -1401,7 +1463,11 @@ function drawTools(t, _) {
 async function playOp(op) {
   const [pkg, disc] = (PLAY.key || '|').split('|');
   const body = {op, package:pkg, disc, copy:PLAY.copy, music:$('#p-music').checked};
-  if (op === 'dosbox_install' || op === 'windows_setup') body.program = $('#p-inst').value;
+  if (op === 'dosbox_install' || (op === 'windows_setup' && !LX)) body.program = $('#p-inst').value;
+  if (op === 'windows_setup' && LX) body.program = $('#p-winst').value;
+  if (op === 'wine_play') body.program = $('#p-wprog').value;
+  if (op === 'wine_version') body.version = $('#p-winver').value;
+  if (op === 'wine_menu') body.on = $('#p-wmenu').checked;
   if (op === 'dosbox_play') body.program = $('#p-prog').value;
   if (op === 'test') { $('#p-test').innerHTML = '<p class="muted">Checking every file against its saved hashes…</p>'; }
   try {
@@ -1477,6 +1543,10 @@ function drawNet() {
   $('#n-directst').textContent = !v.direct.on ? 'Off: friends download through the Cloudflare link.'
     : !v.direct.running ? (sh.status === 'on' ? (v.direct.error || 'Starting…') : 'Starts with sharing.')
     : `Listening on port ${v.direct.port}. ` + (v.direct.mapped ? `Your router opened it for the internet (${v.direct.mapped}).` : 'Reachable on your home network' + (v.direct.ipv6 ? ' and over IPv6.' : '; your router didn\'t open a port (UPnP off?), so friends elsewhere use the Cloudflare link.'));
+  $('#n-board').checked = v.board.on;
+  $('#n-boardst').textContent = !v.board.on ? 'Off: when your link changes, send friends the new one yourself.'
+    : v.board.posted ? `Posted on ${v.board.server} at ${new Date(v.board.posted * 1000).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'})}; posted again every 6 hours while sharing.`
+    : (sh.status === 'on' ? 'Posting…' : 'Posts when sharing starts.');
   // downloads
   $('#n-dlempty').style.display = v.transfers.length ? 'none' : '';
   const active = v.transfers.filter(t => t.state === 'downloading');
@@ -1565,6 +1635,7 @@ $('#n-add').onclick = async () => {
 };
 $('#n-inv').addEventListener('change', async e => { const c = e.target.closest('[data-trust]'); if (!c) return;
   try { await api('/api/network', {op:'trust', id:c.dataset.trust, on:c.checked}); toast(c.checked ? 'Trusted: their downloads start without asking you' : 'Their downloads need your OK again'); } catch (err) { toast(err.message); } });
+$('#n-board').onchange = () => api('/api/network', {op:'settings', board:$('#n-board').checked}).catch(e => toast(e.message));
 $('#n-direct').onchange = () => api('/api/network', {op:'settings', direct:$('#n-direct').checked}).catch(e => toast(e.message));
 $('#n-slots').onchange = () => api('/api/network', {op:'settings', slots:+$('#n-slots').value}).catch(e => toast(e.message));
 $('#n-max').onchange = () => api('/api/network', {op:'settings', max_active:+$('#n-max').value}).catch(e => toast(e.message));

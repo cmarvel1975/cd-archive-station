@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install-and-use test for the Linux packages, run as root inside a FRESH Ubuntu or Fedora container:
+# Install-and-use test for the Linux packages, run as root inside a FRESH Ubuntu, Debian or Fedora container:
 #   docker run --rm -v "$PWD":/src ubuntu:26.04 sh /src/tools/linux_smoke_test.sh /src/dist/cd-archive-station_X_all.deb
 #   docker run --rm -v "$PWD":/src fedora:45    sh /src/tools/linux_smoke_test.sh /src/dist/cd-archive-station-X-1.noarch.rpm
 # It installs the package the way a user would (recommended packages included), then checks every feature
@@ -55,6 +55,13 @@ check "helper programs status" $U python3 $APP/tools.py status
 $U python3 $APP/tools.py status
 check "redumper downloads and checks out (pinned SHA-256)" $U python3 $APP/tools.py redumper
 check "redumper runs" sh -c "$U \$($U python3 $APP/tools.py redumper) --version || $U \$($U python3 $APP/tools.py redumper) --help | head -3"
+check "DOSBox Staging 0.83.1 downloads (pinned SHA-256) and runs" $U python3 -c "
+import sys, subprocess; sys.path.insert(0, '$APP'); import tools
+p = tools.dosbox_download_linux(); out = subprocess.run([p, '--version'], capture_output=True, text=True).stdout
+print(out); assert '0.83.1' in out, out"
+check "sg module set to load at boot" grep -qx sg /usr/lib/modules-load.d/cd-archive-station.conf
+check "Wine runner sees Wine" $U python3 -c "
+import sys; sys.path.insert(0, '$APP'); import winerun; s = winerun.status(); print(s); assert s['wine'], s"
 check "cloudflared (sharing tunnel) downloads and runs" $U python3 -c "
 import sys, subprocess; sys.path.insert(0, '$APP'); import tools
 p = tools.cloudflared(); print(subprocess.run([p, '--version'], capture_output=True, text=True).stdout)"
@@ -148,9 +155,10 @@ print(s['version']); assert s['version'] == open('$APP/VERSION').read().strip()"
 fi
 
 echo "== test suite on this system's Python ($(python3 --version))"
-cp -r "$SRC/src" "$SRC/tests" /tmp/suite/ 2>/dev/null || { mkdir -p /tmp/suite && cp -r "$SRC/src" "$SRC/tests" /tmp/suite/; }
+mkdir -p /tmp/suite && cp -r "$SRC/." /tmp/suite/    # the whole tree: the packaging tests build from tools/, installer/, VERSION
 chown -R tester /tmp/suite
-check "full test suite" $U sh -c "cd /tmp/suite && python3 -m pytest -q -p no:cacheprovider tests 2>&1 | tail -5"
+# a failing test fails this check (the old "| tail" hid pytest's exit code)
+check "full test suite" $U sh -c "cd /tmp/suite && python3 -m pytest -q -p no:cacheprovider tests > /tmp/suite.log 2>&1; rc=\$?; tail -8 /tmp/suite.log; exit \$rc"
 tail -3 /tmp/out.txt
 
 echo "== $PRETTY_NAME: $FAIL failure(s)"
