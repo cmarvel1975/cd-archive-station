@@ -14,6 +14,7 @@ hash pinned below. A mismatch stops with nothing installed.
 """
 import base64
 import hashlib
+import http.client
 import json
 import os
 import platform
@@ -22,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -86,8 +88,27 @@ MAME = {"tag": "mame0289", "repo": "mamedev/mame",                  # chdman.exe
 PROGRESS = None          # optional hook (bytes_so_far, total_or_0): the app shows a progress bar with it
 
 
+RETRY_WAIT_S = 5         # pause before trying a download again (grows: 5 s, then 10 s)
+TRIES = 3
+
+
 def _get(url, timeout=120):
-    """Download into memory, reporting progress through PROGRESS for anything bigger than a page."""
+    """Download into memory, reporting progress through PROGRESS for anything bigger than a page.
+    A dropped or stalled connection (or a 5xx from the server) is tried again, up to TRIES times in all;
+    a missing file (404 etc.) is not."""
+    for attempt in range(1, TRIES + 1):
+        try:
+            return _get_once(url, timeout)
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or attempt == TRIES:
+                raise
+        except (urllib.error.URLError, OSError, http.client.HTTPException):
+            if attempt == TRIES:
+                raise
+        time.sleep(RETRY_WAIT_S * attempt)
+
+
+def _get_once(url, timeout):
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
         total = int(r.headers.get("Content-Length") or 0)
         out, got, last = bytearray(), 0, 0.0

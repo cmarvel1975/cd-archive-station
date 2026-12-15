@@ -18,6 +18,7 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 ### Fixed
 - Imported games showed "Saved with errors" in the Library even when nothing was wrong.
 - Linux: sharing kept its state next to the program in /opt, where it can't write; it now lives in ~/.config/cd-archive-station.
+- Helper downloads (redumper, FFmpeg, 7-Zip, DOSBox, cloudflared, chdman) gave up after one dropped or stalled connection. They now try again twice, a few seconds apart; a missing file still fails at once.
 
 ## [0.7.17] - 2026-12-14
 
