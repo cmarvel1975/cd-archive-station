@@ -113,6 +113,132 @@ def volume_of(image):
         return None
 
 
+# ---------------------------------------------------------------- CDEmu (Linux virtual CD drive, music tracks)
+def _run(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=kw.pop("timeout", 30), **kw)
+
+
+def cdemu_parse_status(text):
+    out = []
+    for line in (text or "").splitlines():
+        m = re.match(r"^\s*(\d+)\s+(True|False)\s*(.*?)\s*$", line)
+        if m:
+            out.append({"slot": int(m.group(1)), "loaded": m.group(2) == "True", "file": m.group(3)})
+    return out
+
+
+def cdemu_parse_mapping(text):
+    return {int(m.group(1)): m.group(2) for m in re.finditer(r"^\s*(\d+)\s+(/dev/sr\d+)", text or "", re.M)}
+
+
+def cdemu_ready():
+    """True when CDEmu can be used now: its client is installed, the kernel part (VHBA) is loaded and the
+    daemon answers. Then BIN/CUE discs mount as a real CD drive, music tracks included."""
+    if not hostos.LINUX or not shutil.which("cdemu") or not os.path.exists("/dev/vhba_ctl"):
+        return False
+    try:
+        return _run(["cdemu", "status"], timeout=15).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def cdemu_device(image):
+    """/dev/srN of the CDEmu drive holding image, or None."""
+    try:
+        st = cdemu_parse_status(_run(["cdemu", "status"]).stdout)
+        slot = next((x["slot"] for x in st if x["loaded"] and os.path.abspath(x["file"]) == os.path.abspath(image)), None)
+        if slot is None:
+            return None
+        return cdemu_parse_mapping(_run(["cdemu", "device-mapping"]).stdout).get(slot)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def cdemu_mount(image, wait=20):
+    """Load image into a free CDEmu drive (once) and return its mounted folder."""
+    dev = cdemu_device(image)
+    if not dev:
+        r = _run(["cdemu", "load", "any", image], timeout=60)
+        if r.returncode:
+            raise RuntimeError("CDEmu could not load the image: " + (r.stderr or r.stdout).strip()[-300:])
+        for _ in range(wait * 2):
+            dev = cdemu_device(image)
+            if dev:
+                break
+            time.sleep(0.5)
+    if not dev:
+        raise RuntimeError("CDEmu loaded the image but no drive appeared.")
+    for _ in range(wait * 2):                         # the desktop mounts new discs by itself; else ask udisks
+        mp = hostos.mount_point(dev)
+        if mp:
+            return mp
+        time.sleep(0.5)
+    mp = hostos.udisks_mount(dev)
+    if not mp:
+        raise RuntimeError(f"The disc is in the CDEmu drive {dev} but could not be mounted.")
+    return mp
+
+
+def os_release(path="/etc/os-release"):
+    out = {}
+    try:
+        for line in open(path, encoding="utf-8"):
+            k, _, v = line.strip().partition("=")
+            if k:
+                out[k] = v.strip('"')
+    except OSError:
+        pass
+    return out
+
+
+def cdemu_support_script(osr):
+    """Root script for 'Add CD music support': CDEmu from the distribution when it has it (Debian 13,
+    Ubuntu 24.10 and later), else from CDEmu's own author (Ubuntu 24.04: ppa:cdemu/ppa; Fedora: COPR
+    rok/cdemu). Then the drive-control device is opened to the logged-in user, so no root is needed later."""
+    ids = (osr.get("ID", "") + " " + osr.get("ID_LIKE", "")).split()
+    try:
+        ver = tuple(int(x) for x in osr.get("VERSION_ID", "0").split(".")[:2])
+    except ValueError:
+        ver = (0,)
+    apt = "DEBIAN_FRONTEND=noninteractive apt-get install -y"
+    if osr.get("ID") == "ubuntu" and ver < (24, 10):
+        body = [f"{apt} software-properties-common", "add-apt-repository -y ppa:cdemu/ppa", "apt-get update",
+                f"{apt} cdemu-daemon cdemu-client vhba-dkms"]
+    elif "debian" in ids or "ubuntu" in ids:
+        body = ["apt-get update", "apt-get install -y cdemu-daemon cdemu-client vhba-dkms"]
+    elif "fedora" in ids:
+        body = ["dnf install -y dnf-plugins-core", "dnf copr enable -y rok/cdemu",
+                "dnf install -y cdemu-daemon cdemu-client akmod-vhba", "akmods --force || true"]
+    else:
+        raise RuntimeError("CDEmu is not set up automatically on this Linux: install cdemu with your software centre.")
+    if body[0] == "apt-get update" and body[1].startswith("apt-get"):
+        body[1] = "DEBIAN_FRONTEND=noninteractive " + body[1]
+    rule = 'KERNEL=="vhba_ctl", SUBSYSTEM=="misc", TAG+="uaccess"'
+    tail = [f"echo '{rule}' > /etc/udev/rules.d/60-cd-archive-station-vhba.rules",
+            "echo vhba > /etc/modules-load.d/cd-archive-station-vhba.conf",
+            "udevadm control --reload || true", "modprobe vhba", "udevadm trigger --name-match=vhba_ctl || true"]
+    return "\n".join(["set -e"] + body + tail) + "\n"
+
+
+def add_cdemu_support(log=None):
+    import winerun
+    return winerun.run_root(cdemu_support_script(os_release()), log, "CD music support (CDEmu)",
+                            hint=" If Secure Boot is on, the system may ask you to enroll a key at the next restart.")
+
+
+def cdemu_unload(roots):
+    """Take our images (inside roots) out of the CDEmu drives."""
+    if not shutil.which("cdemu"):
+        return
+    mine = [os.path.join(os.path.abspath(r), "") for r in roots]
+    try:
+        for x in cdemu_parse_status(_run(["cdemu", "status"]).stdout):
+            if x["loaded"] and any(os.path.abspath(x["file"]).startswith(r) for r in mine):
+                _run(["cdemu", "unload", str(x["slot"])])
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def _safe_loops():
     try:
         return hostos.loop_images() if hostos.LINUX else []
@@ -213,6 +339,8 @@ def mount(image, music=False):
     asked for and present, else the .iso, on the last free letter. Without it: Windows' own mounter.
     Linux: the data track as a read-only loop device (music tracks need CDEmu); returns the folder."""
     if hostos.LINUX:
+        if music and image.lower().endswith(".cue") and cdemu_ready():
+            return cdemu_mount(image)
         target = data_iso(image)
         for m in _safe_loops():
             if m["image"] == target and m["mount"]:
@@ -261,6 +389,7 @@ def unmount_all(roots=()):
     """Linux: detach the images this app attached: ones inside the library (roots) or our cache folder.
     Other loop devices (snaps, ISOs the user opened elsewhere) are left alone."""
     mine = [os.path.join(os.path.abspath(r), "") for r in list(roots) + [CACHE]]
+    cdemu_unload(roots)
     for m in hostos.loop_images():
         img = os.path.abspath(m["image"].replace(" (deleted)", ""))
         if any(img.startswith(r) for r in mine):
@@ -322,7 +451,7 @@ def installers(image):
     """Likely install programs in the root of the disc; the one AUTORUN.INF starts comes first."""
     try:
         with iso9660.Image(data_track(image)[0]) as img:
-            ents = iso9660.walk(img, limit=4000)
+            ents = iso9660.walk(img, limit=4000, names="best")
             auto = next((e for e in ents if not e["dir"] and e["path"].upper() == "\\AUTORUN.INF"), None)
             first = autorun_program(img.read(auto["lba"], min(auto["size"], 8192))) if auto else None
     except Exception:
@@ -336,6 +465,31 @@ def installers(image):
         if real:
             hits = [real] + [h for h in hits if h != real]
     return hits[:12]
+
+
+def disc_platform(image):
+    """{'platform': 'windows'|'linux'|'dos'|'unknown', 'linux': bool, 'linux_setup': name or None}.
+    Linux game discs (Loki, Linux Game Publishing, Tribsoft...) have Rock Ridge names, a setup.sh or a
+    setup.data folder, and Linux programs (ELF) instead of .exe files."""
+    try:
+        with iso9660.Image(data_track(image)[0]) as img:
+            ents = iso9660.walk(img, limit=6000, names="best")
+            elf = 0
+            for e in ents:
+                if not e["dir"] and e["size"] >= 4 and e["path"].count("\\") <= 4 and elf < 1:
+                    if img.read(e["lba"], 4) == b"\x7fELF":
+                        elf += 1
+    except Exception:
+        return {"platform": "unknown", "linux": False, "linux_setup": None}
+    files = [e["path"].lstrip("\\") for e in ents if not e["dir"]]
+    low = [f.lower() for f in files]
+    root = [f for f in files if "\\" not in f]
+    setup = next((f for f in root if f.lower() in ("setup.sh", "install.sh", "setup", "install")), None)
+    linux = bool(setup) or any(f.startswith("setup.data\\") for f in low) or elf > 0
+    exe = any(f.endswith((".exe", ".msi")) for f in low)
+    dos = any(f.endswith((".bat", ".com")) for f in low) and not exe
+    plat = "windows" if exe else "dos" if dos else "linux" if linux else "unknown"
+    return {"platform": plat, "linux": linux, "linux_setup": setup}
 
 
 def programs(library, pkg):

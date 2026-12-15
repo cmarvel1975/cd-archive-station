@@ -20,7 +20,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.8.1"
+APP_VERSION = "0.8.2"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -842,6 +842,21 @@ def _bg_tool(name, fn):
     return True
 
 
+_PLATFORM = {}
+
+
+def _platform(img):
+    """mountplay.disc_platform(img), remembered per image file."""
+    import mountplay
+    try:
+        key = (img, os.path.getmtime(img))
+    except OSError:
+        return {}
+    if key not in _PLATFORM:
+        _PLATFORM[key] = mountplay.disc_platform(img)
+    return _PLATFORM[key]
+
+
 _WINE_ST = {"t": 0, "v": None}
 
 
@@ -876,12 +891,14 @@ def wine_ready_disc(pkg, img, prefix_version=None):
     """Mount the disc, set up the game's Wine folder, make D: the disc. Returns (prefix, mount folder)."""
     import mountplay, winerun
     lib = library_root()
-    folder = mountplay.mount(img)
+    music = img.lower().endswith(".cue") and mountplay.cdemu_ready()      # CD music needs a real (CDEmu) drive
+    folder = mountplay.mount(img, music=music)
+    dev = mountplay.cdemu_device(img) if music else None
     vol = mountplay.volume_of(img) or {}
     pfx = os.path.join(lib, "play", pkg, "wine")
     st = mountplay.settings(lib, pkg)
     winerun.init_prefix(pfx, prefix_version or st.get("winver") or winerun.DEFAULT_VERSION)
-    winerun.attach_cd(pfx, folder, vol.get("label", ""), vol.get("serial", ""))
+    winerun.attach_cd(pfx, folder, vol.get("label", ""), vol.get("serial", ""), device=dev)
     return pfx, folder
 
 
@@ -1001,6 +1018,7 @@ def play_info(pkg, disc):
     info["images"] = imgs
     best = imgs.get("patched") or imgs.get("fixed") or imgs.get("original")
     info["installers"] = mountplay.installers(best) if best else []
+    info["platform"] = _platform(best) if best else {}
     info["programs"] = mountplay.programs(lib, pkg)
     info["settings"] = mountplay.settings(lib, pkg)
     if hostos.LINUX:
@@ -1010,6 +1028,9 @@ def play_info(pkg, disc):
         info["launcher"] = os.path.exists(winerun.launcher_path(pkg))
         info["wine_versions"] = list(winerun.VERSIONS)
     info["tools"] = tools.status()
+    if hostos.LINUX:
+        info["tools"]["cdemu"] = mountplay.cdemu_ready()
+        info["tools"]["cdemu_installed"] = bool(shutil.which("cdemu"))
     try:
         info["mounted"] = mountplay.mounted()
     except Exception:
@@ -1026,6 +1047,9 @@ def play_op(d):
         _WINE_ST["t"] = 0
         return (_bg_tool("Windows game support", lambda: winerun.add_support(os.path.join(lib, "logs", "wine-support.log"))),
                 "Your system asks for your password, then installs Wine from its own software source.")
+    if op == "cdemu_support" and hostos.LINUX:
+        return (_bg_tool("CD music support (CDEmu)", lambda: mountplay.add_cdemu_support(os.path.join(lib, "logs", "wine-support.log"))),
+                "Your system asks for your password, then installs CDEmu.")
     if op == "install_dosbox" and hostos.LINUX:
         return _bg_tool(f"DOSBox Staging {tools.DOSBOX_LINUX['version']}", tools.dosbox_download_linux), "started"
     if op == "install_redumper" and hostos.LINUX:

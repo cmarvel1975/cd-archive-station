@@ -5,6 +5,26 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.8.2] - 2026-12-15
+
+### Added
+- **Windows games on Linux, done properly with Wine.** Each game gets its own Wine folder (`play/<game>/wine` in the library), so games never disturb each other and removing the folder removes the game. Inside it the archived disc is drive **D:, a CD-ROM with the disc's own label and serial** (copy checks and "insert disc" prompts look at both), the game can't see your home folder (no Z: drive, its Documents/Desktop are its own), and Mono/Gecko download prompts and stray menu entries are switched off. **Install with Wine** starts the disc's installer (the one AUTORUN.INF names comes first), waits until every setup window has closed, then finds the game from the shortcuts setup made. **Play** starts it, and the game gets its own entry in your desktop's app menu (it mounts the disc first). Pick the Windows version the game sees (95, 98, XP, 7, 10). Tested for real with Wine 9.0 (Ubuntu 24.04), 10.0 (Ubuntu 26.04, Debian 13) and Fedora 45's Wine.
+- **Add Windows game support** button: installs Wine with its 32-bit part (nearly every game before 2010 needs it) from your distribution's own packages; the system asks for your password.
+- **CD music in Windows games on Linux:** with CDEmu (a virtual CD drive, the Linux counterpart of WinCDEmu) discs with music tracks mount as a real drive and Wine plays their music. A **Get it** button installs CDEmu from Debian 13 / Ubuntu 24.10+ or from CDEmu's author (Ubuntu 24.04 PPA, Fedora COPR).
+- **DOSBox Staging 0.83.1 on every Linux** (pinned download, checked against its SHA-256): Ubuntu and Debian only offer the old DOSBox 0.74, Fedora 0.82.
+- **Friends follow a changed share link by themselves.** When your station starts sharing at a new Cloudflare address it posts the new address, encrypted, to a free notice board (ntfy.sh); your friends' stations pick it up and carry on. Network page: "Post my new link for friends".
+- **Read damaged parts again**: for a saved disc with unreadable sectors, after cleaning it or in another drive, only those sectors are read again and the image, checks and report are updated.
+- Long file names on discs (Joliet and Rock Ridge), and **Linux game discs** (Loki and friends) are recognised and explained on Mount & Play.
+- A clear **No CD/DVD drive found** screen when no drive is plugged in.
+
+### Fixed (Linux)
+- Mount failed for every disc with music tracks ("no .iso to mount"): the data track is now mounted (copied once into `~/.cache` when needed), also for the "ISO + WAV" layout.
+- Setup programs were not found on a mounted disc whose names Linux shows in lower case.
+- Unmount detached every loop device on the PC, including snaps and other people's images; now only the app's own.
+- Fedora: the ClamAV signature updater package is `clamav-freshclam`.
+- The `sg` module loads at boot (redumper reads through `/dev/sg*`).
+- Repair's download folders moved out of `/tmp`, which is memory on Debian 13 and Fedora.
+
 ## [0.8.1] - 2026-12-15
 
 ### Added

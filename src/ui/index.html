@@ -467,9 +467,10 @@ body:not(.lx) .lx-only{display:none!important}
             <div id="p-images"><div class="muted">Pick a disc at the top.</div></div>
             <div class="btns" style="grid-template-columns:1fr auto auto">
               <button class="btn" data-op="mount" data-lx="Mount the image">Mount in Windows</button><button class="iconbtn" data-op="unmount" title="Unmount all virtual discs" aria-label="Unmount all virtual discs"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5l7 9H5z"/><path d="M5 19h14"/></svg></button><button class="iconbtn" data-op="test" title="Test the image against its hashes" aria-label="Test the image against its hashes"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></button></div>
-            <label class="check win-only" style="margin-top:10px"><input type="checkbox" id="p-music"> Mount with music tracks (BIN/CUE, needs WinCDEmu)</label>
+            <label class="check" style="margin-top:10px"><input type="checkbox" id="p-music"> <span data-lx="Mount with music tracks (BIN/CUE, needs CDEmu)">Mount with music tracks (BIN/CUE, needs WinCDEmu)</span></label>
             <p class="muted" style="font-size:13px;margin:8px 0 0" data-lx="Mounts the .iso read-only, like a USB stick: it shows up in your file manager. No password needed. (Music tracks play in DOSBox.)">Mounts on the last free drive letter (Z:, then Y:, and so on), never on a letter your PC already uses.</p>
             <div id="p-mounted" class="muted" style="font-size:13.5px;margin-top:8px"></div>
+            <div id="p-plat" class="muted" style="font-size:13px;margin-top:8px;line-height:1.45"></div>
             <div id="p-test"></div>
           </div>
           <div class="card glass"><h2>DOS games: DOSBox</h2>
@@ -1396,6 +1397,10 @@ async function loadPlay() {
   $('#p-mounted').textContent = (I.mounted || []).length ? 'Mounted now: ' + I.mounted.map(m => m.letter + ' ' + m.image.split(/[\\/]/).pop()).join(', ') : 'Nothing mounted.';
   drawTools(I.tools);
   if (LX) drawWine(I);
+  const pl = I.platform || {};
+  $('#p-plat').innerHTML = !pl.linux ? '' : LX
+    ? `🐧 This disc has a <b>Linux version</b> of the game${pl.linux_setup ? ` (its installer is <b>${esc(pl.linux_setup)}</b>)` : ''}. Mount the disc and start it from a terminal. Installers from around 2000 may need old libraries; the Windows version on the same disc runs with Wine if not.`
+    : `🐧 This is a <b>Linux</b> game disc. Windows can't run Linux programs directly; for many of these games a free Windows engine can use the data on this disc (for example ioquake3 for Quake III, OldUnreal for Unreal Tournament).`;
 }
 function drawWine(I) {
   const w = I.wine || {}, st = I.settings || {};
@@ -1440,6 +1445,7 @@ function drawTools(t, _) {
       row(t.clamav, 'ClamAV', 'Virus check for replacement files that Repair downloads.', hint('clamscan')) +
       row(t.dosbox && !t.dosbox_old, 'DOSBox Staging', t.dosbox_old ? 'Your system\'s DOSBox is old (no MDS images, weaker CD music). Get DOSBox Staging ' + esc(t.dosbox_pinned || '') + ' just for this app.' : 'Runs DOS games with the CD image and its music. Free, open source.', `<button class="btn" onclick="playOp('install_dosbox')" title="Download DOSBox Staging ${esc(t.dosbox_pinned || '')} (checked against its SHA-256)" aria-label="Download DOSBox Staging">Get it</button>`) +
       row(t.sevenzip, '7-Zip', 'Opens patch archives (7z, RAR, CAB, self-extracting EXE) for Repair and Patch.', hint('7z')) +
+      row(t.cdemu, 'CDEmu', t.cdemu_installed && !t.cdemu ? 'Installed, but its drive is not ready yet: restart the PC once (Secure Boot may ask to enroll a key).' : 'A virtual CD drive: discs with music tracks play their music in Windows games, like WinCDEmu on Windows.', t.cdemu_installed ? '<span class="badge b-warn">Restart needed</span>' : '<button class="btn" onclick="playOp(\'cdemu_support\')" title="Install CDEmu (the system asks for your password)" aria-label="Install CDEmu">Get it</button>') +
       row(t.ffmpeg, 'FFmpeg', 'Turns home DVDs and video files into MP4 on the Movies page.', hint('ffmpeg'));
     const ts = S && S.tools; $('#p-toolmsg').textContent = ts && ts.message ? ts.message : '';
     return;

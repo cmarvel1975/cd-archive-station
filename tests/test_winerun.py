@@ -106,6 +106,20 @@ class PrefixTests(unittest.TestCase):
         self.assertEqual(sorted(f for f in os.listdir(cd) if not f.startswith(".")), ["new.exe"])
 
 
+class CdemuDriveTests(unittest.TestCase):
+    def test_real_drive_device_gives_wine_cd_music(self):
+        with tempfile.TemporaryDirectory() as d:
+            pfx = os.path.join(d, "wine")
+            run = FakeRun()
+            winerun.init_prefix(pfx, "winxp", wine="/usr/bin/wine", run=run)
+            disc = os.path.join(d, "m")
+            os.makedirs(disc)
+            winerun.attach_cd(pfx, disc, "X", "0000-0001", wine="/usr/bin/wine", run=run, device="/dev/sr1")
+            self.assertEqual(os.readlink(os.path.join(pfx, "dosdevices", "d::")), "/dev/sr1")
+            winerun.attach_cd(pfx, disc, "X", "0000-0001", wine="/usr/bin/wine", run=run)
+            self.assertFalse(os.path.lexists(os.path.join(pfx, "dosdevices", "d::")))
+
+
 class ProgramTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

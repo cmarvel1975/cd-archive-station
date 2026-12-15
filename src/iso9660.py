@@ -105,13 +105,54 @@ def _records(data):
         o += ln
 
 
-def walk(img, limit=200000):
-    """Every file and folder: [{'path', 'lba', 'size', 'dir', 'sectors'}]. Folders first, depth first."""
+def _joliet_root(img):
+    """Root record of the Joliet tree (supplementary descriptor with a UCS-2 escape), or None."""
+    for lba in range(16, 32):
+        d = img.sector(lba)
+        if d[1:6] != b"CD001" or d[0] == 255:
+            return None
+        if d[0] == 2 and d[88:91] in (b"%/@", b"%/C", b"%/E"):
+            return d[156:190]
+    return None
+
+
+def _rr_name(r, nl):
+    """Rock Ridge alternate name (NM entries in the record's system use area), or None."""
+    o = 33 + nl + (1 - nl % 2)
+    out, found = b"", False
+    while o + 4 <= len(r):
+        sig, ln = r[o:o + 2], r[o + 2]
+        if ln < 4 or o + ln > len(r):
+            break
+        if sig == b"NM":
+            flags = r[o + 4]
+            if flags & 0x06:                         # "." or ".." entries
+                return None
+            out += r[o + 5:o + ln]
+            found = True
+            if not flags & 1:
+                break
+        elif sig == b"ST":
+            break
+        o += ln
+    return out.decode("utf-8", "replace") if found and out else None
+
+
+def walk(img, limit=200000, names="iso"):
+    """Every file and folder: [{'path', 'lba', 'size', 'dir', 'sectors'}]. Folders first, depth first.
+    names="iso": the plain ISO 9660 names (upper case 8.3, as before). names="best": the long names a
+    Windows or Linux mount shows: Joliet when the disc has it, else Rock Ridge, else the plain names."""
     v = pvd(img)
     if not v:
         return []
     out, seen = [], set()
     root = v["root"]
+    joliet = False
+    if names == "best":
+        jr = _joliet_root(img)
+        if jr is not None:
+            root, joliet = jr, True
+    rr = names == "best" and not joliet
     stack = [("", _both(root, 2, 4), _both(root, 10, 4))]
     while stack and len(out) < limit:
         path, lba, size = stack.pop()
@@ -128,7 +169,10 @@ def walk(img, limit=200000):
                 continue
             flags = r[25]
             elba, esize = _both(r, 2, 4), _both(r, 10, 4)
-            n = name.decode("latin-1").split(";")[0].rstrip(".")
+            if joliet:
+                n = name.decode("utf-16-be", "replace").split(";")[0]
+            else:
+                n = (rr and _rr_name(r, nl)) or name.decode("latin-1").split(";")[0].rstrip(".")
             p = path + "\\" + n
             if flags & 0x02:
                 stack.append((p, elba, esize))

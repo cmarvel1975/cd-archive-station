@@ -92,20 +92,28 @@ def status():
     return st
 
 
-def add_support(log=None):
-    """Install Wine with 32-bit support through pkexec. Blocks until done; raises on failure."""
+def run_root(script, log, what, hint=""):
+    """Run a shell script as root through pkexec (the system asks for the password). Blocks; raises on failure."""
     if not shutil.which("pkexec"):
-        raise RuntimeError("pkexec is missing: install Wine with your software centre instead.")
-    r = subprocess.run(["pkexec", "/bin/sh", "-c", support_script(package_kind())], capture_output=True, text=True,
-                       timeout=3600)
+        raise RuntimeError(f"pkexec is missing: install {what} with your software centre instead.")
+    r = subprocess.run(["pkexec", "/bin/sh", "-c", script], capture_output=True, text=True, timeout=3600)
     if log:
-        with open(log, "a", encoding="utf-8") as f:
-            f.write(r.stdout + r.stderr)
+        try:
+            os.makedirs(os.path.dirname(log), exist_ok=True)
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(f"--- {what} {time.ctime()}\n{script}\n{r.stdout}{r.stderr}\n")
+        except OSError:
+            pass
     if r.returncode in (126, 127):
         raise RuntimeError("Cancelled: the password window was closed.")
     if r.returncode:
-        raise RuntimeError("Installing Wine failed: " + (r.stderr or r.stdout).strip()[-300:])
-    return "Windows game support is installed"
+        raise RuntimeError(f"Installing {what} failed: " + (r.stderr or r.stdout).strip()[-300:] + hint)
+    return f"{what} is installed." + hint
+
+
+def add_support(log=None):
+    """Install Wine with 32-bit support (distribution packages only)."""
+    return run_root(support_script(package_kind()), log, "Windows game support")
 
 
 # ---------------------------------------------------------------- the per-game prefix
@@ -165,8 +173,9 @@ def _write(p, text):
         f.write(text + "\n")
 
 
-def attach_cd(pfx, mount_folder, label, serial, wine=None, run=subprocess.run):
-    """Make drive D: of the prefix the mounted disc, as a CD-ROM with the disc's label and serial."""
+def attach_cd(pfx, mount_folder, label, serial, wine=None, run=subprocess.run, device=None):
+    """Make drive D: of the prefix the mounted disc, as a CD-ROM with the disc's label and serial.
+    device: the CDEmu drive (/dev/srN) holding the disc; Wine then reads it like a real drive, CD music too."""
     wine = wine or find_wine()
     cd = os.path.join(os.path.dirname(pfx), "cd")
     os.makedirs(cd, exist_ok=True)
@@ -187,6 +196,8 @@ def attach_cd(pfx, mount_folder, label, serial, wine=None, run=subprocess.run):
     os.symlink(cd, d)
     if os.path.lexists(d + ":"):                      # no raw device: Wine then uses the files above
         os.remove(d + ":")
+    if device:
+        os.symlink(device, d + ":")
     mark = os.path.join(pfx, ".cdas-cdrom")
     if not os.path.exists(mark):
         _reg(wine, wine_env(pfx), run, "HKLM\\Software\\Wine\\Drives", "/v", "d:", "/t", "REG_SZ", "/d", "cdrom",

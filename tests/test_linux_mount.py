@@ -251,3 +251,70 @@ class PackagingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CdemuTests(unittest.TestCase):
+    STATUS = "Devices' status:\nDEV   LOADED     FILENAME\n0     True       /lib/G.cue\n1     False\n"
+    MAP = "Device mapping:\nDEV   SCSI CD-ROM     SCSI generic\n0     /dev/sr1        /dev/sg3\n1     /dev/sr2        /dev/sg4\n"
+
+    def test_parse(self):
+        self.assertEqual(mountplay.cdemu_parse_status(self.STATUS),
+                         [{"slot": 0, "loaded": True, "file": "/lib/G.cue"}, {"slot": 1, "loaded": False, "file": ""}])
+        self.assertEqual(mountplay.cdemu_parse_mapping(self.MAP), {0: "/dev/sr1", 1: "/dev/sr2"})
+
+    def test_music_mount_uses_cdemu_when_ready(self):
+        with tempfile.TemporaryDirectory() as d:
+            cue = make_disc(d)
+            calls = []
+
+            def run(cmd, **kw):
+                calls.append(cmd)
+                class R:
+                    returncode = 0
+                    stdout = (self.MAP if cmd[1] == "device-mapping" else
+                              "Devices' status:\nDEV LOADED FILENAME\n0 True " + cue + "\n" if cmd[1] == "status" and
+                              any(c[1] == "load" for c in calls) else "Devices' status:\n0 False\n")
+                    stderr = ""
+                return R()
+            with patch.object(hostos, "LINUX", True), patch.object(mountplay, "cdemu_ready", lambda: True), \
+                    patch.object(mountplay, "_run", run), \
+                    patch.object(hostos, "mount_point", lambda dev: "/media/u/GAME" if dev == "/dev/sr1" else None), \
+                    patch.object(hostos, "loop_mount", side_effect=AssertionError("no loop device with CDEmu")):
+                self.assertEqual(mountplay.mount(cue, music=True), "/media/u/GAME")
+                self.assertEqual(mountplay.cdemu_device(cue), "/dev/sr1")
+            self.assertIn(["cdemu", "load", "any", cue], calls)
+
+    def test_without_cdemu_music_mount_falls_back_to_the_data_track(self):
+        with tempfile.TemporaryDirectory() as d:
+            cue = make_disc(d)
+            with patch.object(hostos, "LINUX", True), patch.object(mountplay, "cdemu_ready", lambda: False), \
+                    patch.object(mountplay, "CACHE", os.path.join(d, "c")), \
+                    patch.object(hostos, "loop_images", return_value=[]), \
+                    patch.object(hostos, "loop_mount", lambda p: ("/dev/loop1", "/media/u/G")):
+                self.assertEqual(mountplay.mount(cue, music=True), "/media/u/G")
+
+
+class CdemuSupportTests(unittest.TestCase):
+    def test_debian_13_and_new_ubuntu_use_their_own_archive(self):
+        for osr in ({"ID": "debian", "VERSION_ID": "13"}, {"ID": "ubuntu", "VERSION_ID": "26.04"}):
+            s = mountplay.cdemu_support_script(osr)
+            self.assertIn("apt-get install -y cdemu-daemon cdemu-client vhba-dkms", s)
+            self.assertNotIn("ppa:", s)
+
+    def test_ubuntu_24_04_uses_the_authors_ppa(self):
+        s = mountplay.cdemu_support_script({"ID": "ubuntu", "VERSION_ID": "24.04"})
+        self.assertIn("add-apt-repository -y ppa:cdemu/ppa", s)
+
+    def test_fedora_uses_the_authors_copr(self):
+        s = mountplay.cdemu_support_script({"ID": "fedora", "VERSION_ID": "45"})
+        self.assertIn("dnf copr enable -y rok/cdemu", s)
+        self.assertIn("akmod-vhba", s)
+
+    def test_everyone_gets_drive_access_without_root(self):
+        s = mountplay.cdemu_support_script({"ID": "debian", "VERSION_ID": "13"})
+        self.assertIn('KERNEL=="vhba_ctl", SUBSYSTEM=="misc", TAG+="uaccess"', s)
+        self.assertIn("modprobe vhba", s)
+
+    def test_unknown_system(self):
+        with self.assertRaises(RuntimeError):
+            mountplay.cdemu_support_script({"ID": "gentoo"})
