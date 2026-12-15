@@ -927,7 +927,7 @@ function render(s) {
   document.getElementById('app').classList.toggle('running', !!run);
   let title, sub;
   if (run) {
-    title = {identify:'Identifying the disc…', image:'Reading the disc', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', salvage:'Copying every file', eject:'Ejecting…', finish:'Closing the game', report:'Updating reports'}[job.action] || 'Working…';
+    title = {identify:'Identifying the disc…', image:'Reading the disc', refine:'Trying the damaged sectors again', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', salvage:'Copying every file', eject:'Ejecting…', finish:'Closing the game', report:'Updating reports'}[job.action] || 'Working…';
     const mm = txt.match(/^(.*?), pass (\d) of (\d) (\d+)%/);
     if (!mm && /^data track, reading/i.test(txt)) { sub = txt; }
     else sub = mm ? `Reading the ${mm[1].toLowerCase()} · pass ${mm[2]} of ${mm[3]} · ${mm[4]}%` : (txt || 'Starting…');
@@ -1256,6 +1256,7 @@ function discBox(pkg, n, info, row) {
     ${impactHtml(info.impact)}
     <div class="acts">
       <button class="btn" onclick="goPlay('${esc(pkg)}','${n}')">▶ Mount &amp; Play</button>
+      ${info.refinable && cs.includes('original') ? `<button class="btn" onclick="toggleForm('${id}t')">💿 Read damaged parts again</button>` : ''}
       ${cs.includes('original') ? `<button class="btn" onclick="toggleForm('${id}r')">🛠 Repair</button><button class="btn" onclick="toggleForm('${id}p')">⬆ Patch</button>
       <button class="btn" onclick="doAction('extract','${esc(pkg)}','${n}',{copy:'${cs.includes('patched') ? 'patched' : cs.includes('fixed') ? 'fixed' : 'original'}'})">🗂 Copy files out</button>` : ''}
       <button class="iconbtn" onclick="logsFor('${esc(pkg)}','${n}')" title="Read the log" aria-label="Read the log"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h7"/></svg></button>
@@ -1268,6 +1269,10 @@ function discBox(pkg, n, info, row) {
       <div><label class="f" for="${id}mn">Disc #</label><input class="in" id="${id}mn" type="number" min="1" max="99" value="${n}"></div></div>
       <datalist id="pkglist">${LIB.filter(x => x.package !== pkg).map(x => `<option value="${esc(x.package)}">${esc(x.title)}</option>`).join('')}</datalist>
       <button class="btn primary" style="margin-top:10px" onclick="runMove('${esc(pkg)}','${n}','${id}')">Move disc</button>
+    </div>
+    <div class="subform" id="${id}t">
+      <b>Read the damaged parts again</b><p class="muted" style="font-size:13px;margin:4px 0 10px">${info.bad_sectors} sector(s) of this disc were never proven. Clean the disc (or put it in another drive), put it in, then press Start: only those sectors are read, and every one that now checks out goes into the saved image. Nothing that is already proven is touched.</p>
+      <button class="btn primary" onclick="doAction('refine','${esc(pkg)}','${n}',{})">Start</button>
     </div>
     <div class="subform" id="${id}r">
       <b>Repair damaged files</b><p class="muted" style="font-size:13px;margin:4px 0 10px">Point at anything that may hold the same files: a patch, another disc image, a folder, a ZIP/7z/RAR, or a download link. A file is used only if every byte the disc read cleanly matches it, and every file is virus-checked first (VirusTotal by fingerprint and <span data-lx="ClamAV">Windows Defender</span>). Torrents are never used. The result goes to <b>fixed</b>; the original is never changed.</p>

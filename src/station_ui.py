@@ -314,7 +314,7 @@ class DriveWatch(threading.Thread):
             time.sleep(2)
 
 
-DONE_TITLES = {"image": "Disc read", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
+DONE_TITLES = {"image": "Disc read", "refine": "Second try at damaged sectors", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
                "extract": "File copy"}
 
 
@@ -528,6 +528,15 @@ def run_action(d):
         if len(args) == 5:
             return False, "Add at least one place to look (a file, folder, archive, disc image, link or archive.org item)."
         return JOB.start("repair", args, meta, env={"CDAS_VT_KEY": get_secret("virustotal_key")})
+    if a == "refine":
+        if not (pkg and disc.isdigit()):
+            return False, "Choose a disc first."
+        c = cfg()
+        args = ["refine", "--package", pkg, "--disc", disc, "--plan", d.get("plan") or c.get("read_plan", "deep"),
+                "--budget", str(int(c.get("reread_minutes", 90)))]
+        if c.get("eject_after", True):
+            args.append("--eject")
+        return JOB.start("refine", args, meta)
     if a == "patch":
         if not (pkg and disc.isdigit() and str(d.get("patch", "")).strip()):
             return False, "Choose the patch file or folder."
@@ -647,6 +656,9 @@ def disc_info(pkg, disc):
         out["impact"] = r.get("impact")
         out["recovered"] = len(r.get("recovered", []))
         out["unrecovered"] = [x["lba"] for x in r.get("unrecovered", [])][:2000]
+        out["bad_sectors"] = r.get("bad_sectors", 0)
+        out["refinable"] = bool(str(r.get("engine", "")).startswith("deep") and r.get("bad_sectors")
+                                and (r.get("tracks") or [{}])[0].get("bad_count"))
         out["redump"] = {"game": r.get("redump_game"), "tracks": r.get("redump_tracks"), "exact": r.get("redump_exact")}
         out["seconds"] = r.get("seconds")
     except (OSError, ValueError):
