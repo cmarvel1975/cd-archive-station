@@ -212,6 +212,43 @@ def choose_drive(saved, cds, kind_of, ready_of):
     return cds[0], False
 
 
+class Bounded:
+    """Asks a drive something in a helper thread and waits at most `seconds`. A question the drive never
+    answers (a wedged USB drive holds the call inside Windows for hours) keeps that drive busy: later
+    questions for it return None at once instead of piling up one more stuck thread every poll."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.busy = {}     # key -> (thread, started)
+
+    def call(self, key, fn, seconds):
+        with self.lock:
+            old = self.busy.get(key)
+            if old and old[0].is_alive():
+                return None
+            box = {}
+
+            def run():
+                try:
+                    box["v"] = fn()
+                except Exception:
+                    pass
+            t = threading.Thread(target=run, daemon=True)
+            self.busy[key] = (t, time.time())
+            t.start()
+        t.join(seconds)
+        return box.get("v")
+
+    def stuck_for(self, key):
+        """Seconds the drive has been sitting on an unanswered question (0 when it is not)."""
+        with self.lock:
+            old = self.busy.get(key)
+        return time.time() - old[1] if old and old[0].is_alive() else 0
+
+
+STUCK_AFTER_S = 30     # a question unanswered this long: tell the owner to replug the drive
+
+
 class DriveWatch(threading.Thread):
     daemon = True
 
@@ -221,6 +258,7 @@ class DriveWatch(threading.Thread):
                       "insert": 0}
         self.inserts = InsertTracker()
         self.kinds = {}
+        self.ask = Bounded()
 
     def kind_of(self, letter):
         """ "real" or "virtual" from the drive's own name (SCSI INQUIRY), asked once per letter; None while
@@ -229,27 +267,18 @@ class DriveWatch(threading.Thread):
             return self.kinds[letter]
         if JOB.running() or movie_busy():
             return None
-        res = {}
 
         def ask():
-            try:
-                import scsi
-                with scsi.Drive(letter) as d:
-                    res["v"] = "virtual" if is_virtual_inquiry(d.inquiry()) else "real"
-            except Exception:
-                pass
-        t = threading.Thread(target=ask, daemon=True)
-        t.start()
-        t.join(5)
-        if "v" in res:
-            self.kinds[letter] = res["v"]
-        return res.get("v")
+            import scsi
+            with scsi.Drive(letter) as d:
+                return "virtual" if is_virtual_inquiry(d.inquiry()) else "real"
+        v = self.ask.call(letter, ask, 5)
+        if v:
+            self.kinds[letter] = v
+        return v
 
     def quick_ready(self, letter):
-        res = {}
-        t = threading.Thread(target=lambda: res.update(self.probe(letter)), daemon=True)
-        t.start()
-        t.join(3)
+        res = self.ask.call(letter, lambda: self.probe(letter), 3) or {}
         return bool(res.get("ready"))
 
     @staticmethod
@@ -301,11 +330,10 @@ class DriveWatch(threading.Thread):
             if keep and c.get("drive", "") != letter:
                 c["drive"] = letter
                 save_cfg(c)
-            res = {}
-            t = threading.Thread(target=lambda: res.update(self.probe(letter)), daemon=True)
-            t.start()
-            t.join(8)                                   # a struggling drive can hang this call
+            res = self.ask.call(letter, lambda: self.probe(letter), 8)   # a struggling drive can hang this call
             st = res or {"ready": False, "label": "", "fs": "", "serial": "", "size": 0, "busy": True}
+            if not res and self.ask.stuck_for(letter) >= STUCK_AFTER_S and not JOB.running() and not movie_busy():
+                st["stuck"] = True
             if not st.get("ready") and not st.get("busy") and not JOB.running() and not movie_busy():
                 try:   # ask the drive why: an open tray looks the same as an empty one to Windows
                     import scsi

@@ -933,7 +933,7 @@ function render(s) {
   const nodrive = !run && d.scanned && !(d.drives || []).length;     // no CD/DVD drive plugged in at all
   $('#dname').textContent = nodrive ? 'No disc drive' : (d.letter || '?').replace('/dev/', '') + ' drive';
   $('#ddot').className = 'dot ' + (run ? 'busy' : d.ready ? 'ok' : d.busy ? 'warn' : '');
-  $('#dsub').innerHTML = run ? 'Busy: ' + esc(job.action) : d.ready ? `<b style="color:var(--text)">${esc(d.label || 'Untitled disc')}</b> · ${fmtB(d.size)}` : d.busy ? 'Drive is slow to answer' : nodrive ? 'Plug one in to read discs' : d.tray === 'open' ? 'Tray is open' : 'No disc';
+  $('#dsub').innerHTML = run ? 'Busy: ' + esc(job.action) : d.ready ? `<b style="color:var(--text)">${esc(d.label || 'Untitled disc')}</b> · ${fmtB(d.size)}` : d.stuck ? 'Drive stopped answering: unplug it and plug it back in' : d.busy ? 'Drive is slow to answer' : nodrive ? 'Plug one in to read discs' : d.tray === 'open' ? 'Tray is open' : 'No disc';
   $('#disk').textContent = s.disk ? `Archive disk: ${fmtB(s.disk.free)} free of ${fmtB(s.disk.total)}` : '';
   // buttons
   ['#b-image','#b-ident','#b-salv','#b-eject','#b-finish'].forEach(b => $(b).disabled = run || (nodrive && b !== '#b-finish'));
