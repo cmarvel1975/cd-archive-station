@@ -10,3 +10,5 @@ src/app.lock
 src/redump/
 src/tools/
 src/updates/
+src/network.json
+src/share_state.json
