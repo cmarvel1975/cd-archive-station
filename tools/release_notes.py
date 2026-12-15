@@ -11,4 +11,6 @@ print(body + "\n\n### Install or update\n"
       f"If the MSI can't be used, run the fallback installer instead:\n\n"
       "```powershell\n"
       f"powershell -ExecutionPolicy Bypass -File .\\Install-CDArchiveStation-{version}.ps1\n"
-      "```\n\nAlready installed? **Settings → Updates → Check for updates** in the app does this for you.")
+      "```\n\n"
+      f"**Linux:** Ubuntu/Debian `sudo apt install ./cd-archive-station_{version}_all.deb`, "
+      f"Fedora `sudo dnf install ./cd-archive-station-{version}-1.noarch.rpm`.\n\nAlready installed? **Settings → Updates → Check for updates** in the app does this for you.")

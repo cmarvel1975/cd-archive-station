@@ -60,6 +60,8 @@ def vt_reply(stats):
 
 class VirusCheckTests(unittest.TestCase):
     def setUp(self):
+        p = patch.object(safety, "circl_lookup", lambda h: {"known": False})   # no network in tests
+        p.start(); self.addCleanup(p.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.f = os.path.join(self.tmp.name, "GAME.DAT")
         open(self.f, "wb").write(GAME)

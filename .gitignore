@@ -3,3 +3,12 @@ __pycache__/
 *.b64
 *.tgz
 dist/
+src/config.json
+src/known_discs.json
+src/ui.port
+src/app.lock
+src/redump/
+src/tools/
+src/updates/
+src/network.json
+src/share_state.json

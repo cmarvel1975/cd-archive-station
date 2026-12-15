@@ -5,6 +5,40 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.8.0] - 2026-12-14
+
+### Added
+- **Linux (Ubuntu 24.04/26.04, Fedora 45):** `.deb` and `.rpm` packages (`tools/build_linux.py`) with every dependency declared: python3, udisks2, pkexec/polkit, xdg-utils, notify-send, zenity, secret-tool, eject, systemd; recommended: a browser, 7-Zip, DOSBox, FFmpeg, ClamAV (+ signature updates), Wine. The app talks to the drive through SG_IO (`/dev/sr0`), keeps settings in `~/.config/cd-archive-station`, mounts images with udisks, scans downloads with ClamAV, keeps secrets in the desktop keyring, runs Windows setup programs with Wine, and gets redumper's official Linux build (pinned SHA-256) when a redumper read needs it. Disc serials match the ones Windows shows. The in-app updater installs the new package with pkexec.
+- `tools/linux_smoke_test.sh`: installs a package in a fresh container and checks every feature that runs without a disc drive, then the whole test suite.
+- **Sharing downloads in segments:** guests get Start, Pause, Stop, Restart and Save buttons with a live progress bar, speed and time left. Downloads go on after a pause, a dropped connection, a reload or a closed tab (8 MiB segments, three at once, kept every MiB in the browser's own storage); ZIP64 for copies over 4 GB. The owner's Sharing page shows each guest's progress.
+- Progress bars for helper-program downloads and app updates.
+- **Add a downloaded game takes any common image:** CUE/BIN (one BIN or one per track, 2048- or 2352-byte sectors, WAV/MP3/OGG/FLAC audio tracks), ISO, CloneCD (CCD/IMG/SUB), Alcohol 120% (MDS/MDF), Nero (NRG), ECM, MAME CHD (chdman: mame-tools on Linux, taken from MAME's official release on Windows), a BIN or IMG with no CUE, or a ZIP/7z/RAR holding one. Each becomes the library's own redump-style image (one BIN per track with its INDEX 00 pregap, or ISO for a one-track data disc) with its own hash list, and is checked: **Verified** when every track is bit-identical to a redump.org entry (which also names the game and disc), **Has errors** when a data sector fails its error check or the download's own hash list (.hashes.txt, .sfv, .md5) doesn't match, otherwise **Added, not in redump**. A progress bar follows the conversion.
+- **Network page: your friends' libraries, station to station.** Add a friend once with their share link and invite code (the code is kept encrypted). **Search** every friend's library at once (sortable results, double-click to download), **browse** one friend's whole library, and queue discs. **Transfers** shows each download with a segment bar (what has arrived, what is coming in), speed and time left, with Start, Pause, Stop, Restart, move up/down and Remove; a set number run at once and the rest wait their turn, also across a restart of the app. Finished downloads are CRC-tested and filed in your library (disc images checked against redump.org). Your side: a few **upload slots** (you choose how many) with a first-come queue that friends can see, **trusted friends** whose downloads start without asking you, and an **Uploads** list.
+
+### Fixed
+- Imported games showed "Saved with errors" in the Library even when nothing was wrong.
+- Linux: sharing kept its state next to the program in /opt, where it can't write; it now lives in ~/.config/cd-archive-station.
+- Helper downloads (redumper, FFmpeg, 7-Zip, DOSBox, cloudflared, chdman) gave up after one dropped or stalled connection. They now try again twice, a few seconds apart; a missing file still fails at once.
+
+## [0.7.17] - 2026-12-14
+
+### Changed
+- **Station page redesign.** Nothing moves or rescales while a read runs: every live line (phase, title, status, chips, figures) has a fixed height, and the page only rescales when the window changes. Before, a longer status line made the whole page zoom out and back in. A live **Activity** panel fills the space under the disc. The four figures have clearer labels, plus a progress bar and "% proven so far". **How it works** folds away. Chips that don't fit are left out whole, not cut off.
+- **Time left** is a range based on the recent pace ("15–25 min"), or "by 5:57 PM at the latest" while a time limit is running. It used to divide the rest of the disc by the average speed since the start, which gave figures like "59 hours". A **Last good read N s ago** chip shows when the drive is stuck on damage.
+- **Repair rounds spend time where data comes back.** Sectors that already returned partial data go first, then the edges of each damaged zone. A zone where 12 sectors in a row fail every try, with nothing recovered, is given up, and later rounds only sample it (1 in 64). The rounds stop after two rounds that recover nothing. On a simulated disc with a 2,000-sector dead band plus 20 weak spots, all weak spots are now recovered. Before, the whole time limit went into the dead band.
+
+### Added
+- **Damage map in GNU ddrescue format** (`<disc>.mapfile`, 2048-byte sectors) next to each image. A second drive, or `ddrescue -b2048`, can finish just the missing sectors.
+- **Keeps the PC awake** during disc reads and repairs (Windows drops this when the job ends).
+- **Done notice:** a Windows notification when a read or repair ends, and the window title shows ✓ Done / ⚠ Error until you look.
+- **Known-file check:** each downloaded replacement is looked up by fingerprint in CIRCL hashlookup (free, no key; includes NIST's software library). A match is noted in the verdict; it never overrides Defender or VirusTotal.
+
+### Fixed
+- Deleting a game from the Library no longer empties every other column of INVENTORY.csv (the file was opened for writing before it was read back), which broke the Library page with "Failed to fetch". The Library also loads when that file lacks a title column.
+- Identify no longer names a home-made one-track CD-R after a redump.org game that only happens to have the same size: the game's name must also appear on the disc (label, folders, programs).
+- **Defender verdict:** MpCmdRun exits with 2 both for "threat found" and for "the scan failed". A failed scan is no longer reported as a threat (checked on DigiDesktop: a missing file gives exit 2).
+- **archive.org downloads:** a file whose listed size differs from the damaged file is skipped, since it cannot be the same file.
+
 ## [0.7.16] - 2026-12-14
 
 ### Fixed

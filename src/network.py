@@ -1,0 +1,669 @@
+"""Friends' libraries, station to station: browse and search the libraries your friends share with you, queue
+discs, and download them straight from their PC into your own library (like the file-sharing apps of
+the Napster / eMule days, but only between people who invited each other).
+
+How it fits together
+* A friend shares their library (share.py: a private Cloudflare link and an invite code they made for you).
+  You add that link and code here once. The code is kept like other secrets (DPAPI on Windows, the
+  desktop keyring on Linux); the friend list in network.json never holds it.
+* This station signs in to theirs exactly like the browser guest page does, reads their library, and asks
+  for discs. Nothing moves until they approve (or they marked you as a trusted friend, which approves at once).
+* A download is one ZIP per disc, fetched in segments with Range requests, three at a time, into
+  <library>/incoming/<id>.zip.part. Pause keeps every finished piece (also across a restart of the app),
+  Start goes on from there, Stop throws the partial file away, Restart starts over.
+* A finished ZIP is CRC-tested, unpacked, and filed: a disc image goes through importer.py (the library's
+  own BIN/CUE or ISO, checked against redump.org), other copies go into their copy folder.
+* Uploads are limited to a few at once by the sharing side; the others wait in a queue and see their place.
+"""
+import http.client
+import json
+import os
+import re
+import secrets
+import shutil
+import threading
+import time
+import urllib.parse
+import zipfile
+
+SEGMENT = 8 << 20
+LANES = 3
+REFRESH_S = 120
+STATES_RUNNING = ("requesting", "waiting", "queued_there", "downloading", "checking", "filing")
+
+
+def clean_url(u):
+    """A friend's share link: https only (http just for this PC, for tests). Returns scheme://host[:port]."""
+    u = str(u or "").strip()
+    m = re.match(r"^(https?)://([A-Za-z0-9.-]+)(?::(\d{1,5}))?/?(?:\?.*)?$", u)
+    if not m:
+        raise ValueError("That doesn't look like a share link (it starts with https://).")
+    scheme, host, port = m.group(1).lower(), m.group(2).lower(), m.group(3)
+    if scheme == "http" and host not in ("127.0.0.1", "localhost"):
+        raise ValueError("Share links start with https://.")
+    return f"{scheme}://{host}" + (f":{port}" if port else "")
+
+
+def merge(ranges, a, b):
+    """Add [a, b] (inclusive) to sorted, merged ranges."""
+    out = []
+    for x, y in sorted(ranges + [[a, b]]):
+        if out and x <= out[-1][1] + 1:
+            out[-1][1] = max(out[-1][1], y)
+        else:
+            out.append([x, y])
+    return out
+
+
+def have(ranges):
+    return sum(b - a + 1 for a, b in ranges)
+
+
+def missing(ranges, total, seg=SEGMENT):
+    """Byte ranges still to fetch, cut into segments."""
+    out, pos = [], 0
+    for a, b in sorted(ranges) + [[total, total]]:
+        while pos < a:
+            e = min(a, pos + seg) - 1
+            out.append((pos, e))
+            pos = e + 1
+        pos = max(pos, b + 1)
+    return out
+
+
+class FriendError(Exception):
+    pass
+
+
+class Client:
+    """Talks to a friend's sharing page the way the browser guest page does."""
+
+    def __init__(self, url, code, timeout=30):
+        self.url, self.code, self.timeout = clean_url(url), code, timeout
+        p = urllib.parse.urlsplit(self.url)
+        self.https, self.host, self.port = p.scheme == "https", p.hostname, p.port
+        self.sid = None
+
+    def _conn(self, timeout=None):
+        cls = http.client.HTTPSConnection if self.https else http.client.HTTPConnection
+        return cls(self.host, self.port, timeout=timeout or self.timeout)
+
+    def _req(self, method, path, body=None, headers=None, stream=False, retry=True):
+        h = {"Host": self.host, "User-Agent": "CDArchiveStation-network"}
+        if self.sid:
+            h["Cookie"] = f"cdas_s={self.sid}"
+        h.update(headers or {})
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            h["Content-Type"] = "application/json"
+        c = self._conn()
+        try:
+            c.request(method, path, body=data, headers=h)
+            r = c.getresponse()
+        except (OSError, http.client.HTTPException) as e:
+            c.close()
+            raise FriendError(f"can't reach their station ({e.__class__.__name__}): is their sharing on?") from e
+        if r.status == 401 and retry and path != "/api/login":
+            r.read()
+            c.close()
+            self.login()
+            return self._req(method, path, body, headers, stream, retry=False)
+        if stream:
+            return r, c
+        try:
+            raw = r.read()
+        finally:
+            c.close()
+        try:
+            js = json.loads(raw or b"null")
+        except ValueError:
+            js = None
+        return r.status, dict(r.getheaders()), js
+
+    def login(self):
+        self.sid = None
+        st, hdr, js = self._req("POST", "/api/login", {"code": self.code})
+        if st != 200:
+            raise FriendError((js or {}).get("error") or f"sign-in refused ({st})")
+        m = re.search(r"cdas_s=([A-Za-z0-9_\-]+)", hdr.get("Set-Cookie", ""))
+        if not m:
+            raise FriendError("their station didn't start a session")
+        self.sid = m.group(1)
+
+    def get(self, path):
+        st, _, js = self._req("GET", path)
+        if st != 200:
+            raise FriendError((js or {}).get("error") if isinstance(js, dict) else f"error {st}")
+        return js
+
+    def me(self):
+        return self.get("/api/me")
+
+    def library(self):
+        return self.get("/api/library")
+
+    def requests(self):
+        return self.get("/api/requests")
+
+    def ask(self, package, disc, copy, note=""):
+        st, _, js = self._req("POST", "/api/request", {"package": package, "disc": str(disc), "copy": copy, "note": note})
+        if st != 200 or not (js or {}).get("ok"):
+            raise FriendError((js or {}).get("error") or f"request refused ({st})")
+        return js
+
+    def open_range(self, rid, a, b):
+        r, c = self._req("GET", f"/dl/{rid}", headers={"Range": f"bytes={a}-{b}"}, stream=True)
+        return r, c
+
+
+class Network:
+    """Friend list, library cache, search and the download queue. Persistent state in network.json."""
+
+    def __init__(self, state_path, library_root, file_download, get_secret, set_secret, log=None, segment=SEGMENT,
+                 have_local=None):
+        self.state_path = state_path
+        self.library_root = library_root        # callable -> library folder (incoming/ goes there)
+        self.file_download = file_download      # callable(transfer, unpacked_folder) -> {"status", "dest", "notes"}
+        self.get_secret, self.set_secret = get_secret, set_secret
+        self.log = log or (lambda m: None)
+        self.segment = segment
+        self.have_local = have_local or (lambda package, disc, copy: False)   # already in my library?
+        self.lock = threading.RLock()
+        self.state = {"friends": [], "transfers": [], "max_active": 2}
+        try:
+            with open(state_path, encoding="utf-8") as f:
+                self.state.update(json.load(f))
+        except (OSError, ValueError):
+            pass
+        for t in self.state["transfers"]:                   # anything that was running when the app closed
+            if t["state"] in STATES_RUNNING:
+                t["state"], t["message"] = "queued", "picks up where it stopped"
+            t["speed"] = 0
+        self.cache = {}                                     # friend id -> {online, ping, library, error, checked}
+        self.clients = {}
+        self.workers = {}                                   # transfer id -> thread
+        self.flags = {}                                     # transfer id -> "pause" | "stop" | "restart"
+        self._stop = threading.Event()
+        self._thread = None
+
+    # ------------------------------------------------------------------ state
+    def save(self):
+        with self.lock:
+            tmp = self.state_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.state, f, indent=1)
+            os.replace(tmp, self.state_path)
+
+    def friend(self, fid):
+        return next((f for f in self.state["friends"] if f["id"] == fid), None)
+
+    def transfer(self, tid):
+        return next((t for t in self.state["transfers"] if t["id"] == tid), None)
+
+    def client(self, fid):
+        f = self.friend(fid)
+        if not f:
+            raise FriendError("that friend was removed")
+        c = self.clients.get(fid)
+        if not c or c.url != f["url"]:
+            c = self.clients[fid] = Client(f["url"], self.get_secret("friend_" + fid))
+        return c
+
+    # ------------------------------------------------------------------ friends
+    def add_friend(self, url, code, name=""):
+        url = clean_url(url)
+        code = re.sub(r"[^A-Za-z0-9-]", "", str(code or "")).upper()[:40]
+        if len(code.replace("-", "")) < 8:
+            raise ValueError("Type the invite code your friend sent with the link.")
+        c = Client(url, code)
+        c.login()                                          # proves link + code before anything is saved
+        me = c.me()
+        fid = secrets.token_hex(6)
+        f = {"id": fid, "name": re.sub(r"[\x00-\x1f<>]", "", str(name or "")).strip()[:60] or me.get("station") or url.split("//")[1].split(".")[0],
+             "url": url, "added": time.time()}
+        self.set_secret("friend_" + fid, code)
+        with self.lock:
+            same = next((x for x in self.state["friends"] if x["url"] == url), None)
+            if same:                                       # a new code for a friend already listed
+                self.set_secret("friend_" + same["id"], code)
+                self.clients.pop(same["id"], None)
+                self.set_secret("friend_" + fid, "")
+                f = same
+            else:
+                self.state["friends"].append(f)
+            self.save()
+        self.clients[f["id"]] = c
+        self.log(f"added friend {f['name']} ({url})")
+        self.refresh(f["id"])
+        return f
+
+    def update_friend(self, fid, url=None, code=None, name=None):
+        f = self.friend(fid)
+        if not f:
+            raise ValueError("no such friend")
+        if url:
+            f["url"] = clean_url(url)
+        if code:
+            self.set_secret("friend_" + fid, re.sub(r"[^A-Za-z0-9-]", "", str(code)).upper()[:40])
+        if name:
+            f["name"] = re.sub(r"[\x00-\x1f<>]", "", str(name)).strip()[:60] or f["name"]
+        self.clients.pop(fid, None)
+        self.save()
+        self.refresh(fid)
+        return f
+
+    def remove_friend(self, fid):
+        with self.lock:
+            f = self.friend(fid)
+            if not f:
+                return False
+            for t in self.state["transfers"]:
+                if t["friend"] == fid and t["state"] not in ("done", "error", "stopped"):
+                    self.flags[t["id"]] = "stop"
+            self.state["friends"] = [x for x in self.state["friends"] if x["id"] != fid]
+            self.save()
+        self.set_secret("friend_" + fid, "")
+        self.cache.pop(fid, None)
+        self.clients.pop(fid, None)
+        self.log(f"removed friend {f['name']}")
+        return True
+
+    def refresh(self, fid=None):
+        for f in list(self.state["friends"]):
+            if fid and f["id"] != fid:
+                continue
+            t0 = time.time()
+            try:
+                c = self.client(f["id"])
+                me = c.me()
+                if not me.get("signed_in"):
+                    c.login()
+                    me = c.me()
+                lib = c.library()
+                self.cache[f["id"]] = {"online": True, "ping": round((time.time() - t0) * 1000 / 3), "library": lib,
+                                       "station": me.get("station", ""), "version": me.get("version", ""),
+                                       "slots": me.get("slots"), "error": "", "checked": time.time()}
+                f["last_seen"] = time.time()
+            except FriendError as e:
+                old = self.cache.get(f["id"], {})
+                self.cache[f["id"]] = {"online": False, "ping": None, "library": old.get("library", []),
+                                       "error": str(e), "checked": time.time()}
+
+    # ------------------------------------------------------------------ search
+    def search(self, q="", friend=None, verified_only=False):
+        words = [w for w in re.split(r"\s+", str(q or "").lower()) if w]
+        out = []
+        for f in self.state["friends"]:
+            if friend and f["id"] != friend:
+                continue
+            c = self.cache.get(f["id"], {})
+            for p in c.get("library", []):
+                hay = (p.get("title", "") + " " + p.get("package", "")).lower()
+                if words and not all(w in hay for w in words):
+                    continue
+                for d in p.get("discs", []):
+                    if verified_only and d.get("status") not in ("VERIFIED", "PROTECTED", "REPAIRED"):
+                        continue
+                    for cp in d.get("copies", []):
+                        out.append({"friend": f["id"], "friend_name": f["name"], "online": c.get("online", False),
+                                    "ping": c.get("ping"), "package": p["package"], "title": p.get("title") or p["package"],
+                                    "kind": p.get("kind", "game"), "disc": d["disc"], "copy": cp,
+                                    "size": (d.get("sizes") or {}).get(cp, 0), "status": d.get("status"),
+                                    "redump": d.get("redump") or "", "have": self.in_queue(f["id"], p["package"], d["disc"], cp)})
+        out.sort(key=lambda r: (r["title"].lower(), int(r["disc"]), r["copy"], not r["online"]))
+        return out
+
+    def in_queue(self, fid, package, disc, copy):
+        t = next((t for t in self.state["transfers"] if t["friend"] == fid and t["package"] == package
+                  and str(t["disc"]) == str(disc) and t["copy"] == copy and t["state"] not in ("stopped", "error")), None)
+        return t["state"] if t else ""
+
+    # ------------------------------------------------------------------ queue
+    def add_download(self, fid, package, disc, copy):
+        f = self.friend(fid)
+        if not f:
+            raise ValueError("no such friend")
+        hit = next((r for r in self.search(friend=fid) if r["package"] == package and str(r["disc"]) == str(disc)
+                    and r["copy"] == copy), None)
+        if not hit:
+            raise ValueError("That disc isn't in their shared library (any more).")
+        if self.have_local(package, int(disc), copy):
+            raise ValueError(f"{hit['title']} disc {disc} is already in your library.")
+        with self.lock:
+            dup = next((t for t in self.state["transfers"] if t["friend"] == fid and t["package"] == package
+                        and str(t["disc"]) == str(disc) and t["copy"] == copy and t["state"] not in ("stopped", "error", "done")), None)
+            if dup:
+                return dup
+            t = {"id": secrets.token_hex(6), "friend": fid, "friend_name": f["name"], "package": package,
+                 "title": hit["title"], "kind": hit["kind"], "disc": int(disc), "copy": copy, "size": hit["size"],
+                 "total": 0, "done": [], "etag": "", "rid": "", "state": "queued", "message": "", "speed": 0,
+                 "added": time.time(), "order": max([x.get("order", 0) for x in self.state["transfers"]] + [0]) + 1,
+                 "result": None}
+            self.state["transfers"].append(t)
+            self.save()
+        self.log(f"queued {t['title']} disc {disc} ({copy}) from {f['name']}")
+        return t
+
+    def action(self, tid, what):
+        with self.lock:
+            t = self.transfer(tid)
+            if not t:
+                raise ValueError("no such download")
+            running = tid in self.workers and self.workers[tid].is_alive()
+            if what == "pause":
+                if running:
+                    self.flags[tid] = "pause"
+                elif t["state"] == "queued":
+                    t["state"] = "paused"
+            elif what == "start":
+                if t["state"] in ("paused", "error", "stopped", "denied", "expired"):
+                    if t["state"] in ("stopped",):
+                        t["done"] = []
+                    t["state"], t["message"], t["retry_at"] = "queued", "", 0
+            elif what in ("stop", "restart"):
+                if running:
+                    self.flags[tid] = what
+                else:
+                    self._discard(t)
+                    t["state"] = "queued" if what == "restart" else "stopped"
+                    t["message"] = ""
+            elif what == "remove":
+                if running:
+                    self.flags[tid] = "stop"
+                else:
+                    self._discard(t)
+                self.state["transfers"] = [x for x in self.state["transfers"] if x["id"] != tid]
+            elif what in ("up", "down"):
+                q = sorted(self.state["transfers"], key=lambda x: x.get("order", 0))
+                i = q.index(t)
+                j = i - 1 if what == "up" else i + 1
+                if 0 <= j < len(q):
+                    q[i]["order"], q[j]["order"] = q[j].get("order", 0), q[i].get("order", 0)
+            else:
+                raise ValueError("unknown action")
+            self.save()
+        return True
+
+    def clear_finished(self):
+        with self.lock:
+            self.state["transfers"] = [t for t in self.state["transfers"] if t["state"] not in ("done", "stopped")]
+            self.save()
+
+    def part_path(self, t):
+        return os.path.join(self.library_root(), "incoming", t["id"] + ".zip.part")
+
+    def _discard(self, t):
+        for p in (self.part_path(t), self.part_path(t)[:-9] + ".unpack"):
+            if os.path.isdir(p):
+                shutil.rmtree(p, ignore_errors=True)
+            elif os.path.exists(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+        t.update(done=[], total=0, etag="", speed=0)
+
+    # ------------------------------------------------------------------ engine
+    def start(self):
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def stop_all(self):
+        self._stop.set()
+        for tid in list(self.workers):
+            self.flags[tid] = "pause"
+
+    def _loop(self):
+        last_refresh = 0
+        while not self._stop.is_set():
+            try:
+                if time.time() - last_refresh > REFRESH_S and self.state["friends"]:
+                    last_refresh = time.time()
+                    threading.Thread(target=self.refresh, daemon=True).start()
+                self.tick()
+            except Exception as e:                          # noqa: BLE001  the queue must keep running
+                self.log(f"download queue: {e}")
+            self._stop.wait(1)
+
+    def tick(self):
+        with self.lock:
+            for tid in [k for k, w in self.workers.items() if not w.is_alive()]:
+                self.workers.pop(tid, None)
+            room = int(self.state.get("max_active", 2)) - len(self.workers)
+            for t in sorted(self.state["transfers"], key=lambda x: x.get("order", 0)):
+                if room <= 0:
+                    break
+                if t["state"] == "queued" and t["id"] not in self.workers and self.friend(t["friend"]) \
+                        and t.get("retry_at", 0) <= time.time():
+                    self.flags.pop(t["id"], None)
+                    w = threading.Thread(target=self._run, args=(t,), daemon=True)
+                    self.workers[t["id"]] = w
+                    t["state"] = "requesting"
+                    w.start()
+                    room -= 1
+
+    def _set(self, t, state, message=""):
+        with self.lock:
+            t["state"], t["message"] = state, message
+            self.save()
+
+    def _flag(self, t):
+        return self.flags.get(t["id"])
+
+    def _run(self, t):
+        try:
+            self._work(t)
+        except FriendError as e:
+            with self.lock:
+                t["retry_at"] = time.time() + 30
+            self._set(t, "queued" if not self._flag(t) else "paused", f"{e}; trying again soon")
+        except Exception as e:                              # noqa: BLE001  shown on the row
+            self._set(t, "error", str(e))
+        finally:
+            t["speed"] = 0
+            fl = self.flags.pop(t["id"], None)
+            with self.lock:
+                if fl == "stop":
+                    self._discard(t)
+                    t["state"], t["message"] = "stopped", ""
+                elif fl == "restart":
+                    self._discard(t)
+                    t["state"], t["message"] = "queued", "starting over"
+                elif fl == "pause" and t["state"] not in ("done", "error"):
+                    t["state"], t["message"] = "paused", ""
+                if any(x["id"] == t["id"] for x in self.state["transfers"]):
+                    self.save()
+
+    def _work(self, t):
+        c = self.client(t["friend"])
+        # 1. ask (or find the request we made before)
+        if not t["rid"]:
+            self._set(t, "requesting", "asking your friend's station")
+            c.ask(t["package"], t["disc"], t["copy"], note="from CD Archive Station")
+            reqs = c.requests()
+            mine = next((r for r in reqs if r["title"] == t["title"] and str(r["disc"]) == str(t["disc"]) and r["copy"] == t["copy"]
+                         and r["status"] in ("pending", "approved")), None)
+            if not mine:
+                raise FriendError("their station didn't take the request")
+            t["rid"] = mine["id"]
+            self.save()
+        # 2. wait for approval and the prepared ZIP
+        while True:
+            if self._flag(t):
+                return
+            r = next((x for x in c.requests() if x["id"] == t["rid"]), None)
+            if not r or r["status"] in ("expired", "revoked"):
+                t["rid"] = ""
+                raise FriendError("the approval ran out; asking again")
+            if r["status"] == "denied":
+                self._set(t, "denied", "your friend said no to this one")
+                return
+            if r["status"] == "pending":
+                self._set(t, "waiting", "waiting for your friend to approve it")
+            elif not r.get("ready"):
+                pct = r.get("preparing")
+                self._set(t, "waiting", "your friend's station is getting it ready" + (f" ({pct * 100:.0f}%)" if pct else ""))
+            else:
+                if t["etag"] and r.get("etag") and r["etag"] != t["etag"]:
+                    self._discard(t)                         # their copy changed: the old pieces don't fit
+                    t["message"] = "their copy changed, starting over"
+                t["total"], t["etag"] = r["download_size"], r.get("etag", "")
+                break
+            for _ in range(10):
+                if self._flag(t):
+                    return
+                time.sleep(0.5)
+        # 3. segments
+        part = self.part_path(t)
+        os.makedirs(os.path.dirname(part), exist_ok=True)
+        if not os.path.exists(part) or os.path.getsize(part) != t["total"]:
+            if os.path.exists(part) and t["done"]:
+                t["done"] = []
+            with open(part, "ab") as f:
+                f.truncate(t["total"])
+        self._set(t, "downloading", "")
+        todo = missing(t["done"], t["total"], self.segment)
+        lock = threading.Lock()
+        errors, rate = [], [time.time(), 0]
+
+        def lane():
+            with open(part, "r+b") as fo:
+                while not self._flag(t) and not errors:
+                    with lock:
+                        if not todo:
+                            return
+                        a, b = todo.pop(0)
+                    try:
+                        self._fetch(c, t, fo, a, b, rate)
+                    except FriendError as e:
+                        with lock:
+                            todo.insert(0, (a, b))
+                            errors.append(e)
+                    except _Busy as e:
+                        with lock:
+                            todo.insert(0, (a, b))
+                        self._set(t, "queued_there", str(e))
+                        for _ in range(20):
+                            if self._flag(t):
+                                return
+                            time.sleep(0.5)
+                        self._set(t, "downloading", "")
+        lanes = [threading.Thread(target=lane, daemon=True) for _ in range(LANES)]
+        for x in lanes:
+            x.start()
+        while any(x.is_alive() for x in lanes):
+            time.sleep(0.5)
+            with self.lock:
+                dt = time.time() - rate[0]
+                if dt >= 2:                                 # smoothed, so a slow piece doesn't read as a stall
+                    t["speed"] = int(rate[1] / dt) if not t.get("speed") else int(0.6 * t["speed"] + 0.4 * rate[1] / dt)
+                    rate[0], rate[1] = time.time(), 0
+                    self.save()
+        if self._flag(t):
+            return
+        if errors:
+            raise errors[0]
+        if have(t["done"]) < t["total"]:
+            raise FriendError("some pieces are still missing")
+        # 4. check, unpack, file
+        self._set(t, "checking", "testing every file in the download (CRC-32)")
+        dest = part[:-9] + ".unpack"
+        shutil.rmtree(dest, ignore_errors=True)
+        with zipfile.ZipFile(part) as z:
+            bad = z.testzip()
+            if bad:
+                self._discard(t)
+                raise ValueError(f"{bad} arrived damaged; press Start to download it again")
+            real = os.path.realpath(dest)
+            for m in z.infolist():
+                target = os.path.realpath(os.path.join(dest, m.filename))
+                if not target.startswith(real + os.sep):
+                    raise ValueError("the download holds a file outside its folder; not unpacked")
+            z.extractall(dest)
+        self._set(t, "filing", "adding it to your library")
+        res = self.file_download(t, dest)
+        shutil.rmtree(dest, ignore_errors=True)
+        os.remove(part)
+        with self.lock:
+            t["result"] = res
+            t["finished"] = time.time()
+            t["state"], t["message"] = "done", res.get("message", "")
+            self.save()
+        self.log(f"downloaded {t['title']} disc {t['disc']} ({t['copy']}) from {t['friend_name']}: {res.get('status', '')}")
+
+    def _fetch(self, c, t, fo, a, b, rate):
+        r, conn = c.open_range(t["rid"], a, b)
+        try:
+            if r.status == 503:
+                body = r.read(2000)
+                try:
+                    js = json.loads(body)
+                except ValueError:
+                    js = {}
+                pos = js.get("queue")
+                raise _Busy(f"waiting for a free upload slot at your friend's (place {pos} in the queue)" if pos
+                            else "your friend's station is getting it ready")
+            if r.status != 206:
+                raise FriendError(f"their station answered {r.status} for a piece")
+            if t["etag"] and r.getheader("ETag") and r.getheader("ETag") != t["etag"]:
+                raise FriendError("their copy changed while downloading")
+            pos = a
+            while pos <= b:
+                if self._flag(t):
+                    return
+                chunk = r.read1(min(256 << 10, b - pos + 1)) if hasattr(r, "read1") else r.read(min(256 << 10, b - pos + 1))
+                if not chunk:
+                    raise FriendError("the connection dropped")
+                fo.seek(pos)
+                fo.write(chunk)
+                with self.lock:
+                    t["done"] = merge(t["done"], pos, pos + len(chunk) - 1)
+                    rate[1] += len(chunk)
+                pos += len(chunk)
+            fo.flush()
+        except (OSError, http.client.HTTPException) as e:
+            raise FriendError(f"the connection dropped ({e.__class__.__name__})") from e
+        finally:
+            conn.close()
+
+    # ------------------------------------------------------------------ view
+    def view(self):
+        with self.lock:
+            friends = []
+            for f in self.state["friends"]:
+                c = self.cache.get(f["id"], {})
+                lib = c.get("library", [])
+                friends.append({"id": f["id"], "name": f["name"], "url": f["url"], "online": c.get("online", False),
+                                "ping": c.get("ping"), "error": c.get("error", ""), "games": len(lib),
+                                "discs": sum(len(p.get("discs", [])) for p in lib),
+                                "size": sum(sum((d.get("sizes") or {}).values()) for p in lib for d in p.get("discs", [])),
+                                "last_seen": f.get("last_seen"), "checked": c.get("checked"), "version": c.get("version", "")})
+            tr = []
+            for t in sorted(self.state["transfers"], key=lambda x: x.get("order", 0)):
+                tr.append({k: t.get(k) for k in ("id", "friend", "friend_name", "title", "kind", "disc", "copy", "size",
+                                                  "total", "state", "message", "speed", "result", "added", "finished")}
+                          | {"got": have(t["done"]), "map": _map(t["done"], t["total"])})
+            return {"friends": friends, "transfers": tr, "max_active": self.state.get("max_active", 2)}
+
+
+class _Busy(Exception):
+    pass
+
+
+def _map(ranges, total, cells=60):
+    """The segment bar: a string of cells, '#' = have, '+' = part, '.' = missing."""
+    if not total:
+        return ""
+    out = []
+    for i in range(cells):
+        a, b = total * i // cells, total * (i + 1) // cells - 1
+        if b < a:
+            out.append(".")
+            continue
+        got = sum(max(0, min(b, y) - max(a, x) + 1) for x, y in ranges)
+        out.append("#" if got >= b - a + 1 else "+" if got else ".")
+    return "".join(out)

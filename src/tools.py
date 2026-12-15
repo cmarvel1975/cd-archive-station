@@ -14,20 +14,55 @@ hash pinned below. A mismatch stops with nothing installed.
 """
 import base64
 import hashlib
+import http.client
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TOOLS = os.path.join(HERE, "tools")
+sys.path.insert(0, HERE)
+import hostos  # noqa: E402
+
+TOOLS = os.path.join(hostos.STATE, "tools")
 UA = {"User-Agent": "CDArchiveStation"}
-NO_WINDOW = 0x08000000
+NO_WINDOW = hostos.NO_WINDOW
+
+# Linux: the distribution's own packages (signed by Ubuntu / Fedora) instead of downloads.
+LINUX_PACKAGES = {"7z": ("7zip", "7zip"), "dosbox": ("dosbox", "dosbox-staging"), "ffmpeg": ("ffmpeg", "ffmpeg-free"),
+                  "wine": ("wine", "wine"), "clamscan": ("clamav", "clamav clamav-update"),
+                  "chdman": ("mame-tools", "mame-tools")}
+
+
+def system_tool(*names):
+    """First of names found on PATH (Linux), or None."""
+    for n in names:
+        p = shutil.which(n)
+        if p:
+            return p
+    return None
+
+
+def install_hint(tool):
+    """'sudo apt install 7zip' on Ubuntu, 'sudo dnf install 7zip' on Fedora."""
+    deb, rpm = LINUX_PACKAGES.get(tool, (tool, tool))
+    if shutil.which("dnf") or shutil.which("dnf5"):
+        return f"sudo dnf install {rpm}"
+    return f"sudo apt install {deb}"
+
+
+def _need(tool, *names):
+    p = system_tool(*(names or (tool,)))
+    if not p:
+        raise RuntimeError(f"{tool} is not installed. Install it with: {install_hint(tool)}")
+    return p
 
 SEVENZIP = {"tag": "26.06", "repo": "ip7z/7zip",
             "sevenzr": ("7zr.exe", "e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc"),
@@ -40,10 +75,56 @@ HELPERS = ("wincdemu", "directx", "directplay")
 DOSBOX_REPO = "dosbox-staging/dosbox-staging"
 CLOUDFLARED_REPO = "cloudflare/cloudflared"
 FFMPEG_REPO = "BtbN/FFmpeg-Builds"           # official FFmpeg Windows builds linked from ffmpeg.org
+REDUMPER = {"tag": "b779", "repo": "superg/redumper",          # same build the Windows installer pins
+            "linux-x64": "eea43366b83a46c9e7f0734daceaced29446950a96c33f510f4303803dbd2e70",
+            "linux-arm64": "c37cd41d68fd354a4c920ccf0c20961401ea0def71a7d434a816e8008dc0fdb9"}
+
+
+MAME = {"tag": "mame0289", "repo": "mamedev/mame",                  # chdman.exe comes out of MAME's own release
+        "x64": ("mame0289b_x64.exe", "a1aa7912168c9d1b05e611906bc21b8b9be3935822aead36d12a1da363150b7d"),
+        "arm64": ("mame0289b_arm64.exe", "f4cb463256c34b6772aee5bc553e770aca8204c31f1f947e849d8f8495bc6346")}
+
+
+PROGRESS = None          # optional hook (bytes_so_far, total_or_0): the app shows a progress bar with it
+
+
+RETRY_WAIT_S = 5         # pause before trying a download again (grows: 5 s, then 10 s)
+TRIES = 3
 
 
 def _get(url, timeout=120):
-    return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout).read()
+    """Download into memory, reporting progress through PROGRESS for anything bigger than a page.
+    A dropped or stalled connection (or a 5xx from the server) is tried again, up to TRIES times in all;
+    a missing file (404 etc.) is not."""
+    for attempt in range(1, TRIES + 1):
+        try:
+            return _get_once(url, timeout)
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or attempt == TRIES:
+                raise
+        except (urllib.error.URLError, OSError, http.client.HTTPException):
+            if attempt == TRIES:
+                raise
+        time.sleep(RETRY_WAIT_S * attempt)
+
+
+def _get_once(url, timeout):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
+        total = int(r.headers.get("Content-Length") or 0)
+        out, got, last = bytearray(), 0, 0.0
+        while True:
+            chunk = r.read(256 * 1024)
+            if not chunk:
+                break
+            out += chunk
+            got += len(chunk)
+            if PROGRESS and total > 1048576 and (time.time() - last > 0.25 or got == total):
+                last = time.time()
+                try:
+                    PROGRESS(got, total)
+                except Exception:                        # noqa: BLE001  a progress display must never break a download
+                    pass
+        return bytes(out)
 
 
 def _check(data, want, what):
@@ -54,7 +135,9 @@ def _check(data, want, what):
 
 
 def sevenzip():
-    """Path to 7z.exe (full 7-Zip with all formats), downloading it on first use."""
+    """Path to 7z.exe (full 7-Zip with all formats), downloading it on first use. Linux: the system's 7z."""
+    if hostos.LINUX:
+        return _need("7z", "7z", "7zz", "7za")
     exe = os.path.join(TOOLS, "7zip", "7z.exe")
     if os.path.exists(exe):
         return exe
@@ -101,8 +184,36 @@ def extract_archive(path, dest):
     return dest
 
 
+def chdman():
+    """Path to chdman (MAME's CHD tool) for importing .chd images. Linux: the mame-tools package. Windows: taken
+    out of MAME's official release (pinned SHA-256) on first use; only chdman.exe is kept."""
+    if hostos.LINUX:
+        return _need("chdman")
+    exe = os.path.join(TOOLS, "chdman", "chdman.exe")
+    if os.path.exists(exe):
+        return exe
+    arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+    name, sha = MAME[arch]
+    data = _get(f"https://github.com/{MAME['repo']}/releases/download/{MAME['tag']}/{name}", timeout=600)
+    _check(data, sha, "MAME (for chdman)")
+    os.makedirs(os.path.dirname(exe), exist_ok=True)
+    pkg = os.path.join(os.path.dirname(exe), name)
+    open(pkg, "wb").write(data)
+    try:
+        r = subprocess.run([sevenzip(), "e", pkg, f"-o{os.path.dirname(exe)}", "chdman.exe", "-y"], capture_output=True,
+                           text=True, errors="replace", creationflags=NO_WINDOW, timeout=600)
+    finally:
+        os.remove(pkg)
+    if not os.path.exists(exe):
+        raise RuntimeError("chdman could not be unpacked from MAME's release: " + (r.stdout or "")[-200:])
+    return exe
+
+
 def dosbox():
-    """Path to dosbox.exe (DOSBox Staging, portable), downloading the newest release on first use."""
+    """Path to dosbox.exe (DOSBox Staging, portable), downloading the newest release on first use.
+    Linux: the system's DOSBox (Staging on Fedora, DOSBox on Ubuntu; both read the same settings)."""
+    if hostos.LINUX:
+        return _need("dosbox", "dosbox", "dosbox-staging")
     root = os.path.join(TOOLS, "dosbox")
     for dp, _, fs in os.walk(root):
         for f in fs:
@@ -141,15 +252,19 @@ def _authenticode_ok(path, subject):
 def cloudflared():
     """Path to cloudflared.exe, downloading the newest official release on first use.
 
-    Checked twice: GitHub's published SHA-256 for the file, and Cloudflare's code signature."""
+    Checked twice: GitHub's published SHA-256 for the file, and Cloudflare's code signature. Linux: an installed
+    cloudflared, else Cloudflare's Linux build from the same release, checked against GitHub's SHA-256."""
+    if hostos.LINUX and system_tool("cloudflared"):
+        return system_tool("cloudflared")
     root = os.path.join(TOOLS, "cloudflared")
-    exe = os.path.join(root, "cloudflared.exe")
+    exe = os.path.join(root, "cloudflared" if hostos.LINUX else "cloudflared.exe")
     if os.path.exists(exe):
         return exe
     rel = json.loads(_get(f"https://api.github.com/repos/{CLOUDFLARED_REPO}/releases/latest", 30))
-    asset = next((a for a in rel.get("assets", []) if a["name"] == "cloudflared-windows-amd64.exe"), None)
+    want_name = cloudflared_asset_name()
+    asset = next((a for a in rel.get("assets", []) if a["name"] == want_name), None)
     if not asset:
-        raise RuntimeError("no Windows download in the newest cloudflared release")
+        raise RuntimeError(f"no {want_name} download in the newest cloudflared release")
     want = str(asset.get("digest") or "").replace("sha256:", "")
     if not want:
         raise RuntimeError("GitHub published no checksum for cloudflared; not installing an unchecked download")
@@ -159,7 +274,9 @@ def cloudflared():
     tmp = exe + ".download"
     with open(tmp, "wb") as f:
         f.write(data)
-    if not _authenticode_ok(tmp, "Cloudflare"):
+    if hostos.LINUX:
+        os.chmod(tmp, 0o755)
+    elif not _authenticode_ok(tmp, "Cloudflare"):
         os.remove(tmp)
         raise RuntimeError("cloudflared is not signed by Cloudflare; not installing it")
     os.replace(tmp, exe)
@@ -168,10 +285,70 @@ def cloudflared():
     return exe
 
 
+def redumper_arch(machine=None):
+    import platform
+    m = (machine or platform.machine()).lower()
+    return "linux-arm64" if m in ("aarch64", "arm64") else "linux-x64"
+
+
+def redumper_path():
+    """Where redumper is on Linux: the user's own install first, else the copy this app downloaded, else None."""
+    p = system_tool("redumper")
+    if p:
+        return p
+    root = os.path.join(TOOLS, "redumper", REDUMPER["tag"])
+    for dp, _, fs in os.walk(root):
+        if "redumper" in fs:
+            return os.path.join(dp, "redumper")
+    return None
+
+
+def redumper():
+    """Linux: path to redumper, downloading the pinned official release (SHA-256 checked) on first use.
+    It is only needed for drives that can read scrambled sectors; the app's own deep read needs nothing."""
+    p = redumper_path()
+    if p:
+        return p
+    import io
+    import zipfile
+    arch = redumper_arch()
+    name = f"redumper-{REDUMPER['tag']}-{arch}.zip"
+    data = _get(f"https://github.com/{REDUMPER['repo']}/releases/download/{REDUMPER['tag']}/{name}", 600)
+    _check(data, REDUMPER[arch], "redumper")
+    root = os.path.join(TOOLS, "redumper", REDUMPER["tag"])
+    tmp = root + ".download"
+    shutil.rmtree(tmp, ignore_errors=True)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for m in z.infolist():                       # refuse paths that would land outside the folder
+            dest = os.path.realpath(os.path.join(tmp, m.filename))
+            if not dest.startswith(os.path.realpath(tmp) + os.sep):
+                raise RuntimeError("redumper download has an unsafe path; not installing it")
+        z.extractall(tmp)
+    exe = next((os.path.join(dp, "redumper") for dp, _, fs in os.walk(tmp) if "redumper" in fs), None)
+    if not exe:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise RuntimeError("redumper was not found in the download")
+    os.chmod(exe, 0o755)
+    shutil.rmtree(root, ignore_errors=True)
+    os.replace(tmp, root)
+    return redumper_path()
+
+
+def cloudflared_asset_name(machine=None):
+    import platform
+    if not hostos.LINUX:
+        return "cloudflared-windows-amd64.exe"
+    m = (machine or platform.machine()).lower()
+    return {"x86_64": "cloudflared-linux-amd64", "amd64": "cloudflared-linux-amd64", "aarch64": "cloudflared-linux-arm64",
+            "arm64": "cloudflared-linux-arm64"}.get(m, "cloudflared-linux-amd64")
+
+
 def ffmpeg(log=print):
     """Path to ffmpeg.exe (ffprobe.exe sits next to it), downloading on first use: the newest release
     branch of the FFmpeg builds ffmpeg.org links for Windows (GPL, shared DLLs: ~90 MB), checked against
-    GitHub's published SHA-256."""
+    GitHub's published SHA-256. Linux: the system's ffmpeg."""
+    if hostos.LINUX:
+        return _need("ffmpeg")
     root = os.path.join(TOOLS, "ffmpeg")
     exe = os.path.join(root, "bin", "ffmpeg.exe")
     if os.path.exists(exe) and os.path.exists(os.path.join(root, "bin", "ffprobe.exe")):
@@ -215,11 +392,15 @@ def ffmpeg(log=print):
 
 
 def ffprobe():
+    if hostos.LINUX:
+        return system_tool("ffprobe")
     p = os.path.join(TOOLS, "ffmpeg", "bin", "ffprobe.exe")
     return p if os.path.exists(p) else None
 
 
 def wincdemu_batchmnt():
+    if not hostos.WINDOWS:
+        return None
     for base in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", "")):
         for n in ("batchmnt64.exe", "batchmnt.exe"):
             p = os.path.join(base, "WinCDEmu", n)
@@ -257,6 +438,8 @@ def directplay_ok():
 
 
 def helpers_status():
+    if not hostos.WINDOWS:
+        return {}
     return {"wincdemu": bool(wincdemu_batchmnt()), "directx": directx9_ok(), "directplay": directplay_ok()}
 
 
@@ -337,6 +520,13 @@ def install_wincdemu():
 def status():
     def has(p):
         return bool(p and os.path.exists(p))
+    if hostos.LINUX:
+        return {"sevenzip": bool(system_tool("7z", "7zz", "7za")), "dosbox": bool(system_tool("dosbox", "dosbox-staging")),
+                "cloudflared": bool(system_tool("cloudflared")) or has(os.path.join(TOOLS, "cloudflared", "cloudflared")),
+                "ffmpeg": bool(system_tool("ffmpeg")), "wine": bool(system_tool("wine")), "linux": True,
+                "redumper": bool(redumper_path()), "clamav": bool(system_tool("clamdscan", "clamscan")),
+                "udisks": bool(system_tool("udisksctl")),
+                "hints": {k: install_hint(k) for k in ("7z", "dosbox", "ffmpeg", "wine", "clamscan")}}
     db = None
     for dp, _, fs in os.walk(os.path.join(TOOLS, "dosbox")):
         if "dosbox.exe" in [f.lower() for f in fs]:
@@ -356,10 +546,12 @@ if __name__ == "__main__":
             print(json.dumps(status()))
         elif cmd == "dosbox":
             print(dosbox())
+        elif cmd == "redumper":
+            print(redumper())
         elif cmd == "helpers":
             print(install_helpers(sys.argv[2:] or None))
         else:
-            sys.exit("usage: tools.py status | dosbox | helpers [wincdemu directx directplay]")
+            sys.exit("usage: tools.py status | dosbox | redumper | helpers [wincdemu directx directplay]")
     except Exception as e:                             # noqa: BLE001  shown in the setup window
         print("ERROR: " + str(e))
         sys.exit(1)

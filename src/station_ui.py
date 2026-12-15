@@ -12,14 +12,18 @@ import urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONFIG = os.path.join(HERE, "config.json")
+sys.path.insert(0, HERE)
+import hostos  # noqa: E402
+
+STATE = hostos.STATE                                        # = HERE on Windows; ~/.config/... for a Linux install
+CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
-PORT_FILE = os.path.join(HERE, "ui.port")
-COMMAND_FILE = os.path.join(HERE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.7.16"
+PORT_FILE = os.path.join(STATE, "ui.port")
+COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
+APP_VERSION = "0.8.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
-UPDATES_DIR = os.path.join(HERE, "updates")
-NO_WINDOW = 0x08000000
+UPDATES_DIR = os.path.join(STATE, "updates")
+NO_WINDOW = hostos.NO_WINDOW
 TOKEN = secrets.token_urlsafe(18)
 
 
@@ -32,8 +36,13 @@ def cfg():
 
 def save_cfg(c):
     tmp = CONFIG + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(c, f, indent=2)
+    if hostos.LINUX:                              # may hold a key when there is no keyring: owner-only
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(c, f, indent=2)
+    else:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(c, f, indent=2)
     os.replace(tmp, CONFIG)
 
 
@@ -66,19 +75,28 @@ VT_KEY_RE = re.compile(r"[0-9a-fA-F]{64}")
 
 
 def set_secret(c, name, value):
-    """Keep a secret in config on this PC only: DPAPI-encrypted when possible. Empty string removes it."""
+    """Keep a secret in config on this PC only: DPAPI-encrypted when possible. Empty string removes it.
+    Linux: the desktop keyring (libsecret) when there is one, else config.json, which only its owner may read."""
     c.pop(name, None)
     c.pop(name + "_dpapi", None)
-    if value:
-        enc = _dpapi(value.encode(), True)
-        if enc:
-            c[name + "_dpapi"] = base64.b64encode(enc).decode()
-        else:
-            c[name] = value
+    c.pop(name + "_keyring", None)
+    if not value:
+        if hostos.LINUX:
+            hostos.keyring_clear(name)
+        return
+    enc = _dpapi(value.encode(), True)
+    if enc:
+        c[name + "_dpapi"] = base64.b64encode(enc).decode()
+    elif hostos.LINUX and hostos.keyring_set(name, value):
+        c[name + "_keyring"] = True
+    else:
+        c[name] = value
 
 
 def get_secret(name):
     c = cfg()
+    if c.get(name + "_keyring"):
+        return hostos.keyring_get(name) or ""
     if c.get(name + "_dpapi"):
         try:
             raw = _dpapi(base64.b64decode(c[name + "_dpapi"]), False)
@@ -89,7 +107,7 @@ def get_secret(name):
 
 
 def has_secret(c, name):
-    return bool(c.get(name + "_dpapi") or c.get(name))
+    return bool(c.get(name + "_dpapi") or c.get(name + "_keyring") or c.get(name))
 
 
 def set_github_token(c, tok):
@@ -107,7 +125,7 @@ def library_root():
     ar = (c.get("archive_root") or "").rstrip("\\/")
     if ar:
         return os.path.dirname(ar) if os.path.basename(ar).lower() in ("iso", "images", "original") else ar
-    return os.path.join(os.path.expanduser("~"), "Desktop", "iso_and_files")
+    return hostos.default_library()
 
 
 COPIES = ("original", "fixed", "patched", "files")
@@ -126,6 +144,8 @@ def copy_root(copy):
 
 
 def python_exe():
+    if hostos.LINUX:
+        return cfg().get("python") or sys.executable
     p = cfg().get("python") or sys.executable
     if p.lower().endswith("pythonw.exe"):
         p = p[:-5] + ".exe"
@@ -161,13 +181,21 @@ def is_virtual_inquiry(inq):
     return any(n in text for n in VIRTUAL_NAMES)
 
 
+def clean_drive(v, linux=None):
+    """A drive name from the Settings page, or None: 'E:' on Windows, '/dev/sr0' on Linux."""
+    v, linux = str(v or ""), hostos.LINUX if linux is None else linux
+    if linux:
+        return v if re.fullmatch(r"/dev/sr\d{1,2}", v) else None
+    return v.upper() if re.fullmatch(r"[A-Za-z]:", v) else None
+
+
 def choose_drive(saved, cds, kind_of, ready_of):
     """Which drive to watch, and whether to save it as the owner's drive. kind_of(letter) -> "real",
     "virtual" or None (unknown counts as real); ready_of(letter) -> a disc or image is in it.
     - the saved drive is there: keep it, unless it is an empty virtual drive and a real drive exists;
     - the saved drive is gone (USB drive unplugged): watch another for now but keep the saved letter,
       so the drive is picked up again when it comes back; a real drive found instead is saved."""
-    saved = (saved or "").upper()
+    saved = (saved or "").upper() if hostos.WINDOWS else (saved or "")     # /dev/sr0 is case-sensitive
     real = [d for d in cds if kind_of(d) != "virtual"]
     if saved in cds:
         if kind_of(saved) == "virtual" and real and not ready_of(saved):
@@ -222,6 +250,8 @@ class DriveWatch(threading.Thread):
 
     @staticmethod
     def cd_drives():
+        if hostos.LINUX:
+            return hostos.linux_cd_drives()
         out = []
         mask = ctypes.windll.kernel32.GetLogicalDrives()
         for i in range(26):
@@ -232,6 +262,17 @@ class DriveWatch(threading.Thread):
         return out
 
     def probe(self, letter):
+        if hostos.LINUX:
+            v = hostos.linux_volume_info(letter)
+            if not v:
+                return {"ready": False, "label": "", "fs": "", "serial": "", "size": 0}
+            size = 0
+            try:
+                with open(letter, "rb") as f:
+                    size = f.seek(0, 2)
+            except OSError:
+                pass
+            return {"ready": True, "label": v["label"], "fs": v["filesystem"], "size": size, "serial": v["serial"]}
         name, fs = ctypes.create_unicode_buffer(261), ctypes.create_unicode_buffer(261)
         serial = ctypes.c_ulong()
         ok = ctypes.windll.kernel32.GetVolumeInformationW(letter + "\\", name, 261, ctypes.byref(serial),
@@ -244,15 +285,16 @@ class DriveWatch(threading.Thread):
                 "serial": f"{serial.value >> 16:04X}-{serial.value & 0xFFFF:04X}"}
 
     def run(self):
-        old = ctypes.windll.kernel32.SetErrorMode(1)   # no "insert a disk" pop-ups
+        if hostos.WINDOWS:
+            ctypes.windll.kernel32.SetErrorMode(1)   # no "insert a disk" pop-ups
         while True:
             c = cfg()
-            letter = c.get("drive", "D:")
+            letter = c.get("drive", hostos.default_drive())
             cds = self.cd_drives()
             if set(self.kinds) - set(cds):
                 self.kinds = {k: v for k, v in self.kinds.items() if k in cds}
             letter, keep = choose_drive(letter, cds, self.kind_of, self.quick_ready)
-            if keep and c.get("drive", "").upper() != letter:
+            if keep and c.get("drive", "") != letter:
                 c["drive"] = letter
                 save_cfg(c)
             res = {}
@@ -270,6 +312,43 @@ class DriveWatch(threading.Thread):
             st["insert"] = self.inserts.update(st)
             self.state = st
             time.sleep(2)
+
+
+DONE_TITLES = {"image": "Disc read", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
+               "extract": "File copy"}
+
+
+def done_message(action, code, stopped, meta):
+    """(title, text) for the notice when a job ends, or None (Stop pressed, or a quick job)."""
+    if stopped or action not in DONE_TITLES:
+        return None
+    what = DONE_TITLES[action]
+    game = (meta or {}).get("title") or ""
+    if code == 0:
+        return f"{what} finished", (f"{game}: " if game else "") + "open CD Archive Station to see the result."
+    return f"{what} stopped with an error", (f"{game}: " if game else "") + "open CD Archive Station to see what happened."
+
+
+def balloon_script(title, text):
+    q = lambda x: "'" + str(x).replace("'", "''") + "'"
+    return ("Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; "
+            "$n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; "
+            f"$n.Visible = $true; $n.ShowBalloonTip(15000, {q(title[:48])}, {q(text[:200])}, 'Info'); "
+            "Start-Sleep -Seconds 16; $n.Dispose()")
+
+
+def notify_done(title, text):
+    if hostos.LINUX:
+        hostos.notify(title, text)
+        return
+    if os.name != "nt":
+        return
+    try:
+        subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", balloon_script(title, text)],
+                         creationflags=NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------- one background job at a time
@@ -299,7 +378,8 @@ class Job:
                 penv.update({k: v for k, v in env.items() if v})
             self.proc = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                          stdin=subprocess.DEVNULL, creationflags=NO_WINDOW, env=penv,
-                                         encoding="utf-8", errors="replace", bufsize=1)
+                                         encoding="utf-8", errors="replace", bufsize=1,
+                                         start_new_session=not hostos.WINDOWS)
             keep_ident = self.info.get("identify") if action != "identify" else None
             self.info = {"action": action, "running": True, "started": time.time(), "ended": None,
                          "exit": None, "result": None, "identify": keep_ident, "meta": meta or {},
@@ -330,6 +410,9 @@ class Job:
         stopped = bool(self.info.get("stopping"))
         self.info.update(running=False, ended=time.time(), exit=p.returncode, stopping=False, cancelled=stopped)
         self.log.append("< stopped by the user" if stopped else f"< finished with exit code {p.returncode}")
+        msg = done_message(action, p.returncode, stopped, self.info.get("meta"))
+        if msg:
+            notify_done(*msg)
 
     def finish_now(self):
         """Ask a running disc read to stop retrying and save what is proven (it checks for this file)."""
@@ -352,8 +435,11 @@ class Job:
             self.info["stopping"] = True
             self.log.append("< cancelled by user: stopping when the drive finishes its last read")
         try:
-            subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"],
-                           capture_output=True, creationflags=NO_WINDOW, timeout=10)
+            if hostos.WINDOWS:
+                subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"],
+                               capture_output=True, creationflags=NO_WINDOW, timeout=10)
+            else:                                    # the job runs in its own session: end its whole group
+                os.killpg(self.proc.pid, 15)
         except (OSError, subprocess.SubprocessError):
             pass
         return True
@@ -488,6 +574,37 @@ def command_watch():
 
 
 # ---------------------------------------------------------------- archive data
+def delete_copies(pkg, disc, copy):
+    """Delete one disc (disc = "1".."99") or a whole game (disc = "") from one copy folder or all of them,
+    and drop the matching INVENTORY.csv rows. Returns the copies that were deleted."""
+    gone = []
+    for c in (COPIES if copy == "all" else (copy,)):
+        target = os.path.join(copy_root(c), pkg) if not disc.isdigit() else os.path.join(copy_root(c), pkg, f"Disc_{int(disc):02d}")
+        if os.path.isdir(target) and inside_roots(target):
+            shutil.rmtree(target)
+            gone.append(c)
+            parent = os.path.dirname(target)
+            if disc.isdigit() and os.path.isdir(parent) and not [x for x in os.listdir(parent) if not x.startswith(".")]:
+                shutil.rmtree(parent)
+    if copy in ("all", "original"):
+        inv = os.path.join(library_root(), "INVENTORY.csv")
+        try:
+            with open(inv, encoding="utf-8-sig", newline="") as f:      # read everything BEFORE rewriting the file
+                rd = csv.DictReader(f)
+                fields, rows = list(rd.fieldnames or []), list(rd)
+        except OSError:
+            return gone
+        keep = [r for r in rows if not (r.get("software_package") == pkg and
+                                        (not disc.isdigit() or str(r.get("disc_number")) == str(int(disc))))]
+        if fields and len(keep) != len(rows):
+            with open(inv + ".tmp", "w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fields, extrasaction="ignore")
+                w.writeheader()
+                w.writerows(keep)
+            os.replace(inv + ".tmp", inv)
+    return gone
+
+
 def inventory():
     p = os.path.join(library_root(), "INVENTORY.csv")
     try:
@@ -563,7 +680,7 @@ def library():
     for n in sorted(names, key=str.lower):
         rs = pk.get(n, [])
         copies = [c for c in COPIES if os.path.isdir(os.path.join(copy_root(c), n))]
-        out.append({"package": n, "title": (rs[0]["title"] if rs else n), "discs": rs,
+        out.append({"package": n, "title": ((rs[0].get("title") if rs else "") or n), "discs": rs,
                     "state": package_state(a, n), "copies": copies, "expected": known_disc_count(a, n, gs, rs),
                     "has_images": "original" in copies, "has_files": "files" in copies, "art": art_stamp("games", n),
                     "size": sum(int(r.get("image_size_bytes") or 0) for r in rs)})
@@ -631,7 +748,7 @@ def state():
     except OSError:
         disk = None
     c = cfg()
-    return {"version": APP_VERSION, "config": {"library_root": lib, "drive": c.get("drive", "D:"),
+    return {"version": APP_VERSION, "os": "linux" if hostos.LINUX else "windows", "config": {"library_root": lib, "drive": c.get("drive", hostos.default_drive()),
                                                "read_mode": c.get("read_mode", "deep"),
                                                "read_plan": c.get("read_plan", "deep"),
                                                "reread_minutes": c.get("reread_minutes", 90),
@@ -677,15 +794,23 @@ def helpers_banner(c):
             "dismissed": c.get("helpers_dismissed_version") == APP_VERSION}
 
 
+def _tool_progress(got, total):
+    TOOLS_STATE.update(got=got, total=total)
+
+
 def _bg_tool(name, fn):
     def run():
+        import tools
         try:
-            TOOLS_STATE.update(stage="working", message=f"Downloading {name}…")
+            TOOLS_STATE.update(stage="working", message=f"Downloading {name}…", got=0, total=0)
+            tools.PROGRESS = _tool_progress
             r = fn()
             TOOLS_STATE.update(stage="done", message=r if isinstance(r, str) and r else f"{name} is ready")
         except Exception as e:                       # noqa: BLE001  shown to the user
             TOOLS_STATE.update(stage="error", message=f"{name}: {e}")
         finally:                                     # the page reloads the helper list when seq moves
+            tools.PROGRESS = None
+            TOOLS_STATE.update(got=0, total=0)
             _HELPERS["t"] = 0
             TOOLS_STATE["seq"] = TOOLS_STATE.get("seq", 0) + 1
     if TOOLS_STATE.get("stage") == "working":
@@ -723,6 +848,8 @@ def play_op(d):
     import mountplay, tools
     op = d.get("op")
     lib = library_root()
+    if op == "install_redumper" and hostos.LINUX:
+        return _bg_tool("redumper", tools.redumper), "started"
     if op == "install_tools":
         return _bg_tool("DOSBox Staging and 7-Zip", lambda: (tools.dosbox(), tools.sevenzip())), "started"
     if op in ("install_helpers", "install_wincdemu"):
@@ -743,8 +870,11 @@ def play_op(d):
     iso = img[:-4] + ".iso" if img.endswith(".cue") else img
     if op == "mount":
         letter = mountplay.mount(img, music=bool(d.get("music")))
-        os.startfile(letter + "\\")
-        return True, f"Mounted as {letter}"
+        hostos.open_path(letter if hostos.LINUX else letter + "\\")
+        return True, (f"Mounted at {letter}" if hostos.LINUX else f"Mounted as {letter}")
+    if op == "unmount" and hostos.LINUX:
+        mountplay.unmount_all()
+        return True, "Unmounted"
     if op == "unmount":
         mountplay.unmount_all_wincdemu()
         for m in mountplay.mounted():
@@ -768,6 +898,14 @@ def play_op(d):
             mountplay.save_settings(lib, pkg, st)
         mountplay.launch_dosbox(lib, pkg, img, run if run and run != "D:\\" else None, title=pkg)
         return True, "DOSBox started"
+    if op == "windows_setup" and hostos.LINUX:
+        folder = mountplay.mount(iso)
+        prog = d.get("program") or (info["installers"] or [""])[0]
+        started = mountplay.run_with_wine(os.path.join(folder, prog)) if prog else False
+        if not started:
+            hostos.open_path(folder)
+        return True, f"Mounted at {folder}" + (f", started {prog} with Wine" if started else
+                                               (". Install Wine to run Windows setup programs" if prog else ""))
     if op == "windows_setup":
         letter = mountplay.mount(iso)
         prog = d.get("program") or (info["installers"] or [""])[0]
@@ -806,10 +944,17 @@ IMPORT_STATE = {"stage": None, "message": ""}
 
 
 def pick_file():
-    """Windows' own Open dialog, in front of the app window. Returns a path or ''."""
+    """The system's own Open dialog, in front of the app window. Returns a path or ''."""
+    import imageconv
+    exts = [e.lstrip(".") for e in imageconv.PICK_EXT]
+    title = "Pick the downloaded game (disc image or the ZIP/7z/RAR it came in)"
+    if hostos.LINUX:
+        pats = [f"*.{e}" for e in exts] + [f"*.{e.upper()}" for e in exts]
+        return hostos.pick_file_linux(title, pats, start=os.path.join(os.path.expanduser("~"), "Downloads"))
+    flt = ";".join(f"*.{e}" for e in exts)
     ps = ("Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}; "
-          "$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Pick the downloaded game (.cue or .iso)'; "
-          "$d.Filter = 'Disc images (*.cue;*.iso)|*.cue;*.iso|All files (*.*)|*.*'; "
+          f"$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = '{title}'; "
+          f"$d.Filter = 'Disc images and archives|{flt}|All files (*.*)|*.*'; "
           "$d.InitialDirectory = [Environment]::GetFolderPath('UserProfile') + '\\Downloads'; "
           "if ($d.ShowDialog($f) -eq 'OK') { $d.FileName }")
     r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
@@ -832,25 +977,27 @@ def import_op(d):
         title = re.sub(r"[\x00-\x1f]", "", str(d.get("title") or "")).strip()[:80]
         disc = int(d.get("disc") or 0) or None
         importer.scan(path)                                  # fail early, in the dialog
-        IMPORT_STATE.update(stage="working", message="Copying…")
+        IMPORT_STATE.update(stage="working", message="Starting…", got=0, total=0)
+
+        def prog(a, b):
+            IMPORT_STATE.update(got=a, total=b)
 
         def run():
-            import cdarchive, mountplay
+            import cdarchive
             try:
                 r = importer.do_import(path, copy_root("original"), title=title or None,
                                        package=importer.safe_package(title) if title else None, disc=disc,
-                                       log=lambda m: IMPORT_STATE.update(message=m))
-                IMPORT_STATE.update(message="Checking every file against its hash list…")
-                chk = mountplay.test_image(r["dest"])
-                row = importer.add_inventory_row(os.path.join(library_root(), "INVENTORY.csv"), cdarchive.FIELDS, r, chk)
+                                       log=lambda m: IMPORT_STATE.update(message=m, got=0, total=0), progress=prog)
+                row = importer.add_inventory_row(os.path.join(library_root(), "INVENTORY.csv"), cdarchive.FIELDS, r)
                 st = row["verification_status"]
-                IMPORT_STATE.update(stage="done", package=r["package"], status=st,
-                                    message=f"{r['title']} disc {r['disc']} added: " +
-                                    {"VERIFIED": "every file matches its hash list.",
-                                     "ERRORS": "some files don't match their hash list (damaged or incomplete download).",
-                                     "IMPORTED": "no hash list came with it, so it couldn't be checked."}[st])
+                cdarchive.applog(f"import {r['package']} disc {r['disc']}: {st}; {r['notes']}")
+                IMPORT_STATE.update(stage="done", package=r["package"], status=st, got=0, total=0,
+                                    message=f"{r['title']} disc {r['disc']} added as {r['format']}: " +
+                                    {"VERIFIED": "bit-identical to the redump.org copy.",
+                                     "ERRORS": "it has problems (see the notes in the Library).",
+                                     "IMPORTED": "every data sector checks out; redump.org doesn't list it, so it can't be proven."}[st])
             except Exception as e:                           # noqa: BLE001  shown to the user
-                IMPORT_STATE.update(stage="error", message=str(e))
+                IMPORT_STATE.update(stage="error", message=str(e), got=0, total=0)
         threading.Thread(target=run, daemon=True).start()
         return True, "started"
     return False, "unknown"
@@ -867,6 +1014,13 @@ def movies_root():
 
 def pick_path(folder=False, image=False):
     """Windows' Open dialog for a video file (or a picture), or the folder picker. Returns a path or ''."""
+    if hostos.LINUX:
+        if image:
+            return hostos.pick_file_linux("Pick the cover picture", ["*.jpg", "*.jpeg", "*.png", "*.webp"])
+        if folder:
+            return hostos.pick_file_linux("Pick the folder with the video", folder=True)
+        return hostos.pick_file_linux("Pick the video file", ["*.mpg", "*.mpeg", "*.vob", "*.dat", "*.avi", "*.mp4",
+                                                              "*.m4v", "*.mov", "*.mkv", "*.wmv", "*.webm", "*.ts"])
     if image:
         ps = ("Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}; "
               "$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Pick the cover picture'; "
@@ -962,6 +1116,8 @@ def movie_op(d):
                 return True, {"cancelled": True}
         elif re.fullmatch(r"[A-Za-z]:", src):
             src += "\\"
+        elif hostos.LINUX and src.startswith("/dev/"):        # the DVD drive: scan where it is mounted
+            src = hostos.disc_root(src) or src
         r = movies.scan(src)
         MOVIE_SCANS.clear()
         MOVIE_SCANS[r["source"]] = r
@@ -1016,9 +1172,9 @@ def movie_op(d):
             f = os.path.join(dd, "movie", os.path.basename(str(d.get("file", ""))))
             if not os.path.isfile(f):
                 return False, "not found"
-            os.startfile(f)
+            hostos.open_path(f)
         else:
-            os.startfile(dd)
+            hostos.open_path(dd)
         return True, "ok"
     return False, "unknown"
 
@@ -1108,9 +1264,17 @@ def _share():
     if SHARE is None:
         import share
         import tools
-        SHARE = share.Share(os.path.join(HERE, "share_state.json"), share_catalogue,
+        SHARE = share.Share(os.path.join(STATE, "share_state.json"), share_catalogue,
                             os.path.join(library_root(), "logs"), tools.cloudflared)
+        c = cfg()
+        SHARE.slots = max(1, min(10, int(c.get("upload_slots") or share.UPLOAD_SLOTS)))
+        SHARE.station = {"name": station_name(c), "version": APP_VERSION}
     return SHARE
+
+
+def station_name(c=None):
+    import socket
+    return ((c or cfg()).get("station_name") or "").strip()[:60] or socket.gethostname()
 
 
 SHARE = None
@@ -1144,6 +1308,146 @@ def share_op(d):
     return False, "unknown operation"
 
 
+# ---------------------------------------------------------------- friends' libraries (network.py)
+NETWORK = None
+
+
+def _secret_set(name, value):
+    c = cfg()
+    set_secret(c, name, value)
+    save_cfg(c)
+
+
+def network_file(t, folder):
+    """File a finished download: a disc image becomes the library's own image (importer), other copies go
+    into their copy folder. Returns {"status", "dest", "message"}."""
+    import cdarchive
+    import imageconv
+    import importer
+    pkg, disc = t["package"], int(t["disc"])
+    src = f"{t['friend_name']}'s library"
+    if t.get("kind") == "movie" or pkg.startswith("movies/"):
+        dest = os.path.join(library_root(), "downloads", importer.safe_package(t["title"]), f"Disc_{disc:02d}")
+    elif t["copy"] == "original":
+        image = imageconv.pick_image(folder)
+        if not image:
+            raise ValueError("the download holds no disc image")
+        r = importer.do_import(image, copy_root("original"), title=t["title"], package=pkg, disc=disc,
+                               log=lambda m: None)
+        r["notes"] = f"downloaded from {src}; " + r["notes"]
+        row = importer.add_inventory_row(os.path.join(library_root(), "INVENTORY.csv"), cdarchive.FIELDS, r)
+        st = row["verification_status"]
+        return {"status": st, "dest": r["dest"], "message": {"VERIFIED": "in your library, bit-identical to redump.org",
+                                                             "ERRORS": "in your library, but it has problems (see its notes)",
+                                                             "IMPORTED": "in your library; every data sector checks out"}[st]}
+    else:
+        dest = os.path.join(copy_root(t["copy"]), pkg, f"Disc_{disc:02d}")
+    if os.path.isdir(dest) and os.listdir(dest):
+        raise ValueError(f"{t['title']} disc {disc} ({t['copy']}) is already in your library")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if os.path.isdir(dest):
+        os.rmdir(dest)
+    shutil.move(folder, dest)
+    return {"status": "DONE", "dest": dest, "message": "in your library"}
+
+
+def have_local(package, disc, copy):
+    """Is this disc copy already in my library (so a download would only end in 'already there')?"""
+    if package.startswith("movies/") or copy == "movie":
+        return False
+    d = os.path.join(copy_root(copy if copy in COPIES else "original"), package, f"Disc_{int(disc):02d}")
+    return os.path.isdir(d) and bool(os.listdir(d))
+
+
+def _network():
+    global NETWORK
+    if NETWORK is None:
+        import network
+        NETWORK = network.Network(os.path.join(STATE, "network.json"), library_root, network_file, get_secret,
+                                  _secret_set, log=lambda m: cdarchive_log(m), have_local=have_local)
+        NETWORK.start()
+    return NETWORK
+
+
+def cdarchive_log(msg):
+    try:
+        import cdarchive
+        cdarchive.applog("network: " + msg)
+    except Exception:                                # noqa: BLE001  logging never breaks the queue
+        pass
+
+
+def network_busy():
+    return bool(NETWORK and any(t["state"] in ("requesting", "waiting", "queued_there", "downloading", "checking", "filing")
+                                for t in NETWORK.state["transfers"]))
+
+
+def network_view():
+    N = _network()
+    v = N.view()
+    ups = []
+    if SHARE:
+        o = SHARE.owner_view()
+        for r in o["requests"]:
+            if r["status"] != "approved":
+                continue
+            total, sent = r.get("total_bytes") or 0, r.get("sent_bytes") or 0
+            if not (r.get("uploading") or r.get("queue") or (total and sent < total and sent)):
+                continue
+            ups.append({"id": r["id"], "who": r["who"], "title": r["title"], "disc": r["disc"], "copy": r["copy"],
+                        "total": total, "sent": sent, "speed": r.get("speed", 0), "queue": r.get("queue", 0),
+                        "uploading": bool(r.get("uploading"))})
+        v["share"] = {"status": o["status"], "slots": SHARE.slots, "invites": [i for i in o["invites"] if not i["revoked"] and i["expires"] > time.time()]}
+    else:
+        v["share"] = {"status": "off", "slots": cfg().get("upload_slots", 3), "invites": []}
+    v["uploads"] = ups
+    v["station_name"] = station_name()
+    return v
+
+
+def network_op(d):
+    N = _network()
+    op = d.get("op")
+    if op == "add":
+        return True, N.add_friend(d.get("url", ""), d.get("code", ""), d.get("name", ""))
+    if op == "edit":
+        return True, N.update_friend(str(d.get("id", "")), d.get("url") or None, d.get("code") or None, d.get("name") or None)
+    if op == "remove":
+        return N.remove_friend(str(d.get("id", ""))), "removed"
+    if op == "refresh":
+        fid = str(d.get("id") or "") or None
+        threading.Thread(target=N.refresh, args=(fid,), daemon=True).start()
+        return True, "refreshing"
+    if op == "search":
+        return True, {"results": N.search(str(d.get("q", ""))[:120], str(d.get("friend") or "") or None, bool(d.get("verified")))[:2000]}
+    if op == "download":
+        t = N.add_download(str(d.get("friend", "")), str(d.get("package", "")), int(d.get("disc") or 0), str(d.get("copy", "")))
+        return True, {"id": t["id"]}
+    if op == "act":
+        return N.action(str(d.get("id", "")), str(d.get("action", ""))), "ok"
+    if op == "clear":
+        N.clear_finished()
+        return True, "cleared"
+    if op == "settings":
+        c = cfg()
+        if "max_active" in d:
+            N.state["max_active"] = max(1, min(5, int(d["max_active"])))
+            N.save()
+        if "slots" in d:
+            c["upload_slots"] = max(1, min(10, int(d["slots"])))
+            if SHARE:
+                SHARE.slots = c["upload_slots"]
+        if "station_name" in d:
+            c["station_name"] = re.sub(r"[\x00-\x1f<>]", "", str(d["station_name"])).strip()[:60]
+            if SHARE:
+                SHARE.station["name"] = station_name(c)
+        save_cfg(c)
+        return True, "saved"
+    if op == "trust":
+        return _share().set_auto(str(d.get("id", "")), bool(d.get("on"))), "saved"
+    return False, "unknown operation"
+
+
 # ---------------------------------------------------------------- updates from GitHub Releases
 class NotFound(RuntimeError):
     pass
@@ -1166,7 +1470,8 @@ def gh(path, accept="application/vnd.github+json", raw=False):
     headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": f"CDArchiveStation/{APP_VERSION}"}
     if tok:
         headers["Authorization"] = f"Bearer {tok}"
-    req = urllib.request.Request(f"https://api.github.com/repos/{repo}{path}", headers=headers)
+    api = os.environ.get("CDAS_UPDATE_API") or "https://api.github.com"     # override: only the install test uses it
+    req = urllib.request.Request(f"{api}/repos/{repo}{path}", headers=headers)
     opener = urllib.request.build_opener(_NoRedirect) if raw else urllib.request.build_opener()
     try:
         r = opener.open(req, timeout=20)
@@ -1186,9 +1491,24 @@ def gh(path, accept="application/vnd.github+json", raw=False):
         raise RuntimeError(f"Could not reach GitHub ({getattr(e, 'reason', e)}).")
 
 
-def installer_asset(rel):
-    """The release's MSI (preferred) or, for older releases, the one-file PowerShell installer."""
+def package_kind(which=shutil.which):
+    """'deb' (Ubuntu, Debian, Mint), 'rpm' (Fedora, RHEL) or None, from the package tools on this computer."""
+    if which("dnf") or which("dnf5"):
+        return "rpm"
+    if which("apt-get") and which("dpkg"):
+        return "deb"
+    return None
+
+
+def installer_asset(rel, linux=None, kind=None):
+    """The release's MSI (preferred) or, for older releases, the one-file PowerShell installer. On Linux the
+    .deb or .rpm package for this system."""
     assets = rel.get("assets", [])
+    linux = hostos.LINUX if linux is None else linux
+    if linux:
+        kind = kind or package_kind()
+        pat = {"deb": r"cd-archive-station_[\w.]+_all\.deb", "rpm": r"cd-archive-station-[\w.]+-\d+\.noarch\.rpm"}.get(kind)
+        return next((a for a in assets if pat and re.fullmatch(pat, a.get("name", ""))), None)
     for pat in (r"CDArchiveStation-[\w.]+\.msi", r"Install-CDArchiveStation-[\w.]+\.ps1"):
         for a in assets:
             if re.fullmatch(pat, a.get("name", "")):
@@ -1226,8 +1546,16 @@ def install_update():
             raise RuntimeError(f"You already have {APP_VERSION}; the newest release is {latest}.")
         UPDATE["message"] = f"Downloading {a['name']} ({a.get('size', 0) // 1024} KB)"
         loc = gh(f"/releases/assets/{a['id']}", accept="application/octet-stream", raw=True)
-        data = urllib.request.urlopen(urllib.request.Request(loc, headers={"User-Agent": "CDArchiveStation"}),
-                                      timeout=120).read() if isinstance(loc, str) else loc
+        if isinstance(loc, str):
+            import tools
+            tools.PROGRESS = lambda g, t: UPDATE.update(got=g, total=t)
+            try:
+                data = tools._get(loc, 300)
+            finally:
+                tools.PROGRESS = None
+                UPDATE.update(got=0, total=0)
+        else:
+            data = loc
         got = hashlib.sha256(data).hexdigest()
         want = re.sub(r"^sha256:", "", str(a.get("digest") or "")).lower()
         if want and got != want:
@@ -1238,6 +1566,8 @@ def install_update():
         inst = os.path.join(UPDATES_DIR, a["name"])
         with open(inst, "wb") as f:
             f.write(data)
+        if hostos.LINUX:
+            return _install_linux_package(inst, latest, got)
         pyw = python_exe()[:-4] + "w.exe"
         if not os.path.exists(pyw):
             pyw = python_exe()
@@ -1270,6 +1600,41 @@ def install_update():
         os._exit(0)
     except Exception as e:                              # noqa: BLE001  shown to the user
         UPDATE.update(stage="error", message=str(e))
+
+
+def linux_update_script(pkg, pid, kind):
+    """Shell script that waits for this app to close, installs the package (the system asks for the
+    password through pkexec), then starts the app again."""
+    q = lambda x: "'" + str(x).replace("'", "'\\''") + "'"
+    inst = (f"pkexec apt-get install -y --reinstall {q(pkg)}" if kind == "deb" else f"pkexec dnf install -y {q(pkg)}")
+    return ("#!/bin/sh\n"
+            f"while kill -0 {int(pid)} 2>/dev/null; do sleep 1; done\n"
+            f"{inst}\n"
+            "exec cd-archive-station\n")
+
+
+def _install_linux_package(inst, latest, got):
+    kind = "deb" if inst.endswith(".deb") else "rpm"
+    if not shutil.which("pkexec"):
+        hostos.open_path(UPDATES_DIR)
+        UPDATE.update(stage="error", message=f"Downloaded {os.path.basename(inst)} to {UPDATES_DIR}: open it with "
+                                             "your software installer (pkexec is missing, so the app can't install it).")
+        return
+    script = os.path.join(UPDATES_DIR, "run_update.sh")
+    with open(script, "w", encoding="utf-8") as f:
+        f.write(linux_update_script(inst, os.getpid(), kind))
+    os.chmod(script, 0o700)
+    UPDATE.update(stage="installing", message=f"Installing {latest}: enter your password when the system asks. "
+                                              "The window reopens by itself.", version=latest, sha256=got)
+    subprocess.Popen(["/bin/sh", script], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    time.sleep(4)
+    try:
+        os.remove(PORT_FILE)
+    except OSError:
+        pass
+    close_app_windows()                                 # the new version opens its own window
+    os._exit(0)
 
 
 # ---------------------------------------------------------------- HTTP
@@ -1313,6 +1678,8 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, open(f, "rb").read(), "image/" + ("jpeg" if ext == "jpg" else ext))
         if not self._auth():
             return self._send(403, {"error": "forbidden"})
+        if u.path == "/api/window":                     # a second launch asks whether a window is open
+            return self._send(200, {"seen": round(time.time() - LAST_PING[0], 1)})
         LAST_PING[0] = time.time()
         if u.path == "/api/state":
             return self._send(200, state())
@@ -1349,6 +1716,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "files": repair.ia_files(ident)[:2000]})
             except Exception as e:
                 return self._send(200, {"ok": False, "message": str(e)})
+        if u.path == "/api/network":
+            return self._send(200, network_view())
         if u.path == "/api/share":
             v = _share().owner_view()
             import tools
@@ -1419,24 +1788,14 @@ class H(BaseHTTPRequestHandler):
             pkg, disc, copy = str(d.get("package", "")), str(d.get("disc", "")), d.get("copy")
             if not pkg or any(ch in pkg for ch in "\\/:") or pkg.startswith(".") or copy not in COPIES + ("all",):
                 return self._send(400, {"ok": False, "message": "bad request"})
-            gone = []
-            for c in (COPIES if copy == "all" else (copy,)):
-                target = os.path.join(copy_root(c), pkg) if not disc.isdigit() else os.path.join(copy_root(c), pkg, f"Disc_{int(disc):02d}")
-                if os.path.isdir(target) and inside_roots(target):
-                    shutil.rmtree(target)
-                    gone.append(c)
-                    parent = os.path.dirname(target)
-                    if disc.isdigit() and os.path.isdir(parent) and not [x for x in os.listdir(parent) if not x.startswith(".")]:
-                        shutil.rmtree(parent)
-            if copy in ("all", "original"):
-                inv = os.path.join(library_root(), "INVENTORY.csv")
-                rs = [r for r in inventory() if not (r["software_package"] == pkg and (not disc.isdigit() or str(r["disc_number"]) == str(int(disc))))]
-                if os.path.exists(inv) and rs != inventory():
-                    with open(inv, "w", newline="", encoding="utf-8") as f:
-                        w = csv.DictWriter(f, list(inventory()[0].keys()) if inventory() else ["software_package"], extrasaction="ignore")
-                        w.writeheader()
-                        w.writerows(rs)
+            gone = delete_copies(pkg, disc, copy)
             return self._send(200, {"ok": True, "deleted": gone})
+        if p == "/api/network":
+            try:
+                ok, msg = network_op(d)
+            except Exception as e:                    # noqa: BLE001  shown to the user
+                ok, msg = False, str(e)
+            return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
         if p == "/api/share":
             try:
                 ok, msg = share_op(d)
@@ -1483,8 +1842,8 @@ class H(BaseHTTPRequestHandler):
                 c["reread_minutes"] = max(5, min(1440, int(d["reread_minutes"])))
             if "eject_after" in d:
                 c["eject_after"] = bool(d["eject_after"])
-            if re.fullmatch(r"[A-Za-z]:", str(d.get("drive", ""))):
-                c["drive"] = d["drive"].upper()
+            if clean_drive(d.get("drive")):
+                c["drive"] = clean_drive(d.get("drive"))
             if d.get("read_mode") in ("deep", "raw", "standard"):
                 c["read_mode"] = d["read_mode"]
             save_cfg(c)
@@ -1501,7 +1860,9 @@ class H(BaseHTTPRequestHandler):
             if not inside_roots(target) or not os.path.exists(target):
                 return self._send(400, {"ok": False})
             if os.path.isdir(target):
-                os.startfile(target)
+                hostos.open_path(target)
+            elif hostos.LINUX:
+                hostos.open_path(os.path.dirname(target))
             else:
                 subprocess.Popen(["explorer", "/select,", target], creationflags=NO_WINDOW)
             return self._send(200, {"ok": True})
@@ -1518,6 +1879,15 @@ def find_edge():
 
 
 def open_window(url):
+    if hostos.LINUX:
+        cmd = hostos.linux_window_command(url)
+        if cmd:
+            os.makedirs(hostos.window_profile_dir(cmd[0]), exist_ok=True) if "--app=" in " ".join(cmd) else None
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        else:
+            print(f"Open {url} in a web browser", flush=True)
+        return
     edge = find_edge()
     prof = window_profile()
     if edge:
@@ -1543,9 +1913,33 @@ def stale_window_pids(procs, prof):
     return out
 
 
+def linux_processes(proc="/proc"):
+    """[(pid, command line)] of this user's visible processes."""
+    out = []
+    for n in os.listdir(proc):
+        if n.isdigit():
+            try:
+                with open(os.path.join(proc, n, "cmdline"), "rb") as f:
+                    out.append((int(n), f.read().rstrip(b"\0").replace(b"\0", b" ").decode("utf-8", "replace")))
+            except OSError:
+                pass
+    return out
+
+
 def close_app_windows():
     """Close every window of the app's own Edge profile. Only one copy of the app runs, so on start (and when
-    an update closes the app) such a window can only be a leftover talking to an app that is gone."""
+    an update closes the app) such a window can only be a leftover talking to an app that is gone.
+    Linux: the same for the app's own Chromium-family profile (a Firefox window is a tab of the user's own
+    browser, so it is left alone)."""
+    if hostos.LINUX:
+        try:
+            exe = next((shutil.which(n) for n in hostos.CHROMIUM_FAMILY if shutil.which(n)), None)
+            pids = stale_window_pids(linux_processes(), hostos.window_profile_dir(exe)) if exe else []
+            for pid in pids:
+                os.kill(pid, 15)
+            return pids
+        except Exception:                                # noqa: BLE001  never stop the app from starting
+            return []
     if os.name != "nt":
         return []
     try:
@@ -1572,6 +1966,17 @@ def open_fresh_window(url):
     open_window(url)
 
 
+def window_open_elsewhere():
+    """Linux: whether the running copy's page asked it anything in the last 10 s (its window is open). There
+    is no window handle to look for, as Windows has."""
+    try:
+        port, token = open(PORT_FILE).read().split()
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/window", headers={"X-Token": token})
+        return json.loads(urllib.request.urlopen(req, timeout=2).read()).get("seen", 99) < 10
+    except Exception:                                    # noqa: BLE001
+        return False
+
+
 def already_running():
     """The URL of the copy that is already serving, or None."""
     try:
@@ -1592,6 +1997,8 @@ def first_copy():
     Windows session and both the new and the classic window (CDArchiveStation.ps1 takes the same one);
     Local\\CDArchiveStation.UI is what 0.6.8 to 0.7.4 took, so an older copy still counts."""
     global _MUTEX
+    if hostos.LINUX:
+        return hostos.take_single_instance_lock()
     if os.name != "nt":
         return True
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -1623,6 +2030,11 @@ def other_copy_process():
 
 def refuse_second_copy():
     """The owner's rule: a second launch does not load. Say so, then point at the open window."""
+    if hostos.LINUX:
+        hostos.error_box("CD Archive Station is already running",
+                         "CD Archive Station is already running on this computer.\n\nOnly one copy can run at a time, "
+                         "so this one will not start. Use the window that is already open.")
+        return
     try:
         ctypes.WinDLL("user32").MessageBoxW(
             None, "CD Archive Station is already running on this PC.\n\nOnly one copy can run at a time, "
@@ -1660,6 +2072,8 @@ def find_app_window():
 def show_existing(url):
     """Second launch: bring the open window to the front, or open one if it was closed (the first copy
     keeps serving for a minute after the window closes, and while a job or a share runs)."""
+    if hostos.LINUX:
+        return
     hwnd = find_app_window()
     if not hwnd:
         if url:
@@ -1697,7 +2111,8 @@ def main():
         # minute, or while a job or a share runs), reopening its window is not a second copy.
         url = already_running()
         if not no_window:
-            if url and not find_app_window():
+            open_already = window_open_elsewhere() if hostos.LINUX else bool(find_app_window())
+            if url and not open_already:
                 open_window(url)
             else:
                 refuse_second_copy()
@@ -1717,11 +2132,14 @@ def main():
     DRIVE.start()
     threading.Thread(target=command_watch, daemon=True).start()
     threading.Thread(target=refresh_redump, daemon=True).start()
+    if os.path.exists(os.path.join(STATE, "network.json")):
+        threading.Thread(target=_network, daemon=True).start()      # queued downloads pick up where they stopped
 
     def reaper():   # exit when the window has been closed for a minute and nothing is running
         while True:
             time.sleep(10)
-            if time.time() - LAST_PING[0] > 60 and not JOB.running() and not movie_busy() and not (SHARE and SHARE.active):
+            if time.time() - LAST_PING[0] > 60 and not JOB.running() and not movie_busy() and not (SHARE and SHARE.active) \
+                    and not network_busy():
                 try:
                     os.remove(PORT_FILE)
                 except OSError:

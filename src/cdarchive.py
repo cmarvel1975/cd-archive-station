@@ -14,16 +14,28 @@ Subcommands:
 import argparse, csv, ctypes, datetime as dt, hashlib, json, os, re, shutil
 import subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hostos
 import redump
 import salvage
 import cooked
 
-CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+CONFIG = os.path.join(hostos.STATE, "config.json")
 _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) else {}
-DRIVE = _cfg.get("drive", "D:")
-REDUMPER = _cfg.get("redumper", r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
+DRIVE = _cfg.get("drive", hostos.default_drive())
+REDUMPER = _cfg.get("redumper", (shutil.which("redumper") or "redumper") if hostos.LINUX else
+                    r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
+
+
+def ensure_redumper():
+    """Linux: find redumper (own install or the app's copy), downloading the pinned release the first time."""
+    global REDUMPER
+    if hostos.LINUX and not os.path.exists(REDUMPER) and not shutil.which(REDUMPER):
+        import tools
+        print("Getting redumper (official release, checked against its SHA-256)…", flush=True)
+        REDUMPER = tools.redumper()
+    return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.7.16"
+APP_VERSION = "0.8.0"
 
 
 def library_root(c):
@@ -33,7 +45,7 @@ def library_root(c):
     ar = (c.get("archive_root") or "").rstrip("\\/")
     if ar:
         return os.path.dirname(ar) if os.path.basename(ar).lower() in ("iso", "images", "original") else ar
-    return os.path.join(os.path.expanduser("~"), "Desktop", "iso_and_files")
+    return hostos.default_library()
 
 
 LIB = library_root(_cfg)
@@ -79,7 +91,10 @@ def log_session(msg):
 
 
 def ps(cmd, timeout=45):
-    """Run PowerShell; a hung CD drive can block WMI forever, so never wait longer than timeout."""
+    """Run PowerShell; a hung CD drive can block WMI forever, so never wait longer than timeout.
+    Linux has no PowerShell: every caller treats "" as "unknown" (Linux code paths don't call it)."""
+    if not hostos.WINDOWS:
+        return ""
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-Command", cmd],
                            capture_output=True, text=True, timeout=timeout)
@@ -118,11 +133,15 @@ DRIVE_ERR_LIMIT = 3      # controller errors in 5 minutes before imaging is refu
 
 
 def media_present():
+    if not hostos.WINDOWS:
+        return tray_state() == "ready" or volume_info() is not None
     out = ps(f"(Get-CimInstance Win32_CDROMDrive | ? Drive -eq '{DRIVE}').MediaLoaded")
     return out.lower() == "true"
 
 
 def volume_info():
+    if not hostos.WINDOWS:
+        return hostos.linux_volume_info(DRIVE)
     name = ctypes.create_unicode_buffer(261)
     fs = ctypes.create_unicode_buffer(261)
     serial = ctypes.c_ulong()
@@ -134,7 +153,31 @@ def volume_info():
             "serial": f"{serial.value >> 16:04X}-{serial.value & 0xFFFF:04X}"}
 
 
+AWAKE_COMMANDS = {"image", "standard", "deep", "salvage", "fill", "repair", "patch", "extract"}
+
+
+def _kernel32():
+    return getattr(getattr(ctypes, "windll", None), "kernel32", None)
+
+
+def keep_awake():
+    """Ask Windows not to sleep while this process runs a disc job (it cannot stop a closed lid or a
+    sleep the owner chooses). Windows drops the request by itself when the process ends. Linux: a systemd
+    inhibitor lock that ends with this process."""
+    k = _kernel32()
+    if not k:
+        return hostos.inhibit_sleep() if hostos.LINUX else False
+    try:
+        return bool(k.SetThreadExecutionState(0x80000000 | 0x00000001))   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    except Exception:
+        return False
+
+
 def cmd_status(a):
+    if not hostos.WINDOWS:
+        print(json.dumps({"Drive": DRIVE, "Name": hostos.linux_drive_name(DRIVE), "MediaLoaded": media_present()}))
+        print(json.dumps(volume_info()))
+        return
     info = ps(f"Get-CimInstance Win32_CDROMDrive | ? Drive -eq '{DRIVE}' | "
               "select Drive,Name,MfrAssignedRevisionLevel,MediaLoaded,MediaType | ConvertTo-Json")
     print(info)
@@ -188,7 +231,8 @@ def already_saved_text(pkg, disc, status):
             f"delete that disc in the Library first; to save this disc as another number, change Disc #.")
 
 
-KNOWN_FILE = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "CDArchiveStation", "known_discs.json")
+KNOWN_FILE = (os.path.join(hostos.STATE, "known_discs.json") if hostos.LINUX else
+              os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "CDArchiveStation", "known_discs.json"))
 
 
 def _known():
@@ -223,6 +267,25 @@ def known_disc(label, serial):
         same = [v for v in k.values() if (v.get("label") or "").lower() == label.lower()]
         hit = max(same, key=lambda v: v.get("when", "")) if same else None
     return (hit["title"], hit.get("package") or norm(hit["title"])) if hit else None
+
+
+_TITLE_FILLER = {"the", "and", "for", "disc", "disk", "edition", "version", "game", "games", "collection", "of"}
+
+
+def plausible_by_size(names, tracks, evidence):
+    """Size twins: a one-track data disc matched only by its length can be a home-made CD-R of the same size
+    (Games Disc 1 came up as a Russian farm game). Keep such a match only when the disc itself (label, folder and
+    file names, program names) contains a word of the game's title. Several tracks make the layout specific enough."""
+    if tracks != 1:
+        return list(names)
+    hay = " ".join(re.sub(r"[^a-z0-9]", "", e.lower()) for e in evidence if e)
+    keep = []
+    for n in names:
+        words = [w for w in re.findall(r"[a-z0-9]+", redump.clean_title(n).lower()) if w not in _TITLE_FILLER]
+        words = [w for w in words if len(w) >= 4] or [w for w in words if len(w) >= 3]
+        if any(w in hay for w in words):
+            keep.append(n)
+    return keep
 
 
 def choose_title(known, redump_names, program, label):
@@ -284,6 +347,13 @@ INSPECT_SECONDS = 8      # a scratched folder makes the drive retry ~10 s per re
 
 
 def drive_root():
+    """Folder that shows the disc's files: E:\\ on Windows; on Linux where the desktop mounted it (mounted
+    now through udisks when it isn't yet)."""
+    if not hostos.WINDOWS:
+        mp = hostos.disc_root(DRIVE)
+        if not mp:
+            raise RuntimeError(f"the disc in {DRIVE} is not mounted and udisks could not mount it")
+        return mp
     return DRIVE + "\\"
 
 
@@ -326,7 +396,11 @@ def cmd_inspect(a):
     top, docs, exes = list(scan["top"]), dict(scan["docs"]), list(scan["exes"])
     total_files, total_bytes = scan["files"], scan["bytes"]
     ver = ""
-    if exes:
+    if exes and not hostos.WINDOWS:
+        ver = "\n".join(" | ".join([x] + [hostos.pe_version_info(x).get(k, "") for k in
+                                           ("ProductName", "CompanyName", "FileDescription", "ProductVersion")])
+                        for x in exes[:25])
+    elif exes:
         lst = ",".join("'" + x.replace("'", "''") + "'" for x in exes[:25])
         ver = ps(f"@({lst}) | % {{ $v=(Get-Item -LiteralPath $_).VersionInfo; "
                  "'{0} | {1} | {2} | {3} | {4}' -f $_,$v.ProductName,$v.CompanyName,$v.FileDescription,$v.ProductVersion }",
@@ -348,6 +422,13 @@ def cmd_inspect(a):
         by_size = redump.by_layout(*lay) if lay else []
     except Exception:
         by_size = []
+    if by_size and lay:
+        evidence = [vi["label"]] + top + list(docs) + list(docs.values()) + ver.splitlines() + [os.path.basename(x) for x in exes]
+        kept = plausible_by_size(by_size, lay[1], evidence)
+        if len(kept) < len(by_size):
+            applog("identify: same size as " + ", ".join(g for g in by_size if g not in kept)
+                   + " on redump, but nothing on the disc names that game: not used as the title")
+        by_size = kept
     sug, source = choose_title(known_disc(vi["label"], vi["serial"]), by_size, sug, vi["label"])
     title0 = sug
     sug, pkg = pick_package(sug, vi["label"], rows())
@@ -401,7 +482,7 @@ def device_hash(length):
     """Independent second read of the data track through Windows (cooked 2048-byte sectors)."""
     h = hashlib.sha256()
     got = 0
-    with open(r"\\.\%s" % DRIVE, "rb", buffering=0) as f:
+    with open(hostos.raw_path(DRIVE), "rb", buffering=0) as f:
         while got < length:
             n = min(64 * 2048, length - got)
             try:
@@ -462,7 +543,7 @@ def preflight(seconds=12, mb=24):
 def _preflight_read(seconds, mb):
     got = 0
     try:
-        with open(r"\\.\%s" % DRIVE, "rb", buffering=0) as f:
+        with open(hostos.raw_path(DRIVE), "rb", buffering=0) as f:
             f.read(64 * 2048)  # spin-up, not timed
             t0 = time.time()
             while got < mb * 1048576 and time.time() - t0 < seconds:
@@ -531,8 +612,61 @@ def make_zip(zip_path, files):
     return bad is None
 
 
+def _tree(root):
+    """['\\DIR\\FILE.EXT|size', ...] of every file under root, sorted (names upper-case, Windows style)."""
+    out = []
+    for d, _, files in os.walk(root):
+        for fn in files:
+            p = os.path.join(d, fn)
+            try:
+                size = os.path.getsize(p)
+            except OSError:
+                continue
+            out.append(os.sep + os.path.relpath(p, root).replace(os.sep, "\\").upper() + "|" + str(size))
+    return sorted(out)
+
+
+def compare_trees(disc, image):
+    """{'ok', 'summary'} for two sorted file lists (names and sizes), worded like the Windows mount test."""
+    a, b = collections_counter(disc), collections_counter(image)
+    diff = sum(((a - b) + (b - a)).values())
+    files, img = len(disc), len(image)
+    ok = diff == 0 and files == img and files > 0
+    return {"ok": ok, "summary": (f"mount test passed: all {files} files present with identical sizes" if ok
+                                  else f"mount test found {diff} differences ({files} on disc, {img} in image)")}
+
+
+def collections_counter(items):
+    import collections
+    return collections.Counter(items)
+
+
+def mount_test_linux(iso):
+    """Linux: mount the ISO read-only through udisks (no root) and compare it with the disc like Windows does.
+    Without udisks, compare the file sizes the image's own file system lists with the disc's files."""
+    try:
+        disc = _tree(drive_root())
+    except Exception as e:                       # noqa: BLE001  shown as "could not run"
+        return {"ok": False, "summary": f"mount test could not run: {e}"}
+    try:
+        loop, mp = hostos.loop_mount(iso)
+        try:
+            return compare_trees(disc, _tree(mp))
+        finally:
+            hostos.loop_unmount(loop)
+    except Exception as e:                       # noqa: BLE001  fall back to the image's own file list
+        import iso9660
+        with iso9660.Image(iso) as img:
+            sizes = sorted(str(f["size"]) for f in iso9660.walk(img) if not f["dir"])
+        r = compare_trees(sorted(x.rsplit("|", 1)[1] for x in disc), sizes)
+        r["summary"] += f" (sizes only: {e})"
+        return r
+
+
 def mount_test(iso):
     """Mount the ISO in Windows and compare its whole file tree (names and sizes) with the disc in the drive."""
+    if not hostos.WINDOWS:
+        return mount_test_linux(iso)
     script = (
         f"$i='{iso}'; $m=Mount-DiskImage -ImagePath $i -PassThru -EA Stop; Start-Sleep 2; "
         "$l=($m | Get-Volume).DriveLetter; "
@@ -597,6 +731,7 @@ def cmd_image(a):
     work = os.path.join(ddir, f"_work_{stamp}")
     os.makedirs(work)
     log_session(f"START imaging {pkg} disc {nn} (label {vi['label']}, serial {vi['serial']})")
+    ensure_redumper()
     cmd = [REDUMPER, "disc", f"--drive={DRIVE}", f"--image-path={work}",
            f"--image-name={base}", f"--retries={RETRIES}", "--overread-leadout"]
     t0 = time.time()
@@ -654,7 +789,7 @@ def run_salvage(a, pkg, disc, row=None):
     log_session(f"START file copy {pkg} disc {disc:02d} -> {dest}")
     def prog(i, n, rel, pct):
         stage(base, f"Copying files {pct}%: file {i} of {n}  {rel}")
-    s = salvage.salvage(DRIVE + "\\", dest, a.title, progress=prog, log=lambda m: log_session(f"{pkg} disc {disc:02d}: {m}"))
+    s = salvage.salvage(drive_root(), dest, a.title, progress=prog, log=lambda m: log_session(f"{pkg} disc {disc:02d}: {m}"))
     txt = (f"{s['ok'] + s['recovered_online']} of {s['files']} files complete"
            + (f", {s['incomplete']} incomplete ({s['missing_bytes']:,} bytes unreadable)" if s["incomplete"] else "")
            + (f", {s['folder_errors']} unreadable folder(s)" if s["folder_errors"] else "")
@@ -1561,13 +1696,16 @@ def cmd_move(a):
 
 def cmd_report(a):
     rs = rows()
-    du = shutil.disk_usage("C:\\")
+    du = shutil.disk_usage("C:\\" if hostos.WINDOWS else (LIB if os.path.isdir(LIB) else os.path.expanduser("~")))
     total = sum(int(r["image_size_bytes"] or 0) for r in rs)
     pk = {}
     for r in rs:
         pk.setdefault(r["software_package"], []).append(r)
-    drive = ps(f"Get-CimInstance Win32_CDROMDrive | ? Drive -eq '{DRIVE}' | % {{ $_.Name + ' (firmware ' + $_.MfrAssignedRevisionLevel + ')' }}")
-    osv = ps("(Get-CimInstance Win32_OperatingSystem) | % { $_.Caption + ' ' + $_.Version }")
+    if hostos.WINDOWS:
+        drive = ps(f"Get-CimInstance Win32_CDROMDrive | ? Drive -eq '{DRIVE}' | % {{ $_.Name + ' (firmware ' + $_.MfrAssignedRevisionLevel + ')' }}")
+        osv = ps("(Get-CimInstance Win32_OperatingSystem) | % { $_.Caption + ' ' + $_.Version }")
+    else:
+        drive, osv = hostos.linux_drive_name(DRIVE), hostos.os_name()
     cnt = {s: sum(1 for r in rs if r["verification_status"] == s) for s in BADGE}
     L = ["# Archival Report", "", f"_Updated {now()}_", "",
          "> [!IMPORTANT]",
@@ -1575,12 +1713,13 @@ def cmd_report(a):
          + (f" ({cnt['PROTECTED']} copy-protected)" if cnt['PROTECTED'] else "") + " · "
          f"**{cnt['COMPLETED_WITH_ERRORS']}** with errors · **{cnt['PARTIAL'] + cnt['FAILED']}** partial/failed",
          "", "## System", "", "| Item | Value |", "|---|---|",
-         f"| Computer | {os.environ.get('COMPUTERNAME')} |", f"| Windows | {osv} |",
+         f"| Computer | {os.environ.get('COMPUTERNAME') or __import__('socket').gethostname()} |",
+         f"| {'Windows' if hostos.WINDOWS else 'System'} | {osv} |",
          f"| Optical drive | {DRIVE} {drive} |",
          f"| Imaging software | CD Archive Station {APP_VERSION} deep read (raw sectors + C2 + ECC repair); {REDUMPER_VER} for drives with scrambled reads |",
          f"| Archive location | `{LIB}` (original\\, fixed\\, patched\\, files\\) |",
          f"| Archive size | {total / 1073741824:.2f} GB |",
-         f"| C: free | {du.free / 1073741824:.1f} GB of {du.total / 1073741824:.1f} GB |",
+         f"| {'C:' if hostos.WINDOWS else 'Disk'} free | {du.free / 1073741824:.1f} GB of {du.total / 1073741824:.1f} GB |",
          "", "## Packages", "", "| Package | Discs | Formats | Statuses | Package state |", "|---|---|---|---|---|"]
     for p, prs in pk.items():
         sf = os.path.join(ROOT, p, ".package_state.json")
@@ -1599,6 +1738,18 @@ def cmd_report(a):
 
 
 def ioctl_eject():
+    if not hostos.WINDOWS:
+        try:
+            import scsi
+            with scsi.Drive(DRIVE) as d:
+                if d.eject():
+                    return True
+        except OSError:
+            pass
+        try:
+            return subprocess.run(["eject", DRIVE], capture_output=True, timeout=30).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
     k = ctypes.windll.kernel32
     k.CreateFileW.restype = ctypes.c_void_p
     h = k.CreateFileW(r"\\.\%s" % DRIVE, 0xC0000000, 3, None, 3, 0, None)
@@ -1613,7 +1764,10 @@ def ioctl_eject():
 
 
 def cmd_eject(a):
-    r = subprocess.run([REDUMPER, "eject", f"--drive={DRIVE}"], capture_output=True, text=True)
+    try:
+        r = subprocess.run([REDUMPER, "eject", f"--drive={DRIVE}"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):          # no redumper (normal on Linux): eject directly
+        r = subprocess.CompletedProcess([], 1)
     time.sleep(3)
     method = "redumper"
     if r.returncode != 0 or media_present():
@@ -1683,6 +1837,8 @@ def main():
      "deep": cmd_deep, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
      "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
     code = 0
+    if a.c in AWAKE_COMMANDS:
+        keep_awake()
     try:
         fn(a)
     except SystemExit as e:

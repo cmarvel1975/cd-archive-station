@@ -72,6 +72,11 @@ button,input,select,textarea{font:inherit;color:inherit}
 .dot.warn{background:var(--warn);box-shadow:0 0 0 4px var(--warn-bg)}
 .dot.busy{background:var(--accent);box-shadow:0 0 0 4px var(--info-bg),0 0 14px var(--accent);animation:pulse 1.4s infinite}
 @keyframes pulse{50%{opacity:.35}}
+.pbar{height:6px;border-radius:6px;background:var(--todo);overflow:hidden;margin-top:8px;position:relative}
+.pbar i{display:block;height:100%;width:0;border-radius:6px;background:linear-gradient(90deg,var(--ok),var(--accent));transition:width .5s ease}
+.pbar.ind i{width:30%!important;position:absolute;animation:indet 1.3s ease-in-out infinite;transition:none}
+@keyframes indet{from{left:-30%}to{left:100%}}
+@media (prefers-reduced-motion:reduce){.pbar.ind i{animation:pulse 1.6s infinite;left:0}}
 .muted{color:var(--muted)}
 /* main */
 main{overflow:auto;padding:22px 28px 26px;min-width:0}
@@ -86,8 +91,8 @@ main{overflow:auto;padding:22px 28px 26px;min-width:0}
 .card h2 .sub{font-weight:400;font-size:13px;color:var(--muted);margin-left:auto}
 .stack{display:flex;flex-direction:column;gap:18px;min-width:0}
 /* hero */
-.hero{display:grid;grid-template-columns:300px minmax(0,1fr);gap:26px;align-items:center}
-.disc{width:300px;height:300px;position:relative}
+.hero{display:grid;grid-template-columns:256px minmax(0,1fr);gap:26px;align-items:center}
+.disc{width:256px;height:256px;position:relative}
 .disc canvas{position:absolute;inset:0;width:100%;height:100%}
 .disc svg.ringsvg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .sheen{position:absolute;inset:8%;border-radius:50%;pointer-events:none;opacity:.22;mix-blend-mode:screen;
@@ -104,19 +109,27 @@ main{overflow:auto;padding:22px 28px 26px;min-width:0}
 .hub span{display:block;font-size:11.5px;color:var(--muted);margin-top:5px;text-transform:uppercase;letter-spacing:.09em}
 .legend{display:flex;justify-content:center;gap:14px;margin-top:10px;font-size:12.5px;color:var(--muted);flex-wrap:wrap}
 .legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:6px;vertical-align:0}
-.eyebrow{font-size:12px;text-transform:uppercase;letter-spacing:.12em;color:var(--accent);font-weight:700;display:flex;align-items:center;gap:8px}
-.eyebrow::before{content:"";width:18px;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--accent),var(--accent2))}
-.status-title{font:700 28px/1.15 var(--disp);letter-spacing:-.02em;margin-top:8px}
-.status-sub{color:var(--text2);font-size:15px;margin-top:6px;min-height:22px;word-break:break-word}
-.chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
+.eyebrow{font-size:12px;text-transform:uppercase;letter-spacing:.12em;color:var(--accent);font-weight:700;display:flex;align-items:center;gap:8px;
+  height:18px;min-width:0}
+.eyebrow::before{content:"";width:18px;height:2px;border-radius:2px;flex:none;background:linear-gradient(90deg,var(--accent),var(--accent2))}
+.eyebrow span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+/* every live line has a fixed height: changing text never moves or rescales the page */
+.status-title{font:700 28px/1.2 var(--disp);letter-spacing:-.02em;margin-top:8px;height:34px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status-sub{color:var(--text2);font-size:15px;line-height:22px;margin-top:6px;height:44px;overflow:hidden;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
+.chips{display:flex;flex-wrap:nowrap;gap:7px;margin-top:12px;height:30px;overflow:hidden}
+.chips .chip{flex:none}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:var(--panel2);
   border:1px solid var(--line);font-size:13px;color:var(--text2);max-width:100%}
 .chip b{color:var(--text);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
 .stat{background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:11px 13px;position:relative;overflow:hidden}
-.stat small{display:block;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.07em}
-.stat b{display:block;font:700 21px/1.25 var(--disp);white-space:nowrap;font-variant-numeric:tabular-nums;margin-top:2px}
-.stat canvas{position:absolute;right:8px;bottom:8px;width:44%;height:30px;opacity:.95}
+.stat small{display:block;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.07em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat .of{display:block;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:16px}
+.stat .bar{height:4px;border-radius:4px;background:var(--todo);margin-top:6px;overflow:hidden}
+.stat .bar i{display:block;height:100%;width:0;border-radius:4px;background:linear-gradient(90deg,var(--ok),var(--accent));transition:width .8s ease}
+.stat b{display:block;font:700 21px/1.25 var(--disp);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;margin-top:2px;position:relative}
+.stat canvas{display:block;width:100%;height:20px;margin-top:6px;opacity:.95}
 /* timeline */
 .tl{position:relative;display:grid;grid-template-columns:repeat(6,1fr);margin-top:20px;padding-top:2px}
 .tl-line{position:absolute;left:calc(100%/12);right:calc(100%/12);top:18px;height:3px;border-radius:3px;background:var(--todo)}
@@ -128,9 +141,10 @@ main{overflow:auto;padding:22px 28px 26px;min-width:0}
 .node.done .c{background:var(--ok);border-color:var(--ok);color:#06231a;box-shadow:0 0 16px color-mix(in srgb,var(--ok) 55%,transparent)}
 .node.done b{color:var(--ok)}
 .node.now .c{border-color:var(--accent);color:var(--text);box-shadow:0 0 0 5px var(--info-bg),0 0 22px var(--accent)}
-.node.now .c::after{content:"";position:absolute;inset:-8px;border-radius:50%;border:2px solid var(--accent);opacity:.6;animation:ping 1.6s ease-out infinite}
+.node.now .c{animation:ping 1.6s ease-out infinite}
 .node.now b{color:var(--text)}
-@keyframes ping{from{transform:scale(.8);opacity:.7}to{transform:scale(1.35);opacity:0}}
+@keyframes ping{0%{box-shadow:0 0 0 5px var(--info-bg),0 0 22px var(--accent),0 0 0 0 color-mix(in srgb,var(--accent) 60%,transparent)}
+  100%{box-shadow:0 0 0 5px var(--info-bg),0 0 22px var(--accent),0 0 0 12px transparent}}
 /* form */
 label.f{display:block;font-size:12.5px;color:var(--muted);margin:0 0 5px;font-weight:650;text-transform:uppercase;letter-spacing:.06em}
 .in{width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--line2);background:color-mix(in srgb,var(--bg) 55%,transparent);outline:none;font-size:15px;transition:.15s}
@@ -175,7 +189,24 @@ select.in option{background:var(--panel-solid)}
 details.log summary{cursor:pointer;color:var(--text2);font-weight:600;list-style:none;display:flex;align-items:center;gap:8px;font-size:14px}
 details.log summary::-webkit-details-marker{display:none}
 pre#log{font:12.5px/1.55 var(--mono);background:color-mix(in srgb,var(--bg) 70%,transparent);border:1px solid var(--line);border-radius:12px;padding:12px;
-  max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:10px 0 0;color:var(--text2)}
+  overflow:auto;white-space:pre-wrap;word-break:break-all;margin:0;color:var(--text2);flex:1;min-height:0}
+pre#log .e{color:var(--bad)} pre#log .w{color:var(--warn)} pre#log .k{color:var(--accent)} pre#log .g{color:var(--ok)}
+/* the Station page fills the window: the activity card takes the height left over */
+main{display:flex;flex-direction:column}
+main > .view.on{flex:none}
+#v-station.on{display:flex;flex-direction:column;flex:1 1 0;min-height:0}
+#v-station .grid{flex:1 1 0;min-height:0;align-items:stretch;grid-template-rows:minmax(0,1fr)}
+#v-station .stack{min-height:0}
+.actcard{flex:1 1 0;min-height:150px;display:flex;flex-direction:column;padding:16px 20px}
+.actcard h2{margin-bottom:10px}
+.acthead{display:flex;align-items:center;gap:10px}
+.acthead .live{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.running .acthead .live{background:var(--accent);box-shadow:0 0 10px var(--accent);animation:pulse 1.4s infinite}
+details.how summary{cursor:pointer;list-style:none;overflow:hidden;padding:2px 4px 2px 0;display:flex;align-items:center;gap:8px;font:650 16px var(--disp);color:var(--text)}
+details.how summary::-webkit-details-marker{display:none}
+details.how summary::after{content:"";margin-left:auto;width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg) translateY(-3px);transition:transform .2s}
+details.how[open] summary::after{transform:rotate(225deg) translate(-2px,-2px)}
+details.how ul{margin-top:12px}
 /* library */
 .libgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
 .pkg{cursor:pointer;transition:transform .15s,box-shadow .15s;display:grid;grid-template-columns:64px 1fr;gap:14px;align-items:center}
@@ -239,6 +270,9 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
 .sharelink{font:14px var(--mono);padding:10px 12px;border-radius:12px;border:1px solid var(--line2);background:color-mix(in srgb,var(--bg) 55%,transparent);word-break:break-all}
 .codebox{font:700 26px/1.2 var(--mono);letter-spacing:.12em;padding:14px;border-radius:14px;text-align:center;background:var(--ok-bg);color:var(--ok);border:1px dashed color-mix(in srgb,var(--ok) 50%,transparent)}
 .req{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.rprog{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:12.5px;height:18px;font-variant-numeric:tabular-nums}
+.rprog .bar{flex:0 0 160px;height:6px;border-radius:6px;background:var(--todo);overflow:hidden}
+.rprog .bar i{display:block;height:100%;border-radius:6px;background:linear-gradient(90deg,var(--ok),var(--accent));transition:width .8s ease}
 .shclear{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px;font-size:12.5px}
 .mvbar{height:8px;border-radius:8px;background:var(--todo);overflow:hidden;margin-top:12px}
 .mvbar i{display:block;height:100%;width:0;border-radius:8px;background:linear-gradient(90deg,var(--ok),var(--accent),var(--accent2));transition:width .6s ease}
@@ -258,6 +292,30 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
 .mvitem:last-child{border-bottom:0}
 .gamepick{max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:6px 10px;margin-top:8px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.lx .win-only{display:none!important}
+/* network (friends' libraries) */
+.ntabs{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:14px;background:var(--panel2)}
+.ntab{border:0;background:none;color:var(--text2);font-weight:650;font-size:14px;padding:8px 16px;border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+.ntab.on{background:var(--panel-solid);color:var(--text);box-shadow:0 1px 0 var(--line2)}
+.ntab .cnt{min-width:22px;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent);font-size:12px;text-align:center}
+.npane{display:none}.npane.on{display:block}
+.nbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.ntbl{table-layout:fixed;width:100%;font-size:13.5px}
+.ntbl th{position:sticky;top:0;background:var(--panel-solid);z-index:1;white-space:nowrap;cursor:default}
+.ntbl th[data-sort]{cursor:pointer}.ntbl th[data-sort]:hover{color:var(--text)}
+.ntbl td{vertical-align:middle;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;height:44px;padding-top:4px;padding-bottom:4px}
+.ntbl tr.hit:hover td{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.nwrap{max-height:calc(100vh - 290px);min-height:220px;overflow:auto;border:1px solid var(--line);border-radius:14px}
+.ndot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--muted);margin-right:8px;vertical-align:middle}
+.ndot.on{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 20%,transparent)}
+.nacts{display:flex;gap:6px;justify-content:flex-end}
+.nacts .iconbtn{width:32px;height:32px;border-radius:9px}
+.segbar{display:flex;gap:1px;height:10px;border-radius:4px;overflow:hidden;background:var(--line)}
+.segbar i{flex:1;background:color-mix(in srgb,var(--muted) 25%,transparent)}
+.segbar i.h{background:var(--ok)}.segbar i.p{background:var(--accent)}
+.nsub{font-size:12px;color:var(--muted);margin-top:3px;overflow:hidden;text-overflow:ellipsis}
+.nfoot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;font-size:13px;color:var(--muted);flex-wrap:wrap}
+.nempty{padding:34px;text-align:center;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -273,6 +331,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
     <button class="nav" data-view="play"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="5" width="19" height="13" rx="2.5"/><path d="M10 9l5 2.5-5 2.5z" fill="currentColor"/><path d="M8 21h8"/></svg>Mount &amp; Play</button>
     <button class="nav" data-view="movies"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Movies</button>
     <button class="nav" data-view="share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>Sharing<span class="navbadge" id="sharebadge" style="display:none"></span></button>
+    <button class="nav" data-view="net"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M12 7.5v4M12 11.5L6.6 16M12 11.5l5.4 4.5M7.5 18h9"/></svg>Network<span class="navbadge" id="netbadge" style="display:none"></span></button>
     <button class="nav" data-view="logs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 11h7M9 15h7M9 19h4"/></svg>Logs</button>
     <button class="nav" data-view="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
     <div class="spacer"></div>
@@ -286,7 +345,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
   <main>
     <div class="card glass" id="helperbar" style="display:none;margin-bottom:16px;align-items:center;gap:14px;border:1px solid var(--warn)">
       <span class="dot warn"></span>
-      <div style="flex:1"><b id="hb-title">Game helpers missing</b><div class="muted" id="hb-sub" style="font-size:13px">Old games need these to mount and run. Official downloads, signature-checked; Windows asks for permission once.</div></div>
+      <div style="flex:1"><b id="hb-title">Game helpers missing</b><div class="muted" id="hb-sub" style="font-size:13px">Old games need these to mount and run. Official downloads, signature-checked; Windows asks for permission once.</div><div class="pbar" id="hb-bar" style="visibility:hidden" aria-hidden="true"><i></i></div></div>
       <button class="btn primary" id="hb-install">Install</button><button class="btn" id="hb-later">Not now</button>
     </div>
     <!-- STATION -->
@@ -315,16 +374,16 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
                 <div class="legend"><span><i style="background:var(--ok)"></i>proven</span><span><i style="background:var(--warn)"></i>repaired</span><span><i style="background:var(--bad)"></i>not proven yet</span><span><i style="background:var(--prot)"></i>copy protection</span><span><i style="background:var(--accent)"></i>laser</span><span><i style="background:var(--todo);outline:1px solid var(--line2)"></i>to do</span></div>
               </div>
               <div style="min-width:0">
-                <div class="eyebrow" id="maplbl">Sector map · no read running</div>
+                <div class="eyebrow"><span id="maplbl">Sector map · no read running</span></div>
                 <div class="status-title" id="stitle">Waiting for a disc</div>
                 <div class="status-sub" id="ssub">Put a CD in the drive.</div>
                 <div class="chips" id="chips"></div>
-                <div class="stats">
-                  <div class="stat"><small>Speed</small><b id="s-speed">–</b><canvas id="spark"></canvas></div>
-                  <div class="stat"><small>Time left · pass</small><b id="s-eta">–</b></div>
-                  <div class="stat"><small>Sectors read</small><b id="s-done">–</b></div>
-                  <div class="stat"><small>Not proven · repaired</small><b id="s-bad">–</b></div>
-                </div>
+            <div class="stats" role="group" aria-label="Read figures">
+              <div class="stat"><small>Speed</small><b id="s-speed">–</b><canvas id="spark" aria-hidden="true"></canvas></div>
+              <div class="stat"><small>Time left</small><b id="s-eta">–</b><span class="of" id="s-etaof"></span></div>
+              <div class="stat"><small>Sectors read</small><b id="s-done">–</b><div class="bar" aria-hidden="true"><i id="s-donebar"></i></div><span class="of" id="s-doneof"></span></div>
+              <div class="stat"><small>Damaged · fixed</small><b id="s-bad">–</b><span class="of" id="s-badof"></span></div>
+            </div>
               </div>
             </div>
             <div class="tl" id="steps"><div class="tl-line"><i id="tlfill"></i></div></div>
@@ -335,8 +394,9 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
             <div id="r-body"></div>
           </div>
 
-          <div class="card glass" style="padding:14px 20px">
-            <details class="log" id="logbox"><summary>▸ Activity log <span class="muted" id="logcount" style="font-weight:400"></span></summary><pre id="log"></pre></details>
+          <div class="card glass actcard" id="logbox">
+            <h2 class="acthead"><i class="live" aria-hidden="true"></i>Activity <span class="sub" id="logcount"></span></h2>
+            <pre id="log" aria-live="off"></pre>
           </div>
         </div>
 
@@ -367,15 +427,15 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
             <button class="btn" id="b-finishnow" style="width:100%;margin-top:8px;display:none" title="Stop retrying damaged sectors and save what is proven now" aria-label="Stop retrying damaged sectors and save what is proven now">Finish now and save</button>
             <button class="btn danger" id="b-cancel" style="width:100%;margin-top:8px;display:none">Stop current task</button>
           </div>
-          <div class="card glass how">
-            <h2 style="color:var(--text)">How it works</h2>
+          <details class="card glass how" id="howbox">
+            <summary>How it works</summary>
             <ul>
               <li><span>1</span><div>The drive is asked for <b>raw sectors with C2 error flags</b>. Every data sector is <b>proven</b> by its own EDC checksum, so one clean pass is enough.</div></li>
               <li><span>2</span><div>Damaged sectors are <b>repaired with the disc's own ECC</b>, then re-read slower and from other angles; reads are <b>voted</b> byte by byte.</div></li>
               <li><span>3</span><div>Music is read as one stream and checked against <b>redump.org</b>. The result names every file a bad sector touches.</div></li>
               <li><span>4</span><div>Still damaged? <b>Library → Repair</b> fills it from a patch or another copy, but only bytes the disc proves match.</div></li>
             </ul>
-          </div>
+          </details>
         </div>
       </div>
     </section>
@@ -392,22 +452,22 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
           <div style="width:110px"><label class="f" for="imp-disc">Disc</label><input class="in" id="imp-disc" type="number" min="1" max="99" style="width:100%"></div>
           <button class="btn primary" id="imp-go">Add to library</button><button class="btn" id="imp-cancel">Cancel</button></div>
         <div id="imp-files" class="muted" style="margin-top:12px;font-size:13px"></div>
-        <div id="imp-msg" style="margin-top:10px"></div></div>
+        <div id="imp-msg" style="margin-top:10px;min-height:20px"></div><div class="pbar" id="imp-bar" style="visibility:hidden" aria-hidden="true"><i></i></div></div>
       <div class="libgrid" id="lib"></div>
     </section>
 
     <!-- MOUNT & PLAY -->
     <section class="view" id="v-play">
-      <div class="top"><div><h1>Mount &amp; Play</h1><p>Mount an archived disc, install the game in DOSBox or Windows, and test it.</p></div>
+      <div class="top"><div><h1>Mount &amp; Play</h1><p data-lx="Mount an archived disc, install the game in DOSBox or Wine, and test it.">Mount an archived disc, install the game in DOSBox or Windows, and test it.</p></div>
         <select class="in" id="p-pick" style="width:360px"></select></div>
       <div class="grid">
         <div class="stack">
           <div class="card glass"><h2>Disc image <span class="sub" id="p-sub"></span></h2>
             <div id="p-images"><div class="muted">Pick a disc at the top.</div></div>
             <div class="btns" style="grid-template-columns:1fr auto auto">
-              <button class="btn" data-op="mount">Mount in Windows</button><button class="iconbtn" data-op="unmount" title="Unmount all virtual discs" aria-label="Unmount all virtual discs"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5l7 9H5z"/><path d="M5 19h14"/></svg></button><button class="iconbtn" data-op="test" title="Test the image against its hashes" aria-label="Test the image against its hashes"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></button></div>
-            <label class="check" style="margin-top:10px"><input type="checkbox" id="p-music"> Mount with music tracks (BIN/CUE, needs WinCDEmu)</label>
-            <p class="muted" style="font-size:13px;margin:8px 0 0">Mounts on the last free drive letter (Z:, then Y:, and so on), never on a letter your PC already uses.</p>
+              <button class="btn" data-op="mount" data-lx="Mount the image">Mount in Windows</button><button class="iconbtn" data-op="unmount" title="Unmount all virtual discs" aria-label="Unmount all virtual discs"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5l7 9H5z"/><path d="M5 19h14"/></svg></button><button class="iconbtn" data-op="test" title="Test the image against its hashes" aria-label="Test the image against its hashes"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></button></div>
+            <label class="check win-only" style="margin-top:10px"><input type="checkbox" id="p-music"> Mount with music tracks (BIN/CUE, needs WinCDEmu)</label>
+            <p class="muted" style="font-size:13px;margin:8px 0 0" data-lx="Mounts the .iso read-only, like a USB stick: it shows up in your file manager. No password needed. (Music tracks play in DOSBox.)">Mounts on the last free drive letter (Z:, then Y:, and so on), never on a letter your PC already uses.</p>
             <div id="p-mounted" class="muted" style="font-size:13.5px;margin-top:8px"></div>
             <div id="p-test"></div>
           </div>
@@ -419,14 +479,14 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
             <button class="btn" data-op="dosbox_shell" style="width:100%">Open a DOS prompt on the CD</button>
             <p class="muted" style="font-size:13px;margin:10px 0 0">Inside DOSBox the CD is drive D: (with its music tracks) and the game gets its own C: drive, the folder <b id="p-cdir">play\&lt;game&gt;\C</b> in the library. These letters exist only inside DOSBox: your PC's own C: and D: drives are never touched.</p>
           </div>
-          <div class="card glass"><h2>Windows games</h2>
+          <div class="card glass"><h2 data-lx="Windows games (with Wine)">Windows games</h2>
             <button class="btn" data-op="windows_setup" style="width:100%">Mount and run the installer</button>
-            <p class="muted" style="font-size:13px;margin:10px 0 0">Mounts the CD on the last free drive letter and starts the install program chosen above. No admin rights needed.</p>
+            <p class="muted" style="font-size:13px;margin:10px 0 0" data-lx="Mounts the CD and starts the install program chosen above with Wine. Without Wine it opens the CD in your file manager.">Mounts the CD on the last free drive letter and starts the install program chosen above. No admin rights needed.</p>
           </div>
         </div>
         <div class="stack">
           <div class="card glass"><h2>Helper programs</h2><div id="p-tools"></div>
-            <div class="muted" id="p-toolmsg" style="font-size:13.5px;margin-top:10px"></div></div>
+            <div class="muted" id="p-toolmsg" style="font-size:13.5px;margin-top:10px;min-height:20px"></div><div class="pbar" id="p-toolbar" style="visibility:hidden" aria-hidden="true"><i></i></div></div>
           <div class="card glass how"><h2 style="color:var(--text)">Which copy is used</h2>
             <ul><li><span>1</span><div><b>Patched</b> if there is one (latest official version), else</div></li>
             <li><span>2</span><div><b>Fixed</b> (repaired from a proven outside source), else</div></li>
@@ -515,6 +575,50 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
       </div>
     </section>
 
+    <!-- NETWORK -->
+    <section class="view" id="v-net">
+      <div class="top"><div><h1>Network</h1><p>Your friends' libraries: search them, browse them, and download discs straight from their PC.</p></div>
+        <div class="ntabs" role="tablist"><button class="ntab on" data-ntab="search" role="tab">Search</button><button class="ntab" data-ntab="friends" role="tab">Friends <span class="cnt" id="n-fcnt">0</span></button><button class="ntab" data-ntab="transfers" role="tab">Transfers <span class="cnt" id="n-tcnt">0</span></button></div></div>
+      <div class="npane on" id="n-search"><div class="card glass">
+        <div class="nbar"><input class="in" id="n-q" placeholder="Search every friend's library…" style="flex:1 1 280px;width:auto">
+          <select class="in" id="n-friend" style="width:200px" aria-label="Whose library"><option value="">All friends</option></select>
+          <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:13.5px;white-space:nowrap"><input type="checkbox" id="n-ver"> Verified only</label>
+          <button class="btn primary" id="n-go">Search</button></div>
+        <div class="nwrap"><table class="ntbl" id="n-res"><colgroup><col style="width:36%"><col style="width:8%"><col style="width:11%"><col style="width:11%"><col style="width:16%"><col style="width:18%"><col style="width:118px"></colgroup>
+          <thead><tr><th data-sort="title">Title</th><th data-sort="disc">Disc</th><th data-sort="copy">Copy</th><th data-sort="size">Size</th><th data-sort="status">Status</th><th data-sort="friend_name">Friend</th><th></th></tr></thead><tbody></tbody></table>
+          <div class="nempty" id="n-resempty">Add a friend on the Friends tab, then search here. Double-click a row to download it.</div></div>
+        <div class="nfoot"><span id="n-rescount"></span><span>Double-click a result, or press its download button.</span></div></div></div>
+      <div class="npane" id="n-friends"><div class="grid">
+        <div class="stack"><div class="card glass"><h2>Friends</h2>
+          <div class="nwrap" style="max-height:none;min-height:0"><table class="ntbl" id="n-fr"><colgroup><col style="width:34%"><col style="width:15%"><col style="width:17%"><col style="width:15%"><col style="width:19%"><col style="width:164px"></colgroup>
+            <thead><tr><th>Name</th><th>Games</th><th>Size</th><th>Ping</th><th>Seen</th><th></th></tr></thead><tbody></tbody></table>
+            <div class="nempty" id="n-frempty">No friends yet. Ask a friend for their share link and an invite code, then add them here.</div></div></div>
+          <div class="card glass"><h2>Let friends download from you</h2>
+            <div id="n-shst" class="muted" style="font-size:14px"></div>
+            <div id="n-inv" style="margin-top:10px"></div>
+            <div class="frow" style="grid-template-columns:1fr 1fr;margin-top:12px"><div><label class="f" for="n-name">This station's name</label><input class="in" id="n-name" maxlength="60"></div>
+              <div><label class="f" for="n-slots">Uploads at once</label><select class="in" id="n-slots"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>8</option><option>10</option></select></div></div>
+            <p class="muted" style="font-size:13px;margin:10px 0 0">Friends see what their invite lets them see. Downloads wait for your OK unless you mark that friend as trusted. When every upload slot is busy, the next friend waits in a queue and sees their place.</p></div></div>
+        <div class="stack"><div class="card glass"><h2>Add a friend's library</h2>
+          <div class="fone"><label class="f" for="n-url">Their share link</label><input class="in" id="n-url" placeholder="https://….trycloudflare.com"></div>
+          <div class="frow" style="grid-template-columns:1fr 1fr"><div><label class="f" for="n-code">Invite code</label><input class="in" id="n-code" placeholder="XXXX-XXXX-XXXX" autocomplete="off"></div>
+            <div><label class="f" for="n-fname">Their name (optional)</label><input class="in" id="n-fname" maxlength="60" placeholder="e.g. Mike"></div></div>
+          <button class="btn primary" id="n-add" style="width:100%;margin-top:6px">Add friend</button>
+          <div id="n-addmsg" class="muted" style="font-size:13.5px;margin-top:8px;min-height:20px"></div>
+          <p class="muted" style="font-size:13px;margin:4px 0 0">The code is checked right away and kept encrypted on this PC. Their link changes each time they start sharing: when it does, press the pencil next to their name and paste the new one.</p></div></div></div></div>
+      <div class="npane" id="n-transfers">
+        <div class="card glass" style="margin-bottom:18px"><h2>Downloads <span class="sub" id="n-dlsum"></span></h2>
+          <div class="nwrap" style="max-height:none;min-height:0"><table class="ntbl" id="n-dl"><colgroup><col style="width:30%"><col style="width:13%"><col style="width:31%"><col style="width:13%"><col style="width:13%"><col style="width:252px"></colgroup>
+            <thead><tr><th>Title</th><th>Friend</th><th>Progress</th><th>Speed</th><th>Left</th><th></th></tr></thead><tbody></tbody></table>
+            <div class="nempty" id="n-dlempty">Nothing queued. Find something on the Search tab.</div></div>
+          <div class="nfoot"><label style="display:flex;gap:8px;align-items:center">Downloads at once <select class="in" id="n-max" style="width:76px;padding:6px 8px"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+            <button class="btn" id="n-clear">Clear finished</button></div></div>
+        <div class="card glass"><h2>Uploads <span class="sub" id="n-upsum"></span></h2>
+          <div class="nwrap" style="max-height:none;min-height:0"><table class="ntbl" id="n-up"><colgroup><col style="width:30%"><col style="width:16%"><col style="width:30%"><col style="width:12%"><col style="width:12%"></colgroup>
+            <thead><tr><th>Title</th><th>Friend</th><th>Progress</th><th>Speed</th><th>Status</th></tr></thead><tbody></tbody></table>
+            <div class="nempty" id="n-upempty">Nobody is downloading from you right now.</div></div></div></div>
+    </section>
+
     <!-- LOGS -->
     <section class="view" id="v-logs">
       <div class="top"><div><h1>Logs</h1><p>Everything the station did, and every step of every read.</p></div>
@@ -548,7 +652,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
         <div class="fone"><label class="f" for="c-vt">VirusTotal API key <span class="muted" id="vt-state" style="font-weight:400"></span></label>
           <div style="display:flex;gap:10px"><input class="in" id="c-vt" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key from virustotal.com → your name → API key" style="flex:1">
           <button class="btn" id="c-vtsave">Save key</button><button class="btn danger" id="c-vtdel">Remove</button></div></div>
-        <p class="muted" style="font-size:14px;margin:0">Used to check files downloaded to repair a disc: their fingerprint (SHA-256) is looked up on VirusTotal before they are used. Only the fingerprint is sent, never the file. The key stays on this PC, encrypted for your Windows account, and is never shown again.</p>
+        <p class="muted" style="font-size:14px;margin:0" data-lx="Used to check files downloaded to repair a disc: their fingerprint (SHA-256) is looked up on VirusTotal before they are used. Only the fingerprint is sent, never the file. The key stays on this computer, in your desktop keyring (or a settings file only your account can read), and is never shown again.">Used to check files downloaded to repair a disc: their fingerprint (SHA-256) is looked up on VirusTotal before they are used. Only the fingerprint is sent, never the file. The key stays on this PC, encrypted for your Windows account, and is never shown again.</p>
       </div>
       <div class="card glass" style="max-width:820px;margin-top:16px">
         <h2>Updates <span class="sub" id="u-ver"></span></h2>
@@ -558,9 +662,9 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
           <button class="btn primary" id="u-check">Check for updates</button>
           <button class="btn primary" id="u-install" style="display:none">Install update</button>
-          <span class="muted" id="u-msg" style="font-size:14px"></span></div>
+          <span class="muted" id="u-msg" style="font-size:14px"></span><div class="pbar" id="u-bar" style="visibility:hidden;flex:1 1 160px;max-width:320px;margin-top:0" aria-hidden="true"><i></i></div></div>
         <div id="u-notes" class="muted" style="font-size:13px;margin-top:10px;max-height:120px;overflow:auto;white-space:pre-wrap;display:none"></div>
-        <p class="muted" style="font-size:13px;margin-top:12px">Updates come from the releases of <b id="u-repo"></b>. No token is needed while that repository is public. A token, if you add one, is stored on this PC only, encrypted for your Windows account, and only sent to api.github.com.</p>
+        <p class="muted" style="font-size:13px;margin-top:12px">Updates come from the releases of <b id="u-repo"></b>. No token is needed while that repository is public. A token, if you add one, is stored on this computer only (<span data-lx="in your desktop keyring">encrypted for your Windows account</span>), and only sent to api.github.com.</p>
       </div>
     </section>
   </main>
@@ -574,6 +678,14 @@ const T = new URLSearchParams(location.search).get('t');
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtB = n => { n = +n || 0; const u = ['B','KB','MB','GB','TB']; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return (i ? n.toFixed(n < 10 ? 2 : 1) : n) + ' ' + u[i]; };
+const coarse = s => s < 60 ? 1 : s < 3600 ? Math.max(5, Math.round(s / 300) * 5) : Math.round(s / 1800) / 2;
+function fmtRange(lo, hi) {
+  // a range, rounded coarsely: a damaged disc makes any single figure a guess
+  const l = coarse(lo), h = coarse(hi), lu = lo < 3600 ? 'min' : 'h', hu = hi < 3600 ? 'min' : 'h';
+  if (lu === hu && l === h) return 'about ' + l + ' ' + lu;
+  return lu === hu ? `${l}–${h} ${hu}` : `${l} ${lu} – ${h} ${hu}`;
+}
+const fmtClock = t => new Date(t * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
 const fmtT = s => { if (!isFinite(s) || s < 0) return '–'; s = Math.round(s); if (s < 60) return s + ' s'; const m = Math.round(s / 60); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; };
 async function api(path, body) {
   const r = await fetch(path, body ? {method:'POST', headers:{'X-Token':T,'Content-Type':'application/json'}, body:JSON.stringify(body)} : {headers:{'X-Token':T}});
@@ -598,6 +710,7 @@ document.querySelectorAll('.nav').forEach(b => b.onclick = () => {
   if (b.dataset.view === 'logs') loadLogs();
   if (b.dataset.view === 'share') loadShare();
   if (b.dataset.view === 'movies') loadMovies();
+  if (b.dataset.view === 'net') loadNet(true);
   refit();
 });
 
@@ -664,7 +777,7 @@ function stepOf(text, job) {
   const t = (text || '').toLowerCase();
   if (/^finished|^files copied/.test(t)) return [5, 100];
   if (/^data track/.test(t)) return [1, /not needed/.test(t) ? 100 : passPct(t)];
-  if (/re-reading damaged|not proven after|^recovery pass|rebuilding/.test(t)) return [2, roundPct(t)];
+  if (/re-reading damaged|not proven after|^recovery pass|rebuilding|^damaged spots/.test(t)) return [2, roundPct(t)];
   if (/^audio tracks|^all music tracks|read offset/.test(t)) return [3, /not needed/.test(t) ? 100 : passPct(t)];
   if (/hashing|checking the image|redump|mount test|verifying|manifest/.test(t)) return [4, null];
   if (job && job.action === 'identify') return [0, null];
@@ -741,7 +854,7 @@ function setPct(o, run) {
   if (from === o) el.textContent = o + '%'; else requestAnimationFrame(tick);
 }
 /* fit the whole window: scale everything so the Station page shows without scrolling */
-const DESIGN_W = 1400; let Z = 1;
+const DESIGN_W = 1400; let Z = 99;   // 99 = not fitted yet
 function fit() {
   const app = $('#app'), main = document.querySelector('main'), st = $('#v-station');
   let z = Math.min(1.3, Math.max(.5, innerWidth / DESIGN_W));
@@ -752,29 +865,42 @@ function fit() {
     if (need <= have + 2) break;
     const nz = Math.max(.5, z * (have / need)); if (Math.abs(nz - z) < .005) break; z = nz;
   }
+  // during a read the page may only get smaller, never bigger again: no back-and-forth while text changes
+  if ($('#app').classList.contains('running') && z > Z && Z < 1.3 && !fit.resized) { z = Z; app.style.zoom = z; app.style.width = (innerWidth / z) + 'px'; app.style.height = (innerHeight / z) + 'px'; }
+  fit.resized = false;
   Z = z; GEO = null; drawMap(lastMap); drawSpark();
 }
 let fitT = 0; const refit = () => { cancelAnimationFrame(fitT); fitT = requestAnimationFrame(fit); };
-addEventListener('resize', refit);
-new ResizeObserver(() => { const main = document.querySelector('main'); if (main.scrollHeight > main.clientHeight + 2 || main.scrollHeight < main.clientHeight - 60) refit(); }).observe($('#v-station'));
+addEventListener('resize', () => { fit.resized = true; refit(); });
+// content changes (a longer status line, the result card) never rescale the page while it is on screen: only a
+// window resize, a view change or a result card appearing/going does, so nothing jumps during a read
+new ResizeObserver(() => { const main = document.querySelector('main'); if (main.scrollHeight > main.clientHeight + 2) refit(); }).observe($('#v-station'));
 
 
 /* state polling */
 let S = null, prevRunning = false, identShown = null, discKey = null;
+let LX = false, FM = 'Open in Explorer';    // Linux page wording (set from the first state)
 function clearDisc() {
   identShown = null; $('#identbox').style.display = 'none'; $('#identbox').innerHTML = ''; $('#cands').innerHTML = '';
   ['#f-title', '#f-pkg', '#f-notes'].forEach(x => $(x).value = ''); $('#f-disc').value = 1; $('#f-count').value = 1; delete $('#f-pkg').dataset.touched;
   if (S && S.game_set && !S.game_set.complete) useSet(S.game_set);
 }
 async function poll() {
-  try { S = await api('/api/state'); render(S); renderUpdate(S.update); } catch (e) { $('#stitle').textContent = 'Lost contact with the app'; $('#ssub').textContent = String(e.message); }
+  try { S = await api('/api/state'); if (S.os === 'linux' && !LX) linuxPage(); render(S); renderUpdate(S.update); } catch (e) { $('#stitle').textContent = 'Lost contact with the app'; $('#ssub').textContent = String(e.message); }
   setTimeout(poll, 1000);
 }
+let wasRun = false;
+const baseTitle = document.title;
+window.addEventListener('focus', () => { document.title = baseTitle; });
 function render(s) {
+  { const j = s.job || {};
+    if (wasRun && !j.running && j.action && !['identify', 'eject'].includes(j.action) && !document.hasFocus())
+      document.title = (j.cancelled ? '■ Stopped' : j.exit === 0 ? '✓ Done' : '⚠ Error') + ' · ' + baseTitle;
+    wasRun = !!j.running; }
   $('#ver').textContent = 'v' + s.version + (s.computer ? ' · ' + s.computer : '');
   const d = s.drive || {}, job = s.job || {}, run = job.running;
   // drive card
-  $('#dname').textContent = (d.letter || '?') + ' drive';
+  $('#dname').textContent = (d.letter || '?').replace('/dev/', '') + ' drive';
   $('#ddot').className = 'dot ' + (run ? 'busy' : d.ready ? 'ok' : d.busy ? 'warn' : '');
   $('#dsub').innerHTML = run ? 'Busy: ' + esc(job.action) : d.ready ? `<b style="color:var(--text)">${esc(d.label || 'Untitled disc')}</b> · ${fmtB(d.size)}` : d.busy ? 'Drive is slow to answer' : d.tray === 'open' ? 'Tray is open' : 'No disc';
   $('#disk').textContent = s.disk ? `Archive disk: ${fmtB(s.disk.free)} free of ${fmtB(s.disk.total)}` : '';
@@ -820,26 +946,45 @@ function render(s) {
   $('#tlfill').style.width = (frac * 100) + '%';
   // chips
   const chips = [];
-  if (job.meta && job.meta.title) chips.push(`<span class="chip">Game <b>${esc(job.meta.title)}</b></span>`);
-  if (job.meta && job.meta.disc) chips.push(`<span class="chip">Disc <b>${esc(job.meta.disc)}</b></span>`);
-  if (run && job.started) chips.push(`<span class="chip">Running for <b>${fmtT(Date.now() / 1000 - job.started)}</b></span>`);
-  $('#chips').innerHTML = chips.join('');
+  if (job.meta && job.meta.title) chips.push(`<span class="chip" title="${esc(job.meta.title)}"><b>${esc(job.meta.title)}</b>${job.meta.disc ? ' · disc ' + esc(job.meta.disc) : ''}</span>`);
+  if (run && s.map && s.map.last_good && Date.now() / 1000 - s.map.last_good > 20) chips.push(`<span class="chip" title="The drive is retrying damaged sectors; each try can take 10-15 s">Last good read <b>${fmtT(Date.now() / 1000 - s.map.last_good)} ago</b></span>`);
+  if (run && job.started) chips.push(`<span class="chip">Running <b>${fmtT(Date.now() / 1000 - job.started)}</b></span>`);
+  const ch = $('#chips'), chHtml = chips.join('');
+  if (ch.dataset.h !== chHtml) { ch.dataset.h = chHtml; ch.innerHTML = chHtml; }
+  // a chip that does not fit whole is left out rather than cut in half (the first one always stays)
+  [...ch.children].forEach((c, i) => { c.style.display = ''; if (i && c.offsetLeft + c.offsetWidth > ch.clientWidth + ch.offsetLeft + 1) c.style.display = 'none'; });
   // map + stats
   const m = s.map; lastMap = m; drawMap(m);
   if (m) {
     const unit = /audio/i.test(m.label) ? 2352 : 2048;
-    $('#maplbl').textContent = 'Sector map · ' + m.label + (m.phase ? ' · ' + m.phase : '') + (m.speed && m.speed !== 'max' ? ' · ' + m.speed : '');
+    const lbl = (m.phase || m.label) + (m.speed && m.speed !== 'max' ? ' · ' + m.speed : '');
+    if ($('#maplbl').textContent !== lbl) { $('#maplbl').textContent = lbl; $('#maplbl').title = m.label + ': ' + lbl; }
     if (spdKey !== m.label) { spdKey = m.label; SPD = []; } if (m.mbps && SPD[SPD.length - 1] !== m.mbps) { SPD.push(m.mbps); if (SPD.length > 80) SPD.shift(); } drawSpark();
     $('#s-speed').textContent = m.mbps ? m.mbps.toFixed(2) + ' MB/s' : '–';
-    $('#s-eta').textContent = m.mbps ? fmtT((m.count - m.done) * unit / (m.mbps * 1048576)) : '–';
-    $('#s-done').textContent = m.done.toLocaleString() + ' / ' + m.count.toLocaleString();
-    $('#s-bad').textContent = m.bad_total.toLocaleString() + ' · ' + (m.rec_total || 0).toLocaleString() + (m.prot_total ? ' · 🔒 ' + m.prot_total.toLocaleString() : '');
+    const nowS = Date.now() / 1000, eta = $('#s-eta');
+    if (run && m.deadline && m.deadline > nowS) { eta.textContent = 'by ' + fmtClock(m.deadline); $('#s-etaof').textContent = 'at the latest (time limit)'; eta.title = 'The time limit for this step ends then at the latest (Settings: Time limit for re-reads). It often ends sooner.'; }
+    else if (run && m.eta) { eta.textContent = fmtRange(m.eta[0], m.eta[1]); $('#s-etaof').textContent = 'at the recent pace'; eta.title = 'From the pace of the last few minutes. Damaged spots slow it down.'; }
+    else { eta.textContent = '–'; $('#s-etaof').textContent = run ? 'working through damage' : ''; eta.title = run ? 'No steady pace yet to estimate from (the drive is working through damage).' : ''; }
+    $('#s-done').textContent = m.done.toLocaleString();
+    $('#s-donebar').style.width = (m.count ? Math.min(100, 100 * m.done / m.count) : 0) + '%';
+    $('#s-done').title = m.done.toLocaleString() + ' of ' + m.count.toLocaleString() + ' sectors';
+    $('#s-doneof').textContent = m.proven_pct != null ? m.proven_pct + '% proven so far' : 'of ' + m.count.toLocaleString();
+    $('#s-doneof').title = 'Sectors read and proven correct: these are kept even if you stop';
+    $('#s-bad').textContent = m.bad_total.toLocaleString() + ' · ' + (m.rec_total || 0).toLocaleString();
+    $('#s-badof').textContent = m.prot_total ? '🔒 ' + m.prot_total.toLocaleString() + ' copy protection' : m.bad_total ? 'not proven · repaired' : 'all proven so far';
     $('#s-bad').title = m.prot_total ? m.prot_total.toLocaleString() + ' sector(s) in the copy-protection area are unreadable on purpose and were skipped' : '';
     $('#s-bad').style.color = m.bad_total ? 'var(--bad)' : 'var(--ok)';
-  } else { $('#maplbl').textContent = 'Sector map · ' + (run ? 'waiting for the first read…' : 'no read running'); SPD = []; drawSpark(); ['#s-speed','#s-eta','#s-done','#s-bad'].forEach(x => { $(x).textContent = '–'; $(x).style.color = ''; }); }
+  } else { $('#maplbl').textContent = 'Sector map · ' + (run ? 'waiting for the first read…' : 'no read running'); SPD = []; drawSpark(); ['#s-speed','#s-eta','#s-done','#s-bad'].forEach(x => { $(x).textContent = '–'; $(x).style.color = ''; }); ['#s-etaof','#s-badof','#s-doneof'].forEach(x => $(x).textContent = ''); $('#s-donebar').style.width = '0'; }
   // log
   const lg = job.log || []; const pre = $('#log'); const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
-  pre.textContent = lg.join('\n'); if (atEnd) pre.scrollTop = pre.scrollHeight; $('#logcount').textContent = lg.length ? `(${lg.length} lines)` : '';
+  const lgKey = lg.length + '|' + (lg[lg.length - 1] || '');
+  if (pre.dataset.k !== lgKey) {
+    pre.dataset.k = lgKey;
+    pre.innerHTML = lg.map(l => { const c = /error|failed|refused|could not/i.test(l) ? 'e' : /warn|not proven|unreadable|skipp/i.test(l) ? 'w' : /^[<>]/.test(l) ? 'k' : /proven|repaired|finished|saved/i.test(l) ? 'g' : '';
+      return c ? `<span class="${c}">${esc(l)}</span>` : esc(l); }).join('\n') || '<span class="muted">Nothing yet: what the station does shows up here.</span>';
+    if (atEnd) pre.scrollTop = pre.scrollHeight;
+  }
+  $('#logcount').textContent = lg.length ? `${lg.length} line${lg.length === 1 ? '' : 's'}` : '';
   // a newly inserted disc: forget the last disc's details and identify it, once. The app counts inserts, so a
   // scratched disc that drops out and comes back while the drive retries is not identified again.
   const key = d.insert || 0;
@@ -857,6 +1002,8 @@ function render(s) {
   const tsx0 = s.tools || {};
   if (render.toolSeq !== undefined && tsx0.seq !== render.toolSeq && document.querySelector('#v-play.on')) loadPlay();   // helper list after an install
   render.toolSeq = tsx0.seq;
+  setBar('#p-toolbar', tsx0); setBar('#hb-bar', tsx0);
+  if (tsx0.stage === 'working' && $('#p-toolmsg')) $('#p-toolmsg').textContent = tsx0.message + (tsx0.total ? ` · ${Math.floor(tsx0.got / tsx0.total * 100)}% of ${fmtB(tsx0.total)}` : '');
   const hb = s.helpers || {}, tsx = tsx0, hbOn = (hb.missing || []).length && (!hb.dismissed || tsx.stage === 'working' || HB.asked);
   $('#helperbar').style.display = hbOn ? 'flex' : 'none';
   if (hbOn) {
@@ -866,6 +1013,7 @@ function render(s) {
   } else if (HB.asked && tsx.stage === 'done') { HB.asked = false; toast('Game helpers installed'); }
   drawMovie(s.movie);
   const im = s.import || {};
+  setBar('#imp-bar', IMP.watch ? im : null);
   if (IMP.watch && im.stage) {
     $('#imp-msg').innerHTML = im.stage === 'done' ? `<div class="verdict ${im.status === 'ERRORS' ? 'warn' : 'ok'}">${esc(im.message)}</div>` : im.stage === 'error' ? `<div class="verdict warn">${esc(im.message)}</div>` : esc(im.message || '');
     if (im.stage !== 'working') { IMP.watch = false; loadLibrary(); if (im.stage === 'done') toast(im.message); }
@@ -873,7 +1021,8 @@ function render(s) {
   const sh = s.share || {}; const bd = $('#sharebadge'); bd.style.display = sh.pending ? '' : 'none'; bd.textContent = sh.pending || '';
   if (sh.pending > (render.lastPending ?? sh.pending)) toast('New download request: see Sharing');
   render.lastPending = sh.pending;
-  if (document.querySelector('#v-share.on') && (sh.status !== render.lastShare || sh.pending !== render.lastPend2)) loadShare();
+  const shOn = document.querySelector('#v-share.on'), live = SH && SH.requests.some(r => r.status === 'approved' && (r.until || 0) > Date.now() / 1000);
+  if (shOn && (sh.status !== render.lastShare || sh.pending !== render.lastPend2 || (live && Date.now() - (render.lastShLoad || 0) > 4000))) { render.lastShLoad = Date.now(); loadShare(); }
   render.lastShare = sh.status; render.lastPend2 = sh.pending;
 }
 function showIdent(r) {
@@ -893,7 +1042,7 @@ function showIdent(r) {
   document.querySelectorAll('.cand').forEach(c => c.onclick = () => { $('#f-title').value = c.textContent; });
 }
 function badge(st) {
-  const m = {VERIFIED:['b-ok','✓ Verified'], REPAIRED:['b-warn','🛠 Repaired'], PROTECTED:['b-ok','🔒 Verified, copy-protected'], COMPLETED_WITH_ERRORS:['b-warn','⚠ Saved with errors'], PARTIAL:['b-warn','◐ Partial'], FAILED:['b-bad','✕ Failed'], FILES_ONLY:['b-info','🗂 Files only']}[st] || ['b-info', esc(st || '–')];
+  const m = {VERIFIED:['b-ok','✓ Verified'], REPAIRED:['b-warn','🛠 Repaired'], PROTECTED:['b-ok','🔒 Verified, copy-protected'], COMPLETED_WITH_ERRORS:['b-warn','⚠ Saved with errors'], ERRORS:['b-warn','⚠ Has errors'], IMPORTED:['b-info','📥 Added, not in redump'], PARTIAL:['b-warn','◐ Partial'], FAILED:['b-bad','✕ Failed'], FILES_ONLY:['b-info','🗂 Files only']}[st] || ['b-info', esc(st || '–')];
   return `<span class="badge ${m[0]}">${m[1]}</span>`;
 }
 function renderResult(job) {
@@ -952,7 +1101,8 @@ $('#b-eject').onclick = () => run('eject');
 $('#b-finish').onclick = () => { const f = form(); if (!f.package) return toast('Enter the folder name of the game to close.'); run('finish', {}); };
 $('#b-finishnow').onclick = async () => { if (!confirm('Stop retrying the damaged spots and save the image now? Everything proven so far is kept; the damaged sectors stay marked so Repair can fill them later.')) return; try { await api('/api/finish_now', {}); toast('Finishing: saving what is proven'); } catch (e) { toast(e.message); } };
 $('#b-cancel').onclick = async () => { if (!confirm('Stop the current task? Nothing is marked as saved.')) return; await api('/api/cancel', {}); toast('Stopping…'); try { S = await api('/api/state'); render(S); } catch (e) { } };
-$('#logbox').addEventListener('toggle', e => e.target.querySelector('summary').firstChild.textContent = e.target.open ? '▾ Activity log ' : '▸ Activity log ');
+try { $('#howbox').open = localStorage.getItem('howOpen') === '1'; } catch (e) {}
+$('#howbox').addEventListener('toggle', e => { try { localStorage.setItem('howOpen', e.target.open ? '1' : '0'); } catch (x) {} });
 
 /* library */
 let LIB = [];
@@ -999,7 +1149,9 @@ function pkgStatus(p) {
   if (!st.length) return p.has_files ? 'FILES_ONLY' : '';
   if (st.every(x => x === 'VERIFIED') && (p.copies || []).includes('fixed')) return 'REPAIRED';
   if (st.every(x => x === 'VERIFIED' || x === 'PROTECTED') && st.includes('PROTECTED')) return 'PROTECTED';
-  return st.every(x => x === 'VERIFIED') ? 'VERIFIED' : st.includes('FAILED') ? 'FAILED' : 'COMPLETED_WITH_ERRORS';
+  if (st.every(x => x === 'VERIFIED')) return 'VERIFIED';
+  if (st.every(x => x === 'VERIFIED' || x === 'PROTECTED' || x === 'IMPORTED')) return 'IMPORTED';   // added games: checked, not proven
+  return st.includes('FAILED') ? 'FAILED' : 'COMPLETED_WITH_ERRORS';
 }
 function drawLib() {
   const q = $('#libq').value.toLowerCase();
@@ -1020,15 +1172,16 @@ $('#imp-pick').onclick = async () => {
     const r = (await api('/api/import', {op:'pick'})).result || {};
     if (r.cancelled) return;
     Object.assign(IMP, r); $('#imp').style.display = '';
-    $('#imp-src').textContent = 'From ' + r.source + '. The files are copied into your library; the originals stay where they are.';
+    $('#imp-src').textContent = (r.format ? r.format + '. ' : '') + 'From ' + r.source + '. It becomes the library\'s own image (BIN/CUE, or ISO for a one-track data disc) and is checked against redump.org; the originals stay where they are.';
     $('#imp-title').value = r.title; $('#imp-disc').value = r.disc; $('#imp-msg').textContent = '';
+    const listed = r.files.some(f => /\.(hashes\.txt|sfv|md5)$/i.test(f.name));
     $('#imp-files').innerHTML = r.files.map(f => `<div><code>${esc(f.name)}</code> · ${fmtB(f.size)}</div>`).join('') +
-      (r.files.some(f => f.name.endsWith('.hashes.txt')) ? '<div style="margin-top:6px">✓ Has a hash list: every file is checked after copying.</div>' : '<div style="margin-top:6px">No hash list came with it, so it can\'t be checked.</div>');
+      (listed ? '<div style="margin-top:6px">✓ Came with a hash list: the download is checked against it first.</div>' : '');
   } catch (e) { toast(e.message); }
 };
 $('#imp-cancel').onclick = () => { $('#imp').style.display = 'none'; };
 $('#imp-go').onclick = async () => {
-  try { await api('/api/import', {op:'import', path:IMP.path, title:$('#imp-title').value, disc:$('#imp-disc').value}); $('#imp-msg').textContent = 'Copying…'; IMP.watch = true; }
+  try { await api('/api/import', {op:'import', path:IMP.path, title:$('#imp-title').value, disc:$('#imp-disc').value}); $('#imp-msg').textContent = 'Starting…'; IMP.watch = true; }
   catch (e) { $('#imp-msg').textContent = e.message; }
 };
 function treeHtml(items, pkg, root) {
@@ -1072,7 +1225,7 @@ async function openPkg(name) {
     <div id="dr-art"></div>
     ${discs.length ? discs.map(n => discBox(name, n, infos[n], p.discs.find(d => String(+d.disc_number) === n))).join('') : '<p class="muted">No disc yet.</p>'}
     ${COPIES.map(c => (t[c] || []).length ? `<h3 style="margin:24px 0 8px;display:flex;align-items:center;gap:10px"><span class="cp ${c} on">${c}</span><span class="muted" style="font-size:13px;font-weight:400">${COPY_TXT[c]}</span>
-      <button class="iconbtn" data-open="1" data-pkg="${esc(name)}" data-root="${c}" data-rel="" title="Open in Explorer" aria-label="Open in Explorer" style="margin-left:auto"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></h3>
+      <button class="iconbtn" data-open="1" data-pkg="${esc(name)}" data-root="${c}" data-rel="" title="${FM}" aria-label="${FM}" style="margin-left:auto"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></h3>
       <div class="tree">${treeHtml(t[c], name, c)}</div>` : '').join('')}`;
   $('#drawer').classList.add('open'); $('#scrim').classList.add('open');
   if ($('#dr-close')) $('#dr-close').onclick = async () => {
@@ -1104,7 +1257,7 @@ function discBox(pkg, n, info, row) {
       <button class="btn primary" style="margin-top:10px" onclick="runMove('${esc(pkg)}','${n}','${id}')">Move disc</button>
     </div>
     <div class="subform" id="${id}r">
-      <b>Repair damaged files</b><p class="muted" style="font-size:13px;margin:4px 0 10px">Point at anything that may hold the same files: a patch, another disc image, a folder, a ZIP/7z/RAR, or a download link. A file is used only if every byte the disc read cleanly matches it, and every file is virus-checked first (VirusTotal by fingerprint and Windows Defender). Torrents are never used. The result goes to <b>fixed</b>; the original is never changed.</p>
+      <b>Repair damaged files</b><p class="muted" style="font-size:13px;margin:4px 0 10px">Point at anything that may hold the same files: a patch, another disc image, a folder, a ZIP/7z/RAR, or a download link. A file is used only if every byte the disc read cleanly matches it, and every file is virus-checked first (VirusTotal by fingerprint and <span data-lx="ClamAV">Windows Defender</span>). Torrents are never used. The result goes to <b>fixed</b>; the original is never changed.</p>
       <label class="check" style="margin-bottom:10px"><input type="checkbox" id="${id}ra" checked> Search the Internet Archive for this game automatically</label>
       <label class="f">Files, folders or links (http, https, public FTP), one per line</label><textarea class="in" id="${id}rs" rows="3" placeholder="D:\\Downloads\\algpatch.zip&#10;ftp://ftp.example.org/pub/patches/"></textarea>
       <label class="f" style="margin-top:10px">Search archive.org</label>
@@ -1197,12 +1350,36 @@ async function loadPlay() {
   document.querySelectorAll('.imgrow').forEach(el => el.onclick = () => { PLAY.copy = el.dataset.copy; loadPlay(); });
   $('#p-inst').innerHTML = (I.installers || []).map(x => `<option>${esc(x)}</option>`).join('') || '<option value="">(no program found on the CD)</option>';
   $('#p-prog').innerHTML = (I.programs || []).map(x => `<option ${x === (I.settings || {}).play ? 'selected' : ''}>${esc(x)}</option>`).join('') || '<option value="">(install the game first)</option>';
-  $('#p-cdir').textContent = 'play\\' + pkg + '\\C';
-  $('#p-mounted').textContent = (I.mounted || []).length ? 'Mounted now: ' + I.mounted.map(m => m.letter + ' ' + m.image.split('\\').pop()).join(', ') : 'Nothing mounted.';
+  $('#p-cdir').textContent = LX ? 'play/' + pkg + '/C' : 'play\\' + pkg + '\\C';
+  $('#p-mounted').textContent = (I.mounted || []).length ? 'Mounted now: ' + I.mounted.map(m => m.letter + ' ' + m.image.split(/[\\/]/).pop()).join(', ') : 'Nothing mounted.';
   drawTools(I.tools);
+}
+function linuxPage() {
+  LX = true; FM = 'Open in the file manager';
+  document.body.classList.add('lx');
+  document.querySelectorAll('[data-lx]').forEach(el => { el.textContent = el.dataset.lx; });
+  if ($('#p-cdir').textContent.includes('\\')) $('#p-cdir').textContent = 'play/<game>/C';
+}
+function setBar(sel, st) {      // a thin bar under a long step: real % when the size is known, else a moving stripe
+  const el = $(sel); if (!el) return; const on = st && st.stage === 'working';
+  el.style.visibility = on ? 'visible' : 'hidden'; el.classList.toggle('ind', !!on && !st.total);
+  el.firstElementChild.style.width = on && st.total ? Math.min(100, st.got / st.total * 100).toFixed(1) + '%' : '0';
 }
 function drawTools(t, _) {
   t = t || {}; const row = (ok, name, what, btn) => `<div class="toolrow"><span class="dot ${ok ? 'ok' : 'warn'}"></span><div><b>${name}</b><div class="muted" style="font-size:12.5px">${what}</div></div>${ok ? '<span class="badge b-ok">Ready</span>' : (btn || '<span class="badge b-warn">Not installed</span>')}</div>`;
+  if (LX) {
+    const hint = k => `<span class="badge b-warn" title="Install it with: ${esc((t.hints || {})[k] || '')}">${esc((t.hints || {})[k] || 'Not installed')}</span>`;
+    $('#p-tools').innerHTML =
+      row(t.udisks !== false, 'udisks', 'Mounts images read-only without a password, like the file manager does.', '<span class="badge b-warn">Install udisks2</span>') +
+      row(t.redumper, 'redumper', 'Only for drives that can read scrambled sectors (redump-style reads). The deep read needs nothing extra.', '<button class="btn" onclick="playOp(\'install_redumper\')" title="Download the official redumper release (checked against its SHA-256)" aria-label="Download redumper">Get it</button>') +
+      row(t.clamav, 'ClamAV', 'Virus check for replacement files that Repair downloads.', hint('clamscan')) +
+      row(t.dosbox, 'DOSBox', 'Runs DOS games with the CD image and its music. Free, open source.', hint('dosbox')) +
+      row(t.sevenzip, '7-Zip', 'Opens patch archives (7z, RAR, CAB, self-extracting EXE) for Repair and Patch.', hint('7z')) +
+      row(t.wine, 'Wine', 'Runs Windows install programs and games.', hint('wine')) +
+      row(t.ffmpeg, 'FFmpeg', 'Turns home DVDs and video files into MP4 on the Movies page.', hint('ffmpeg'));
+    const ts = S && S.tools; $('#p-toolmsg').textContent = ts && ts.message ? ts.message : '';
+    return;
+  }
   $('#p-tools').innerHTML =
     row(true, 'Windows mounter', 'Built in. Used only when WinCDEmu is missing: Windows then picks the first free letter itself.', '') +
     row(t.dosbox, 'DOSBox Staging', 'Runs DOS games with the CD image and its music. Free, open source.', '<button class="btn" onclick="playOp(\'install_tools\')">Get it</button>') +
@@ -1235,6 +1412,150 @@ $('#p-pick').onchange = () => { PLAY.key = $('#p-pick').value; PLAY.copy = null;
 let SH = null, SHNEW = null;
 const ago = t => { const s = Date.now() / 1000 - t; return s < 60 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
 const when = t => new Date(t * 1000).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
+function reqProg(r) {
+  if (r.status !== 'approved' || (r.until || 0) < Date.now() / 1000) return '';
+  if (r.preparing != null) return `<div class="rprog muted"><div class="bar" aria-hidden="true"><i style="width:${(r.preparing * 100).toFixed(1)}%"></i></div>Getting the download ready · ${Math.round(r.preparing * 100)}%</div>`;
+  if (!r.total_bytes) return '<div class="rprog muted">Approved · waiting for them to start</div>';
+  const pct = Math.min(100, (r.sent_bytes || 0) / r.total_bytes * 100);
+  return `<div class="rprog muted"><div class="bar" aria-hidden="true"><i style="width:${pct.toFixed(1)}%"></i></div>${pct >= 100 ? 'All sent · ' + fmtB(r.total_bytes) : r.sent_bytes ? `Sent ${pct.toFixed(0)}% · ${fmtB(r.sent_bytes)} of ${fmtB(r.total_bytes)}` : 'Ready · not started yet · ' + fmtB(r.total_bytes)}</div>`;
+}
+/* network: friends' libraries */
+const NICO = {"start": "<path d=\"M7 5l12 7-12 7z\" fill=\"currentColor\"/>", "pause": "<path d=\"M8 5v14M16 5v14\"/>", "stop": "<rect x=\"6\" y=\"6\" width=\"12\" height=\"12\" rx=\"1.5\"/>", "restart": "<path d=\"M3 12a9 9 0 1 0 3-6.7\"/><path d=\"M3 4v5h5\"/>", "up": "<path d=\"M12 19V5M5 12l7-7 7 7\"/>", "down": "<path d=\"M12 5v14M5 12l7 7 7-7\"/>", "remove": "<path d=\"M6 6l12 12M18 6L6 18\"/>", "get": "<path d=\"M12 4v12M6 11l6 6 6-6M5 20h14\"/>", "browse": "<path d=\"M3 7h6l2 2h10v10H3z\"/>", "refresh": "<path d=\"M21 12a9 9 0 1 1-3-6.7\"/><path d=\"M21 4v5h-5\"/>", "edit": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/>", "trash": "<path d=\"M3 6h18\"/><path d=\"M8 6V4h8v2\"/><path d=\"M6 6l1 14h10l1-14\"/>"};
+const nbtn = (act, label, data) => `<button class="iconbtn" data-nact="${act}" ${data || ''} title="${label}" aria-label="${label}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NICO[act === 'download' ? 'get' : act]}</svg></button>`;
+const NET = {v: null, res: [], sort: 'title', dir: 1, timer: 0, searched: false};
+const NSTATE = {queued:'Queued', requesting:'Asking', waiting:'Waiting for OK', queued_there:'In their queue', downloading:'Downloading',
+  checking:'Checking', filing:'Adding to library', paused:'Paused', stopped:'Stopped', done:'Done', error:'Problem', denied:'Refused', expired:'Expired'};
+const NCOPY = {original:'Disc image', fixed:'Repaired image', patched:'Patched', files:'Files', movie:'Movie'};
+const nBadge = st => { const m = {VERIFIED:['b-ok','✓ Verified','Every sector proven'], PROTECTED:['b-ok','🔒 Protected','Verified; copy-protected disc'], REPAIRED:['b-warn','🛠 Repaired','Verified after repair'], COMPLETED:['b-info','Ready','']}[st] || ['b-info', esc(st || '–'), ''];
+  return `<span class="badge ${m[0]}" title="${m[2]}">${m[1]}</span>`; };
+const fmtSpeed = b => b ? fmtB(b) + '/s' : '–';
+const nAgo = t => { if (!t) return 'never'; const s = Date.now() / 1000 - t; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
+document.querySelectorAll('.ntab').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.ntab').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.npane').forEach(x => x.classList.toggle('on', x.id === 'n-' + b.dataset.ntab));
+});
+function nTab(name) { document.querySelector(`.ntab[data-ntab="${name}"]`).click(); }
+async function loadNet(first) {
+  clearTimeout(NET.timer);
+  if (!$('#v-net').classList.contains('on')) return;
+  try { NET.v = await api('/api/network'); } catch (e) { if (first) toast(e.message); NET.timer = setTimeout(loadNet, 4000); return; }
+  drawNet();
+  if (first && !NET.searched && NET.v.friends.length) netSearch();
+  NET.timer = setTimeout(loadNet, 2000);
+}
+function drawNet() {
+  const v = NET.v; if (!v) return;
+  $('#n-fcnt').textContent = v.friends.filter(f => f.online).length + '/' + v.friends.length;
+  const live = v.transfers.filter(t => !['done', 'stopped'].includes(t.state)).length;
+  $('#n-tcnt').textContent = live + (v.uploads.length ? ' ↑' + v.uploads.length : '');
+  const fsel = $('#n-friend'), cur = fsel.value;
+  const opts = '<option value="">All friends</option>' + v.friends.map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('');
+  if (fsel.dataset.h !== opts) { fsel.innerHTML = opts; fsel.dataset.h = opts; fsel.value = cur; }
+  // friends
+  $('#n-frempty').style.display = v.friends.length ? 'none' : '';
+  $('#n-fr tbody').innerHTML = v.friends.map(f => `<tr class="hit"><td title="${esc(f.error || f.url)}"><span class="ndot ${f.online ? 'on' : ''}"></span>${esc(f.name)}<div class="nsub">${f.online ? (f.version ? 'CD Archive Station ' + esc(f.version) : 'online') : esc(f.error || 'offline')}</div></td>
+    <td>${f.games}</td><td>${fmtB(f.size)}</td><td>${f.online && f.ping != null ? f.ping + ' ms' : '–'}</td><td>${nAgo(f.last_seen)}</td>
+    <td><div class="nacts">${nbtn('browse', 'Browse ' + esc(f.name) + '\'s library', `data-id="${esc(f.id)}"`)}${nbtn('refresh', 'Check again', `data-id="${esc(f.id)}"`)}${nbtn('edit', 'New link or code', `data-id="${esc(f.id)}"`)}${nbtn('trash', 'Remove this friend', `data-id="${esc(f.id)}"`)}</div></td></tr>`).join('');
+  const sh = v.share;
+  $('#n-shst').innerHTML = sh.status === 'on' ? '<span class="badge b-ok">● Sharing is on</span> Friends can browse your library now.'
+    : 'Sharing is off, so friends can\'t see your library. <a href="#" id="n-goshare" style="color:var(--accent)">Turn it on in Sharing</a>.';
+  const gs = $('#n-goshare'); if (gs) gs.onclick = e => { e.preventDefault(); document.querySelector('.nav[data-view=share]').click(); };
+  $('#n-inv').innerHTML = sh.invites.length ? sh.invites.map(i => `<label class="setline" style="margin:0 0 8px;cursor:pointer"><input type="checkbox" data-trust="${esc(i.id)}" ${i.auto ? 'checked' : ''}>
+    <span><b>${esc(i.name)}</b>: trusted friend, downloads start without asking me</span></label>`).join('') : '<div class="muted" style="font-size:13.5px">No invites yet: make one for each friend in Sharing.</div>';
+  if (document.activeElement !== $('#n-name')) $('#n-name').value = v.station_name || '';
+  $('#n-slots').value = String(sh.slots); $('#n-max').value = String(v.max_active);
+  // downloads
+  $('#n-dlempty').style.display = v.transfers.length ? 'none' : '';
+  const active = v.transfers.filter(t => t.state === 'downloading');
+  $('#n-dlsum').textContent = active.length ? `${active.length} running · ${fmtSpeed(active.reduce((a, t) => a + t.speed, 0))}` : '';
+  $('#n-dl tbody').innerHTML = v.transfers.map(t => {
+    const pct = t.total ? Math.floor(t.got / t.total * 100) : (t.state === 'done' ? 100 : 0);
+    const map = t.map || '';
+    const bar = map ? map.split('').map(c => `<i class="${c === '#' ? 'h' : c === '+' ? 'p' : ''}"></i>`).join('') : '<i></i>';
+    const left = t.state === 'downloading' && t.speed && t.total ? fmtT((t.total - t.got) / t.speed) : '–';
+    const run = ['queued', 'requesting', 'waiting', 'queued_there', 'downloading'].includes(t.state);
+    const can = ['paused', 'error', 'stopped', 'denied', 'expired'].includes(t.state);
+    const btns = (run ? nbtn('pause', 'Pause (keeps what has arrived)') : can ? nbtn('start', t.state === 'stopped' ? 'Start again' : 'Start (goes on from where it stopped)') : '')
+      + (t.state !== 'done' && t.state !== 'stopped' ? nbtn('stop', 'Stop and throw away what has arrived') + nbtn('restart', 'Start over from zero') : '')
+      + nbtn('up', 'Move up the queue') + nbtn('down', 'Move down the queue') + nbtn('remove', 'Remove from the list');
+    return `<tr class="hit" data-tid="${esc(t.id)}"><td title="${esc(t.title)}">${esc(t.title)}<div class="nsub">Disc ${t.disc} · ${NCOPY[t.copy] || esc(t.copy)} · ${fmtB(t.total || t.size)}</div></td>
+      <td>${esc(t.friend_name)}</td>
+      <td><div class="segbar" title="${pct}%">${bar}</div><div class="nsub" title="${esc(t.message || '')}">${NSTATE[t.state] || esc(t.state)}${t.state === 'downloading' ? ' · ' + pct + '%' : ''}${t.state === 'done' ? (t.result && t.result.message ? ' · ' + esc(t.result.message) : '') : t.message ? ' · ' + esc(t.message) : ''}</div></td>
+      <td>${t.state === 'downloading' ? fmtSpeed(t.speed) : '–'}</td><td>${left}</td><td><div class="nacts">${btns}</div></td></tr>`;
+  }).join('');
+  // uploads
+  $('#n-upempty').style.display = v.uploads.length ? 'none' : '';
+  const ups = v.uploads.filter(u => u.uploading);
+  $('#n-upsum').textContent = `${ups.length} of ${sh.slots} slots in use` + (v.uploads.length > ups.length ? ` · ${v.uploads.length - ups.length} waiting` : '');
+  $('#n-up tbody').innerHTML = v.uploads.map(u => {
+    const pct = u.total ? Math.floor(u.sent / u.total * 100) : 0;
+    return `<tr><td title="${esc(u.title)}">${esc(u.title)}<div class="nsub">Disc ${esc(String(u.disc))} · ${NCOPY[u.copy] || esc(u.copy)}</div></td><td>${esc(u.who)}</td>
+      <td><div class="pbar" style="visibility:visible;margin:0"><i style="width:${pct}%"></i></div><div class="nsub">${pct}% of ${fmtB(u.total)}</div></td>
+      <td>${u.uploading ? fmtSpeed(u.speed) : '–'}</td><td>${u.uploading ? '<span class="badge b-ok">Sending</span>' : u.queue ? `<span class="badge b-info">Queue #${u.queue}</span>` : 'Paused'}</td></tr>`;
+  }).join('');
+  const bd = $('#netbadge'); bd.style.display = live ? '' : 'none'; bd.textContent = live || '';
+}
+async function netSearch() {
+  NET.searched = true;
+  try {
+    NET.res = (await api('/api/network', {op:'search', q:$('#n-q').value, friend:$('#n-friend').value, verified:$('#n-ver').checked})).result.results;
+  } catch (e) { toast(e.message); return; }
+  drawResults();
+}
+function drawResults() {
+  const k = NET.sort, d = NET.dir;
+  const rows = NET.res.slice().sort((a, b) => (typeof a[k] === 'number' ? a[k] - b[k] : String(a[k] || '').localeCompare(String(b[k] || ''), undefined, {numeric:true})) * d);
+  const nf = new Set(NET.res.map(r => r.friend)).size;
+  $('#n-rescount').textContent = NET.res.length ? `${NET.res.length} result${NET.res.length === 1 ? '' : 's'} from ${nf} friend${nf === 1 ? '' : 's'}` : '';
+  $('#n-resempty').style.display = rows.length ? 'none' : '';
+  $('#n-resempty').textContent = NET.v && NET.v.friends.length ? (NET.searched ? 'Nothing matches. Try fewer words.' : 'Type what you are looking for.') : 'Add a friend on the Friends tab, then search here. Double-click a row to download it.';
+  document.querySelectorAll('#n-res th[data-sort]').forEach(th => th.textContent = th.textContent.replace(/ [▲▼]$/, '') + (th.dataset.sort === k ? (d > 0 ? ' ▲' : ' ▼') : ''));
+  $('#n-res tbody').innerHTML = rows.map((r, i) => `<tr class="hit" data-ri="${NET.res.indexOf(r)}"><td title="${esc(r.title)}"><span class="ndot ${r.online ? 'on' : ''}"></span>${r.kind === 'movie' ? '🎬 ' : ''}${esc(r.title)}</td>
+    <td>${r.disc}</td><td>${NCOPY[r.copy] || esc(r.copy)}</td><td>${fmtB(r.size)}</td><td>${nBadge(r.status)}</td>
+    <td title="${esc(r.friend_name)}">${esc(r.friend_name)}<div class="nsub">${r.online && r.ping != null ? r.ping + ' ms' : 'offline'}</div></td>
+    <td><div class="nacts">${r.have ? `<span class="badge b-info" title="Already in your Transfers">${esc(NSTATE[r.have] || r.have)}</span>` : nbtn('download', 'Download this disc', `data-ri="${NET.res.indexOf(r)}"`)}</div></td></tr>`).join('');
+}
+async function netDownload(i) {
+  const r = NET.res[i]; if (!r) return;
+  try { await api('/api/network', {op:'download', friend:r.friend, package:r.package, disc:r.disc, copy:r.copy}); toast(`Queued: ${r.title} disc ${r.disc}`); r.have = 'queued'; drawResults(); loadNet(); }
+  catch (e) { toast(e.message); }
+}
+$('#n-go').onclick = netSearch;
+$('#n-q').onkeydown = e => { if (e.key === 'Enter') netSearch(); };
+$('#n-friend').onchange = netSearch; $('#n-ver').onchange = netSearch;
+document.querySelectorAll('#n-res th[data-sort]').forEach(th => th.onclick = () => { NET.dir = NET.sort === th.dataset.sort ? -NET.dir : 1; NET.sort = th.dataset.sort; drawResults(); });
+$('#n-res').ondblclick = e => { const tr = e.target.closest('tr[data-ri]'); if (tr) netDownload(+tr.dataset.ri); };
+$('#v-net').addEventListener('click', async e => {
+  const b = e.target.closest('[data-nact]'); if (!b) return;
+  const act = b.dataset.nact;
+  try {
+    if (act === 'download') return netDownload(+b.dataset.ri);
+    if (act === 'browse') { $('#n-friend').value = b.dataset.id; $('#n-q').value = ''; nTab('search'); return netSearch(); }
+    if (act === 'refresh') { await api('/api/network', {op:'refresh', id:b.dataset.id}); toast('Checking…'); return; }
+    if (act === 'trash') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.title = 'Press again to remove'; toast('Press again to remove this friend'); setTimeout(() => { b.dataset.sure = ''; }, 4000); return; }
+      await api('/api/network', {op:'remove', id:b.dataset.id}); return loadNet(); }
+    if (act === 'edit') { const f = NET.v.friends.find(x => x.id === b.dataset.id); $('#n-url').value = f ? f.url : ''; $('#n-fname').value = f ? f.name : ''; $('#n-code').value = ''; $('#n-add').dataset.edit = b.dataset.id; $('#n-add').textContent = 'Save new link / code'; $('#n-url').focus(); return; }
+    const tr = b.closest('tr[data-tid]');
+    if (tr) { await api('/api/network', {op:'act', id:tr.dataset.tid, action:act}); loadNet(); }
+  } catch (err) { toast(err.message); }
+});
+$('#n-add').onclick = async () => {
+  const edit = $('#n-add').dataset.edit;
+  $('#n-addmsg').textContent = 'Checking the link and code…';
+  try {
+    await api('/api/network', edit ? {op:'edit', id:edit, url:$('#n-url').value, code:$('#n-code').value, name:$('#n-fname').value}
+                                   : {op:'add', url:$('#n-url').value, code:$('#n-code').value, name:$('#n-fname').value});
+    $('#n-addmsg').textContent = edit ? 'Saved.' : 'Added. Their library is on the Search tab.';
+    $('#n-url').value = $('#n-code').value = $('#n-fname').value = ''; delete $('#n-add').dataset.edit; $('#n-add').textContent = 'Add friend';
+    loadNet(); setTimeout(netSearch, 600);
+  } catch (e) { $('#n-addmsg').textContent = e.message; }
+};
+$('#n-inv').addEventListener('change', async e => { const c = e.target.closest('[data-trust]'); if (!c) return;
+  try { await api('/api/network', {op:'trust', id:c.dataset.trust, on:c.checked}); toast(c.checked ? 'Trusted: their downloads start without asking you' : 'Their downloads need your OK again'); } catch (err) { toast(err.message); } });
+$('#n-slots').onchange = () => api('/api/network', {op:'settings', slots:+$('#n-slots').value}).catch(e => toast(e.message));
+$('#n-max').onchange = () => api('/api/network', {op:'settings', max_active:+$('#n-max').value}).catch(e => toast(e.message));
+$('#n-name').onchange = () => api('/api/network', {op:'settings', station_name:$('#n-name').value}).catch(e => toast(e.message));
+$('#n-clear').onclick = async () => { try { await api('/api/network', {op:'clear'}); loadNet(); } catch (e) { toast(e.message); } };
 async function loadShare() {
   try { SH = await api('/api/share'); } catch (e) { toast(e.message); return; }
   const st = SH.status;
@@ -1246,7 +1567,7 @@ async function loadShare() {
   const pend = SH.requests.filter(r => r.status === 'pending');
   $('#sh-reqcount').textContent = pend.length ? pend.length + ' waiting' : '';
   $('#sh-reqs').innerHTML = SH.requests.length ? SH.requests.slice(0, 40).map(r => `<div class="req"><div><b>${esc(r.who)}</b> wants <b>${esc(r.title)}</b> disc ${esc(r.disc)} <span class="cp ${esc(r.copy)} on">${esc(r.copy)}</span>
-      <div class="muted" style="font-size:12.5px">${ago(r.created)}${r.note ? ' · “' + esc(r.note) + '”' : ''}${r.downloads ? ' · downloaded ' + r.downloads + '×' : ''}</div></div>
+      <div class="muted" style="font-size:12.5px">${ago(r.created)}${r.note ? ' · “' + esc(r.note) + '”' : ''}${r.downloads ? ' · downloaded ' + r.downloads + '×' : ''}</div>${reqProg(r)}</div>
       <div>${r.status === 'pending' ? `<button class="btn primary" data-dec="approve" data-id="${esc(r.id)}">Approve</button> <button class="btn danger" data-dec="deny" data-id="${esc(r.id)}">Deny</button>`
         : r.status === 'approved' && (r.until || 0) < Date.now() / 1000 ? '<span class="badge b-info">expired</span>' : `<span class="badge ${r.status === 'approved' ? 'b-ok' : r.status === 'denied' || r.status === 'revoked' ? 'b-bad' : 'b-info'}">${esc(r.status)}</span>`}</div></div>`).join('') : 'No requests yet.';
   document.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => shareOp({op:b.dataset.dec, id:b.dataset.id}));
@@ -1358,7 +1679,8 @@ $('#u-install').onclick = async () => {
 let updClosing = false;
 function renderUpdate(u) {
   if (!u || !u.stage) return;
-  $('#u-msg').textContent = u.message;
+  $('#u-msg').textContent = u.message + (u.stage === 'downloading' && u.total ? ` · ${Math.floor(u.got / u.total * 100)}%` : '');
+  setBar('#u-bar', {stage: u.stage === 'downloading' || u.stage === 'installing' ? 'working' : '', got: u.got, total: u.stage === 'downloading' ? u.total : 0});
   if (u.stage === 'installing' && !updClosing) { updClosing = true; toast(u.message); setTimeout(() => window.close(), 3500); }
   if (u.stage === 'error') $('#u-install').style.display = '';
 }

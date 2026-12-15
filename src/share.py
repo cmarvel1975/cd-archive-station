@@ -27,8 +27,9 @@ import json
 import os
 import re
 import secrets
+import struct
 import subprocess
-import zipfile
+import zlib
 import threading
 import time
 import urllib.parse
@@ -36,14 +37,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"        # no 0/O, 1/I/L
 COPIES = ("original", "fixed", "patched", "files", "movie")   # "movie" = the MP4s of a movie disc
-NO_WINDOW = 0x08000000
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 SESSION_HOURS = 12
 APPROVAL_HOURS = 48
+UPLOAD_SLOTS = 3          # downloads served at once; the others wait in a queue and see their place
+SLOT_IDLE_S = 20          # a download with no piece asked for in this long gives its slot up
+QUEUE_IDLE_S = 90         # a queued download that stops asking leaves the queue
 
 
 def _kill_with_app(proc):
-    """Put a child process in a job object that closes with this app, so the tunnel never outlives it."""
+    """Put a child process in a job object that closes with this app, so the tunnel never outlives it.
+    (Linux: the tunnel is started with a parent-death signal instead, see _die_with_parent.)"""
+    if os.name != "nt":
+        return None
     try:
         import ctypes
         from ctypes import wintypes
@@ -73,6 +80,15 @@ def _kill_with_app(proc):
         return None
 
 
+def _die_with_parent():
+    """Linux: the kernel ends the tunnel when the app ends (PR_SET_PDEATHSIG = SIGTERM)."""
+    try:
+        import ctypes
+        ctypes.CDLL(None).prctl(1, 15)
+    except (OSError, AttributeError):
+        pass
+
+
 def new_code():
     c = "".join(secrets.choice(ALPHABET) for _ in range(12))
     return f"{c[:4]}-{c[4:8]}-{c[8:]}"
@@ -90,18 +106,138 @@ def code_hash(c):
 PRIVATE_SUFFIXES = (".log", ".hashes.txt", "read_report.md", "read_log.jsonl", "read_result.json", ".part.mp4", ".mpg.tmp")
 
 
-class _Sink:
-    """Write-only wrapper around the socket so zipfile streams (data descriptors, no seeking)."""
-    def __init__(self, w):
-        self.w, self.n = w, 0
+# ---------------------------------------------------------------------- resumable ZIP (segmented downloads)
+ZIP64_LIMIT = 0xFFFFFFFF
 
-    def write(self, b):
-        self.w.write(b)
-        self.n += len(b)
-        return len(b)
 
-    def flush(self):
-        self.w.flush()
+def _dos_time(ts):
+    t = time.localtime(max(ts, 315532800))                # ZIP dates start in 1980
+    return ((t.tm_hour << 11) | (t.tm_min << 5) | (t.tm_sec // 2)), (((t.tm_year - 1980) << 9) | (t.tm_mon << 5) | t.tm_mday)
+
+
+def file_crc(path, cache=None, progress=None):
+    """CRC-32 of a file, remembered by (path, size, mtime) so a second download doesn't read it again."""
+    st = os.stat(path)
+    key = (path, st.st_size, st.st_mtime_ns)
+    if cache is not None and key in cache:
+        return cache[key]
+    c = 0
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(4 << 20), b""):
+            c = zlib.crc32(b, c)
+            if progress:
+                progress(len(b))
+    c &= 0xFFFFFFFF
+    if cache is not None:
+        cache[key] = c
+    return c
+
+
+def zip_layout(entries, limit=ZIP64_LIMIT):
+    """A stored (uncompressed) ZIP described as parts, so any byte range of it can be served without building
+    it: [('b', bytes) | ('f', path, size)]. entries: [(name in zip, full path, size, crc, mtime)].
+    The same files always give the same bytes, which is what lets a paused download continue. Large files
+    and archives over 4 GB use ZIP64."""
+    parts, central, off = [], [], 0
+    for name, full, size, crc, mtime in entries:
+        nb = name.encode("utf-8")
+        tm, dt = _dos_time(mtime)
+        big = size >= limit
+        ver = 45 if big else 20
+        extra = struct.pack("<HHQQ", 1, 16, size, size) if big else b""
+        sz = 0xFFFFFFFF if big else size
+        head = struct.pack("<IHHHHHIIIHH", 0x04034B50, ver, 0x0800, 0, tm, dt, crc, sz, sz, len(nb), len(extra)) + nb + extra
+        parts.append(("b", head))
+        parts.append(("f", full, size))
+        far = off >= limit
+        cext = b""
+        vals = ([size, size] if big else []) + ([off] if far else [])
+        if vals:
+            cext = struct.pack("<HH", 1, 8 * len(vals)) + b"".join(struct.pack("<Q", v) for v in vals)
+        cver = 45 if (big or far) else 20
+        central.append(struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, cver | (3 << 8), cver, 0x0800, 0, tm, dt, crc, sz, sz,
+                                   len(nb), len(cext), 0, 0, 0, 0o100644 << 16, 0xFFFFFFFF if far else off) + nb + cext)
+        off += len(head) + size
+    cd = b"".join(central)
+    cd_off, n = off, len(entries)
+    tail = b""
+    if cd_off >= limit or len(cd) >= limit or n >= 0xFFFF or any(e[2] >= limit for e in entries):
+        z64 = cd_off + len(cd)
+        tail += struct.pack("<IQHHIIQQQQ", 0x06064B50, 44, 45, 45, 0, 0, n, n, len(cd), cd_off)
+        tail += struct.pack("<IIQI", 0x07064B50, 0, z64, 1)
+        tail += struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, min(n, 0xFFFF), min(n, 0xFFFF), min(len(cd), 0xFFFFFFFF),
+                            min(cd_off, 0xFFFFFFFF), 0)
+    else:
+        tail += struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, n, n, len(cd), cd_off, 0)
+    parts.append(("b", cd + tail))
+    return parts
+
+
+def layout_size(parts):
+    return sum(len(p[1]) if p[0] == "b" else p[2] for p in parts)
+
+
+def iter_range(parts, start, end, chunk=1 << 20):
+    """Bytes start..end (inclusive) of the ZIP the parts describe."""
+    pos = 0
+    for p in parts:
+        n = len(p[1]) if p[0] == "b" else p[2]
+        a, b = max(start, pos), min(end + 1, pos + n)
+        if a < b:
+            if p[0] == "b":
+                yield p[1][a - pos:b - pos]
+            else:
+                with open(p[1], "rb") as f:
+                    f.seek(a - pos)
+                    left = b - a
+                    while left:
+                        d = f.read(min(chunk, left))
+                        if not d:
+                            raise OSError("file is shorter than when the download started")
+                        yield d
+                        left -= len(d)
+        pos += n
+        if pos > end:
+            break
+
+
+def merge_range(ranges, a, b):
+    """Add the byte range a..b (inclusive) to a sorted list of disjoint [start, end] ranges, merging neighbours."""
+    out = []
+    for x, y in sorted(ranges + [[a, b]]):
+        if out and x <= out[-1][1] + 1:
+            out[-1][1] = max(out[-1][1], y)
+        else:
+            out.append([x, y])
+    return out
+
+
+def download_name(r):
+    """File name the guest's browser saves an approved disc under."""
+    safe = re.sub(r"[^A-Za-z0-9._ ()-]", "_", r["title"]).strip(" ._") or "CD-Archive"
+    return f"{safe} - Disc {int(r['disc']):02d}.zip"
+
+
+def layout_etag(lay):
+    """Identity of a prepared ZIP: it changes when any file of the copy changes, so a half-finished download
+    in a guest's browser knows to start over instead of mixing old and new bytes."""
+    return '"' + hashlib.sha256(repr(lay["sig"]).encode()).hexdigest()[:24] + '"'
+
+
+def parse_range(h, total):
+    """(start, end) from a 'bytes=a-b' / 'bytes=a-' / 'bytes=-n' header, None for no header, False if unusable."""
+    if not h:
+        return None
+    m = re.fullmatch(r"\s*bytes=(\d*)-(\d*)\s*", h)
+    if not m or (not m.group(1) and not m.group(2)):
+        return False
+    if m.group(1):
+        a = int(m.group(1))
+        b = int(m.group(2)) if m.group(2) else total - 1
+    else:
+        a, b = max(0, total - int(m.group(2))), total - 1
+    b = min(b, total - 1)
+    return (a, b) if a <= b else False
 
 
 class Share:
@@ -125,6 +261,14 @@ class Share:
         self.url = ""
         self.status = "off"                # off | starting | on | error
         self.error = ""
+        self.crcs = {}                     # (path, size, mtime) -> CRC-32, for the resumable ZIPs
+        self.layouts = {}                  # request id -> {"sig", "parts", "size"} once prepared
+        self.preparing = {}                # request id -> fraction done
+        self.slots = UPLOAD_SLOTS
+        self.serving = {}                  # request id -> last time a piece was asked for (has an upload slot)
+        self.queue = {}                    # request id -> [first asked, last asked] (waiting for a slot)
+        self.rates = {}                    # request id -> [(time, bytes)] of the last seconds, for the speed
+        self.station = {"name": "", "version": ""}
 
     # ------------------------------------------------------------------ state
     def _save(self):
@@ -153,18 +297,29 @@ class Share:
         return i if i and not i.get("revoked") and i["expires"] > time.time() else None
 
     # ------------------------------------------------------------------ owner actions
-    def create_invite(self, name, days, scope):
+    def create_invite(self, name, days, scope, auto=False):
         name = re.sub(r"[\x00-\x1f<>]", "", str(name)).strip()[:60] or "Guest"
         days = max(1, min(30, int(days or 7)))
         code = new_code()
         inv = {"id": secrets.token_hex(6), "name": name, "hash": code_hash(code), "created": time.time(),
                "expires": time.time() + days * 86400, "scope": scope if isinstance(scope, list) else "all",
-               "revoked": False, "last_seen": None}
+               "revoked": False, "last_seen": None, "auto": bool(auto)}
         with self.lock:
             self.state["invites"].append(inv)
             self._save()
         self.log("you", f"created an invite for {name} ({days} day{'s' if days != 1 else ''})")
         return {**self.public_invite(inv), "code": code}       # the code is shown once, never stored in clear
+
+    def set_auto(self, iid, on):
+        """Trusted friend: their requests are approved at once (still only what the invite lets them see)."""
+        with self.lock:
+            inv = self.live_invite(iid)
+            if not inv:
+                return False
+            inv["auto"] = bool(on)
+            self._save()
+        self.log("you", f"{'trusted' if on else 'no longer trusted'} {inv['name']}: downloads {'start without' if on else 'need'} your approval")
+        return True
 
     def revoke(self, iid):
         with self.lock:
@@ -190,6 +345,8 @@ class Share:
             r["decided"] = time.time()
             r["until"] = time.time() + APPROVAL_HOURS * 3600 if approve else None
             self._save()
+        if approve:
+            self.prepare(r)                          # CRCs are worked out now, so the download starts at once
         inv = self.invite(r["invite"]) or {"name": "?"}
         self.log("you", f"{'approved' if approve else 'denied'} {inv['name']}'s request for {r['title']} disc {r['disc']} ({r['copy']})")
         return True
@@ -224,7 +381,7 @@ class Share:
         return n
 
     def public_invite(self, i):
-        return {k: i.get(k) for k in ("id", "name", "created", "expires", "scope", "revoked", "last_seen")}
+        return {k: i.get(k) for k in ("id", "name", "created", "expires", "scope", "revoked", "last_seen", "auto")}
 
     def owner_view(self):
         now = time.time()
@@ -234,9 +391,25 @@ class Share:
             names = {i["id"]: i["name"] for i in self.state["invites"]}
             return {"status": self.status, "url": self.url, "error": self.error,
                     "invites": sorted(invs, key=lambda i: -i["created"]),
-                    "requests": sorted(({**r, "who": names.get(r["invite"], "?")} for r in reqs), key=lambda r: -r["created"]),
+                    "requests": sorted((self._owner_request(r, names) for r in reqs), key=lambda r: -r["created"]),
                     "activity": self.state["activity"][-80:][::-1],
                     "online": len({v["invite"] for v in self.sessions.values() if v["exp"] > now})}
+
+    def _owner_request(self, r, names):
+        e = {k: v for k, v in r.items() if k != "sent"}
+        e["who"] = names.get(r["invite"], "?")
+        lay = self.layouts.get(r["id"])
+        if lay:
+            e["total_bytes"] = lay["size"]
+        if r.get("sent"):
+            e["sent_bytes"] = sum(y - x + 1 for x, y in r["sent"])
+        if r["id"] in self.preparing:
+            e["preparing"] = round(self.preparing[r["id"]], 3)
+        if self.serving.get(r["id"], 0) > time.time() - SLOT_IDLE_S:
+            e["uploading"], e["speed"] = True, self.speed(r["id"])
+        if r["id"] in self.queue:
+            e["queue"] = sorted(self.queue, key=lambda k: self.queue[k][0]).index(r["id"]) + 1
+        return e
 
     # ------------------------------------------------------------------ guest helpers
     def visible(self, inv):
@@ -299,9 +472,13 @@ class Share:
             r = {"id": secrets.token_hex(8), "invite": inv["id"], "package": package, "title": p["title"],
                  "disc": disc, "copy": copy, "note": re.sub(r"[\x00-\x1f]", " ", str(note or ""))[:300],
                  "status": "pending", "created": time.time(), "downloads": 0}
+            if inv.get("auto"):
+                r.update(status="approved", decided=time.time(), until=time.time() + APPROVAL_HOURS * 3600, auto=True)
             self.state["requests"].append(r)
             self._save()
-        self.log(inv["name"], f"asked for {p['title']} disc {disc} ({copy})")
+        self.log(inv["name"], f"asked for {p['title']} disc {disc} ({copy})" + (" (trusted friend: approved at once)" if inv.get("auto") else ""))
+        if inv.get("auto"):
+            self.prepare(r)
         return r, None
 
     def files_for(self, r):
@@ -324,6 +501,94 @@ class Share:
                 out.append((os.path.relpath(full, root).replace("\\", "/"), os.path.getsize(full), full))
         return out
 
+    # ------------------------------------------------------------------ resumable download layout
+    def _signature(self, files):
+        out = []
+        for rel, size, full in files:
+            try:
+                st = os.stat(full)
+            except OSError:
+                return None
+            out.append((rel, st.st_size, st.st_mtime_ns))
+        return tuple(out)
+
+    def layout_for(self, r):
+        """The prepared ZIP layout of an approved request, or None while it is being prepared (CRC-32 of every
+        file is needed up front so every byte of the ZIP is known before the first one is sent)."""
+        files = self.files_for(r)
+        sig = self._signature(files)
+        if not files or sig is None:
+            return None
+        lay = self.layouts.get(r["id"])
+        if lay and lay["sig"] == sig:
+            return lay
+        self.prepare(r)
+        return None
+
+    def prepare(self, r):
+        rid = r["id"]
+        with self.lock:
+            if rid in self.preparing:
+                return
+            self.preparing[rid] = 0.0
+
+        def run():
+            try:
+                files = self.files_for(r)
+                total = sum(s for _, s, _ in files) or 1
+                done = [0]
+
+                def prog(n):
+                    done[0] += n
+                    self.preparing[rid] = min(0.999, done[0] / total)
+                sig = self._signature(files)
+                entries = [(rel, full, size, file_crc(full, self.crcs, prog), os.stat(full).st_mtime) for rel, size, full in files]
+                parts = zip_layout(entries)
+                self.layouts[rid] = {"sig": sig, "parts": parts, "size": layout_size(parts)}
+            except OSError as e:
+                self.log("you", f"could not prepare {r['title']} disc {r['disc']} for download: {e}")
+            finally:
+                self.preparing.pop(rid, None)
+        threading.Thread(target=run, daemon=True).start()
+
+    # ------------------------------------------------------------------ upload slots
+    def take_slot(self, rid):
+        """0 = serve this download now; N = it waits, N-th in the queue (first come, first served)."""
+        now = time.time()
+        with self.lock:
+            self.serving = {k: v for k, v in self.serving.items() if v > now - SLOT_IDLE_S}
+            self.queue = {k: v for k, v in self.queue.items() if v[1] > now - QUEUE_IDLE_S}
+            if rid in self.serving:
+                self.serving[rid] = now
+                return 0
+            self.queue.setdefault(rid, [now, now])[1] = now
+            order = sorted(self.queue, key=lambda k: self.queue[k][0])
+            if order.index(rid) < self.slots - len(self.serving):      # a slot is free and it's this one's turn
+                self.queue.pop(rid)
+                self.serving[rid] = now
+                return 0
+            return order.index(rid) + 1
+
+    def queue_place(self, rid):
+        with self.lock:
+            if rid not in self.queue:
+                return 0
+            return sorted(self.queue, key=lambda k: self.queue[k][0]).index(rid) + 1
+
+    def count(self, rid, n):
+        now = time.time()
+        with self.lock:
+            self.serving[rid] = now
+            q = self.rates.setdefault(rid, [])
+            q.append((now, n))
+            while q and q[0][0] < now - 5:
+                q.pop(0)
+
+    def speed(self, rid):
+        now = time.time()
+        q = [x for x in self.rates.get(rid, []) if x[0] >= now - 5]
+        return int(sum(n for _, n in q) / 5) if q else 0
+
     def guest_requests(self, inv):
         now = time.time()
         out = []
@@ -337,9 +602,16 @@ class Share:
             e["status"] = st
             if st == "approved":
                 e["until"] = r["until"]
-                files = self.files_for(r)
-                e["download_size"] = sum(s for _, s, _ in files)
-                e["ready"] = bool(files)
+                e["filename"] = download_name(r)
+                lay = self.layout_for(r)
+                e["ready"] = bool(lay)
+                if lay:
+                    e["etag"] = layout_etag(lay)
+                e["download_size"] = lay["size"] if lay else sum(s for _, s, _ in self.files_for(r))
+                if not lay and r["id"] in self.preparing:
+                    e["preparing"] = round(self.preparing[r["id"]], 3)
+                if self.queue_place(r["id"]):
+                    e["queue"] = self.queue_place(r["id"])
             out.append(e)
         return out
 
@@ -364,7 +636,8 @@ class Share:
             exe = self.tool_path()
             self.proc = subprocess.Popen([exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"],
                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                         creationflags=NO_WINDOW if os.name == "nt" else 0)
+                                         creationflags=NO_WINDOW,
+                                         preexec_fn=_die_with_parent if os.name != "nt" else None)
             self._job = _kill_with_app(self.proc)
             for line in self.proc.stdout:
                 m = URL_RE.search(line)
@@ -431,7 +704,7 @@ class GuestHandler(BaseHTTPRequestHandler):
         csp = "default-src 'none'; connect-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; " \
               "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
         if nonce:
-            csp += f"; script-src 'nonce-{nonce}'"
+            csp += f"; script-src 'nonce-{nonce}'; worker-src 'self'"
         self.send_header("Content-Security-Policy", csp)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Frame-Options", "DENY")
@@ -465,9 +738,13 @@ class GuestHandler(BaseHTTPRequestHandler):
             self._security_headers(nonce)
             self.end_headers()
             return self.wfile.write(body)
+        if path == "/dl-worker.js":                 # the download manager's worker: static, holds no secrets
+            return self._send(200, DOWNLOAD_WORKER, "text/javascript; charset=utf-8")
         inv = S.session(self._cookie_sid())
         if path == "/api/me":
-            return self._send(200, {"signed_in": bool(inv), "name": inv["name"] if inv else ""})
+            return self._send(200, {"signed_in": bool(inv), "name": inv["name"] if inv else "",
+                                    "station": S.station.get("name", "") if inv else "",
+                                    "version": S.station.get("version", "") if inv else "", "slots": S.slots if inv else None})
         if not inv:
             return self._send(401, {"error": "sign in first"})
         if path == "/api/library":
@@ -523,39 +800,66 @@ class GuestHandler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "not found"})
 
     def _download(self, inv, rid):
-        """One ZIP per approved disc, streamed as it is built: no temporary copy on the owner's disk and
-        the first bytes leave at once (Cloudflare gives up on a response that takes 100 s to start).
-        Closing the browser's download stops the stream; nothing is left behind."""
+        """One ZIP per approved disc. Its bytes are fixed in advance (stored files, CRCs worked out when the
+        owner approved), so the guest page can fetch it in segments with Range requests: Pause keeps the
+        segments it has, Start goes on from there, also after a dropped connection or a closed browser.
+        Nothing is copied on the owner's disk; every segment is read straight from the disc folder."""
         S = self.S
         with S.lock:
             r = next((x for x in S.state["requests"] if x["id"] == rid and x["invite"] == inv["id"]), None)
         if not r or r["status"] != "approved" or (r.get("until") or 0) < time.time():
             return self._send(403, {"error": "this download is not approved (or the approval has expired)"})
-        files = [(rel, full) for rel, _, full in S.files_for(r) if os.path.isfile(full)]
-        if not files:
+        if not S.files_for(r):
             return self._send(404, {"error": "the finished copy is no longer available"})
-        safe = re.sub(r"[^A-Za-z0-9._ ()-]", "_", r["title"]).strip(" ._") or "CD-Archive"
-        filename = f"{safe} - Disc {int(r['disc']):02d}.zip"
-        self.send_response(200)
+        lay = S.layout_for(r)
+        t0 = time.time()
+        while not lay and time.time() - t0 < 60:     # still working out CRCs: a plain link may simply wait
+            time.sleep(0.25)
+            lay = S.layout_for(r)
+        if not lay:
+            return self._send(503, {"error": "the download is being prepared; try again in a moment"},
+                              extra={"Retry-After": "5"})
+        place = S.take_slot(rid)
+        if place:
+            return self._send(503, {"error": f"waiting for a free upload slot (place {place} in the queue)", "queue": place},
+                              extra={"Retry-After": "10"})
+        total = lay["size"]
+        rng = parse_range(self.headers.get("Range"), total)
+        if rng is False:
+            return self._send(416, {"error": "bad range"}, extra={"Content-Range": f"bytes */{total}"})
+        a, b = rng if rng else (0, total - 1)
+        filename = download_name(r)
+        self.send_response(206 if rng else 200)
         self.send_header("Content-Type", "application/zip")
         self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
-        self.send_header("Connection", "close")
+        self.send_header("Content-Length", str(b - a + 1))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("ETag", layout_etag(lay))
+        if rng:
+            self.send_header("Content-Range", f"bytes {a}-{b}/{total}")
         self._security_headers()
         self.end_headers()
-        self.close_connection = True
-        with S.lock:
-            r["downloads"] = r.get("downloads", 0) + 1
-            S._save()
-        S.log(inv["name"], f"started downloading {r['title']} disc {r['disc']} ({len(files)} files)")
-        sink = _Sink(self.wfile)
+        first, last = a == 0, b == total - 1
+        if first:
+            with S.lock:
+                r["downloads"] = r.get("downloads", 0) + 1
+                S._save()
+            S.log(inv["name"], f"started downloading {r['title']} disc {r['disc']} ({len(lay['sig'])} files, "
+                               f"{total} bytes{', in segments' if rng else ''})")
+        sent = 0
         try:
-            with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
-                for rel, full in files:
-                    zf.write(full, rel.replace("\\", "/"))
+            for chunk in iter_range(lay["parts"], a, b):
+                self.wfile.write(chunk)
+                sent += len(chunk)
+                S.count(rid, len(chunk))
             self.wfile.flush()
-            S.log(inv["name"], f"finished downloading {r['title']} disc {r['disc']} ({sink.n} bytes)")
+            with S.lock:
+                r["sent"] = merge_range(r.get("sent") or [], a, b)
+            if last:
+                S.log(inv["name"], f"finished downloading {r['title']} disc {r['disc']} ({total} bytes)")
         except (ConnectionError, OSError, ValueError):
-            S.log(inv["name"], f"download stopped before the end: {r['title']} disc {r['disc']}")
+            if not rng:                              # a paused segment is normal; a dropped whole download is news
+                S.log(inv["name"], f"download stopped before the end: {r['title']} disc {r['disc']} ({sent} bytes)")
 
 
 GUEST_PAGE = """<!DOCTYPE html>
@@ -583,6 +887,18 @@ a.btn{display:inline-block;text-decoration:none}
 select{padding:8px;border-radius:10px;background:#0f131c;color:var(--text);border:1px solid var(--line)}
 table{width:100%;border-collapse:collapse;font-size:14px}td{padding:6px 4px;border-top:1px solid var(--line)}
 a{color:var(--acc)}#msg{min-height:22px;margin-top:10px}
+.rq{border-top:1px solid var(--line);padding:12px 0}.rq:first-child{border-top:0}
+.rq-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-height:28px}.rq-top b{color:var(--text)}
+.dm{display:flex;gap:12px;align-items:center;margin-top:8px;min-height:40px}
+.ib{width:36px;height:36px;flex:none;display:inline-grid;place-items:center;border-radius:10px;border:1px solid var(--line);background:#1c2232;color:var(--text);cursor:pointer;padding:0}
+.ib svg{width:16px;height:16px;fill:currentColor}.ib:hover:not(:disabled){border-color:var(--acc)}
+.ib:disabled{color:#5d6679;background:#141927;cursor:default}.ib.p:not(:disabled){background:linear-gradient(120deg,var(--acc),var(--acc2));border:0;color:#06101d}
+.btns{display:flex;gap:6px;flex:none}
+.prog{flex:1;min-width:0}.bar{height:8px;border-radius:99px;background:#0f131c;border:1px solid var(--line);overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .3s linear}
+.dt{font-size:13px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;height:20px}
+.dn{font-size:13px;min-height:20px;margin-top:4px}
+@media(max-width:560px){.dm{flex-wrap:wrap}.prog{flex-basis:100%}}
 </style></head><body><div class="wrap">
 <h1>💿 Shared CD library</h1><div class="muted" id="sub">Private page. You need the code you were given.</div>
 <div class="card" id="login" style="display:none">
@@ -611,14 +927,200 @@ function draw(){const q=$('#q').value.toLowerCase();const items=LIB.filter(p=>!q
  ${d.verdict?`<div class="muted" style="font-size:13px">${esc(d.verdict)}</div>`:''}
  <div class="row"><select data-p="${esc(p.package)}" data-d="${esc(d.disc)}">${d.copies.map(c=>`<option value="${esc(c)}">${esc(COPY_LABEL[c]||'Completed archive')}${d.sizes&&d.sizes[c]?' · '+fmtB(d.sizes[c]):''}</option>`).join('')}</select><button class="btn" data-req>Request download</button></div>`}).join('')}</div></div>`).join(''):'<p class="muted">Nothing shared yet.</p>';
  document.querySelectorAll('[data-req]').forEach(b=>b.onclick=async()=>{const s=b.previousElementSibling;b.disabled=true;try{await api('/api/request',{package:s.dataset.p,disc:s.dataset.d,copy:s.value});b.textContent='Requested';reqs()}catch(e){b.textContent=e.message}});}
+const ICON={start:'<path d="M5 3l12 7-12 7z"/>',pause:'<path d="M5 3h4v14H5zM11 3h4v14h-4z"/>',stop:'<path d="M4 4h12v12H4z"/>',
+ restart:'<path d="M10 3a7 7 0 1 1-6.6 4.7l1.9.6A5 5 0 1 0 10 5v3L6 4l4-4z"/>',save:'<path d="M9 2h2v9l3-3 1.4 1.4L10 14.8 4.6 9.4 6 8l3 3zM3 16h14v2H3z"/>'};
+const TIP={start:'Start or continue the download',pause:'Pause (keeps what has arrived)',stop:'Stop and delete what has arrived',
+ restart:'Start again from the beginning',save:'Save the ZIP file to your computer'};
+const SEG=8*1048576, DL={}, ROWS={};
+let CAN=null;
+function probe(){return new Promise(res=>{try{const w=new Worker('/dl-worker.js');const t=setTimeout(()=>{w.terminate();res(false)},4000);
+ w.onmessage=e=>{clearTimeout(t);w.terminate();res(!!e.data.ok)};w.onerror=()=>{clearTimeout(t);res(false)};w.postMessage({cmd:'probe'})}catch(e){res(false)}})}
+const KEY=id=>'cdas-dl-'+id, STORE=id=>'cdas-'+id+'.zip';
+function mem(id){try{return JSON.parse(localStorage.getItem(KEY(id)))}catch(e){return null}}
+function keep(id,m){if(m)localStorage.setItem(KEY(id),JSON.stringify(m));else localStorage.removeItem(KEY(id))}
+const fmtT=s=>!isFinite(s)||s<=0?'':s<90?Math.ceil(s)+' s left':s<5400?Math.ceil(s/60)+' min left':(s/3600).toFixed(1)+' h left';
+function dl(x){let d=DL[x.id];if(!d){d=DL[x.id]={id:x.id,st:'idle',got:0,msg:'',note:'',samples:[]};const m=mem(x.id);
+  if(m){d.m=m;d.got=gotOf(m);d.st=m.finished?'done':'paused';if(m.running&&!m.finished)d.resume=true}}
+ d.x=x;return d}
+function gotOf(m){let g=0;const n=Math.ceil(m.size/SEG);for(let i=0;i<n;i++)g+=m.done[i]==='1'?Math.min(SEG,m.size-i*SEG):((m.part||{})[i]||0);return g}
+function btn(k,cls){return `<button class="ib${cls||''}" data-k="${k}" title="${TIP[k]}" aria-label="${TIP[k]}"><svg viewBox="0 0 20 20" aria-hidden="true">${ICON[k]}</svg></button>`}
+const STATUS={pending:'<span class="b info">Waiting for approval</span>',approved:'<span class="b ok">Approved</span>',denied:'<span class="b bad">Declined</span>',expired:'<span class="b warn">Expired</span>',revoked:'<span class="b bad">Withdrawn</span>'};
 async function reqs(){let r=[];try{r=await api('/api/requests')}catch(e){return}
- $('#reqs').innerHTML=r.length?'<table>'+r.map(x=>`<tr><td><b>${esc(x.title)}</b> disc ${esc(x.disc)}</td><td>${{pending:'<span class="b info">Waiting for approval</span>',approved:'<span class="b ok">Approved</span>',denied:'<span class="b bad">Declined</span>',expired:'<span class="b warn">Expired</span>',revoked:'<span class="b bad">Withdrawn</span>'}[x.status]||esc(x.status)}</td><td>${x.status==='approved'&&x.ready?`<a class="btn" href="/dl/${esc(x.id)}" download>Download · ${fmtB(x.download_size)}</a> <span class="muted" style="font-size:13px">One ZIP file. Your browser shows the progress and can cancel it.</span>`:''}</td></tr>`).join('')+'</table>':'None yet.';
-}
+ const box=$('#reqs');if(!r.length){box.textContent='None yet.';return}
+ if(!box.querySelector('.rq'))box.innerHTML='';
+ if(CAN===null)CAN=await probe();
+ r.forEach((x,i)=>{let row=ROWS[x.id];
+  if(!row){row=ROWS[x.id]=document.createElement('div');row.className='rq';
+   row.innerHTML=`<div class="rq-top"><b>${esc(x.title)}</b><span class="muted">disc ${esc(x.disc)}</span><span data-s></span></div><div data-dm></div>`}
+  if(box.children[i]!==row)box.insertBefore(row,box.children[i]||null);
+  row.querySelector('[data-s]').innerHTML=STATUS[x.status]||esc(x.status);
+  const dmBox=row.querySelector('[data-dm]');
+  const local=!!mem(x.id)||(DL[x.id]&&DL[x.id].st!=='idle');
+  if(x.status!=='approved'&&!local){dmBox.innerHTML='';return}
+  if(!CAN){dmBox.innerHTML=x.status==='approved'&&x.ready?`<div class="dm"><a class="btn" href="/dl/${esc(x.id)}" download>Download · ${fmtB(x.download_size)}</a><span class="muted" style="font-size:13px">One ZIP file. Your browser's download list can pause and resume it.</span></div>`:(x.status==='approved'?'<div class="dn muted">Getting the download ready…</div>':'');return}
+  const d=dl(x);
+  if(!dmBox.firstChild){dmBox.innerHTML=`<div class="dm"><div class="btns">${btn('start',' p')}${btn('pause')}${btn('stop')}${btn('restart')}${btn('save')}</div><div class="prog"><div class="bar"><i></i></div><div class="dt muted"></div></div></div><div class="dn muted"></div>`;
+   dmBox.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>act(d,b.dataset.k));d.el=dmBox}
+  paint(d);
+  if(d.resume&&x.status==='approved'&&x.ready){d.resume=false;dlStart(d)}});
+ for(const id in ROWS)if(!r.some(x=>x.id===id)){ROWS[id].remove();delete ROWS[id]}}
+function paint(d){if(!d.el)return;const x=d.x,size=(d.m&&d.m.size)||x.download_size||0,ok=x.status==='approved';
+ const on={start:ok&&x.ready&&(d.st==='idle'||d.st==='paused'||d.st==='error'),pause:d.st==='run',
+  stop:d.st!=='idle'&&d.st!=='stopping',restart:ok&&x.ready&&d.st!=='idle'&&d.st!=='stopping',save:d.st==='done'};
+ d.el.querySelectorAll('[data-k]').forEach(b=>{b.disabled=!on[b.dataset.k];if(b.dataset.k==='stop'){const t=d.st==='done'?'Remove the downloaded copy from this browser':TIP.stop;b.title=t;b.setAttribute('aria-label',t)}});
+ const pct=size?Math.min(100,d.got/size*100):0;d.el.querySelector('.bar i').style.width=pct.toFixed(1)+'%';
+ let t;
+ if(d.st==='run'){const sp=speed(d);t=`${pct.toFixed(0)}% · ${fmtB(d.got)} of ${fmtB(size)}${sp?' · '+fmtB(sp)+'/s · '+fmtT((size-d.got)/sp):''}`}
+ else if(d.st==='paused')t=`Paused at ${pct.toFixed(0)}% · ${fmtB(d.got)} of ${fmtB(size)}`;
+ else if(d.st==='done')t=`Downloaded · ${fmtB(size)} · press Save to keep the ZIP`;
+ else if(d.st==='stopping')t='Stopping…';
+ else if(d.st==='error')t=`Stopped at ${pct.toFixed(0)}% · press Start to try again`;
+ else if(!ok)t='';
+ else if(!x.ready)t=x.preparing!=null?`Getting the download ready · ${Math.round(x.preparing*100)}%`:'Getting the download ready…';
+ else t=`${fmtB(size)} · one ZIP file · press Start`;
+ d.el.querySelector('.dt').textContent=t;
+ d.el.querySelector('.dn').textContent=d.msg||(d.st==='done'?'The copy stays in this browser until you remove it with the stop button.':ok?'':'This approval has ended; ask again to download the rest.')}
+function speed(d){const s=d.samples;if(s.length<2)return 0;const a=s[0],b=s[s.length-1];return b.t>a.t?(b.g-a.g)/((b.t-a.t)/1000):0}
+async function act(d,k){
+ if(k==='start')return dlStart(d);
+ if(k==='pause'){if(d.w){d.w.postMessage({cmd:'pause'})}return}
+ if(k==='stop')return dlStop(d);
+ if(k==='restart'){await dlStop(d);return dlStart(d)}
+ if(k==='save')return dlSave(d)}
+async function dlStart(d){if(d.st==='run'||!d.x.ready)return;const x=d.x;
+ if(d.m&&(d.m.etag!==x.etag||d.m.size!==x.download_size)){await dlStop(d);d.msg='The shared copy changed, so the download starts over.'}
+ if(!d.m){try{const e=await navigator.storage.estimate();const room=(e.quota||0)-(e.usage||0);
+   if(room&&room<x.download_size+64*1048576){d.st='error';d.msg=`This browser can store ${fmtB(room)} more, but this disc needs ${fmtB(x.download_size)}. Free some disk space and press Start again.`;return paint(d)}}catch(e){}
+  try{await navigator.storage.persist()}catch(e){}
+  d.m={size:x.download_size,etag:x.etag,done:'0'.repeat(Math.ceil(x.download_size/SEG)),name:x.filename};d.got=0}
+ d.m.running=true;keep(d.id,d.m);d.st='run';d.samples=[{t:Date.now(),g:d.got}];if(!d.msg.startsWith('The shared'))d.msg='';paint(d);
+ const w=d.w=new Worker('/dl-worker.js');
+ w.onmessage=e=>{const m=e.data;
+  if(m.type==='bytes'){if(d.msg.startsWith('Waiting'))d.msg='';d.got+=m.n;const now=Date.now();d.samples.push({t:now,g:d.got});while(d.samples.length>2&&now-d.samples[0].t>6000)d.samples.shift();if(!d.pt||now-d.pt>250){d.pt=now;paint(d)}}
+  else if(m.type==='seg'){d.m.done=d.m.done.slice(0,m.i)+'1'+d.m.done.slice(m.i+1);if(d.m.part)delete d.m.part[m.i];keep(d.id,d.m)}
+  else if(m.type==='part'){(d.m.part=d.m.part||{})[m.i]=m.got;keep(d.id,d.m)}
+  else if(m.type==='retry'){d.msg=`Connection trouble (${m.msg}); trying again in ${m.wait} s.`;paint(d)}
+  else if(m.type==='wait'){d.msg=m.msg.charAt(0).toUpperCase()+m.msg.slice(1)+'.';paint(d)}
+  else{w.terminate();d.w=null;d.m.running=false;d.got=gotOf(d.m);
+   if(m.type==='done'){d.m.finished=true;d.st='done';d.msg='';keep(d.id,d.m);paint(d);dlSave(d)}
+   else if(m.type==='paused'){keep(d.id,d.m);d.st=d.stopping?'stopping':'paused';d.msg='';paint(d)}
+   else if(m.type==='changed'){keep(d.id,d.m);d.st='paused';dlStop(d).then(()=>{d.msg='The shared copy changed, so the download starts over.';dlStart(d)})}
+   else{keep(d.id,d.m);d.st='error';d.msg='Stopped: '+m.msg+'.';paint(d)}
+   if(d.onend){const f=d.onend;d.onend=null;f()}}};
+ w.onerror=e=>{e.preventDefault&&e.preventDefault();if(d.w===w){w.terminate();d.w=null;d.m.running=false;keep(d.id,d.m);d.st='error';d.msg='The download helper stopped unexpectedly.';paint(d);if(d.onend){const f=d.onend;d.onend=null;f()}}};
+ w.postMessage({cmd:'start',url:'/dl/'+d.id,store:STORE(d.id),size:d.m.size,seg:SEG,etag:d.m.etag,done:d.m.done,part:d.m.part||{}})}
+async function dlStop(d){if(d.w){d.stopping=true;d.st='stopping';paint(d);await new Promise(r=>{d.onend=r;d.w.postMessage({cmd:'pause'})});d.stopping=false}
+ try{const root=await navigator.storage.getDirectory();await root.removeEntry(STORE(d.id))}catch(e){}
+ if(d.url){URL.revokeObjectURL(d.url);d.url=null}
+ keep(d.id,null);d.m=null;d.got=0;d.st='idle';d.msg='';paint(d)}
+async function dlSave(d){try{const root=await navigator.storage.getDirectory();const f=await (await root.getFileHandle(STORE(d.id))).getFile();
+  if(d.url)URL.revokeObjectURL(d.url);d.url=URL.createObjectURL(f);const a=document.createElement('a');a.href=d.url;a.download=(d.m&&d.m.name)||'download.zip';document.body.appendChild(a);a.click();a.remove()}
+ catch(e){d.msg='Could not save the file: '+e.message;paint(d)}}
 $('#go').onclick=async()=>{$('#msg').textContent='Checking…';try{await api('/api/login',{code:$('#code').value});$('#msg').textContent='';start()}catch(e){$('#msg').textContent=e.message}};
 $('#code').addEventListener('keydown',e=>{if(e.key==='Enter')$('#go').click()});
 $('#out').onclick=async()=>{await api('/api/logout',{});location.reload()};
 $('#q').oninput=draw;
-setInterval(()=>{if($('#main').style.display==='')reqs()},10000);
+setInterval(()=>{if($('#main').style.display==='')reqs()},5000);
 start().catch(e=>{$('#sub').textContent=e.message});
 </script></body></html>
+"""
+
+
+# The download manager's worker. It owns one download at a time: fetches 8 MiB segments with Range requests,
+# three at once, and writes each straight to its place in a file in the browser's private storage (OPFS,
+# through a sync access handle, so nothing is copied and nothing is held in memory). A segment counts as done
+# only after its bytes are flushed, so a closed tab or a crash costs at most the segments that were in flight.
+DOWNLOAD_WORKER = r"""'use strict';
+let job = null;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+onmessage = e => {
+  const m = e.data || {};
+  if (m.cmd === 'probe') {
+    postMessage({type: 'probe', ok: !!(self.navigator && navigator.storage && navigator.storage.getDirectory &&
+      self.FileSystemFileHandle && 'createSyncAccessHandle' in FileSystemFileHandle.prototype)});
+  } else if (m.cmd === 'start' && !job) {
+    job = {stop: false, ctl: new AbortController()};
+    run(m, job).catch(err => postMessage({type: 'error', msg: String(err && err.message || err)}))
+               .finally(() => { job = null; });
+  } else if (m.cmd === 'pause' && job) {
+    job.stop = true; job.ctl.abort();
+  }
+};
+async function run(m, j) {
+  const root = await navigator.storage.getDirectory();
+  const fh = await root.getFileHandle(m.store, {create: true});
+  const h = await fh.createSyncAccessHandle();
+  let fatal = null;
+  try {
+    if (h.getSize() !== m.size) h.truncate(m.size);
+    const n = Math.ceil(m.size / m.seg);
+    const queue = [];
+    for (let i = 0; i < n; i++) if (m.done[i] !== '1') queue.push(i);
+    const lane = async () => {
+      while (!j.stop && !fatal && queue.length) {
+        const i = queue.shift();
+        try { await segment(i); } catch (err) {
+          if (!j.stop) { fatal = err; j.stop = true; j.ctl.abort(); }   // one hard error stops every lane
+        }
+      }
+    };
+    const segment = async i => {
+      const a = i * m.seg, b = Math.min(m.size, a + m.seg) - 1;
+      let got = Math.min((m.part && m.part[i]) || 0, b - a + 1), saved = got;   // goes on where it stopped
+      const mark = () => { h.flush(); saved = got; postMessage({type: 'part', i: i, got: got}); };
+      for (let tries = 0; ; tries++) {
+        if (j.stop) return;
+        try {
+          if (got > b - a) { h.flush(); postMessage({type: 'seg', i: i}); return; }
+          const from = a + got;
+          const r = await fetch(m.url, {headers: {Range: 'bytes=' + from + '-' + b}, credentials: 'same-origin',
+                                        cache: 'no-store', signal: j.ctl.signal});
+          if (r.status === 403 || r.status === 404) {
+            const t = await r.json().catch(() => ({}));
+            throw Object.assign(new Error(t.error || ('HTTP ' + r.status)), {final: true});
+          }
+          if (r.status === 503) {                        // getting ready, or every upload slot is busy: wait our turn
+            const t = await r.json().catch(() => ({}));
+            postMessage({type: 'wait', msg: t.error || 'waiting'});
+            await sleep(t.queue ? 10000 : 5000); tries--; continue;
+          }
+          if (r.status !== 206) throw new Error('the server answered HTTP ' + r.status);
+          const tag = r.headers.get('ETag');
+          if (m.etag && tag && tag !== m.etag) throw Object.assign(new Error('changed'), {final: true, changed: true});
+          if (r.headers.get('Content-Range') !== 'bytes ' + from + '-' + b + '/' + m.size)
+            throw new Error('the server sent the wrong part of the file');
+          const rd = r.body.getReader();
+          for (;;) {
+            const {done, value} = await rd.read();
+            if (done) break;
+            if (got + value.length > b - a + 1) throw new Error('the server sent too much');
+            h.write(value, {at: a + got});
+            got += value.length;
+            postMessage({type: 'bytes', n: value.length});
+            if (got - saved >= 1048576) mark();          // every MiB is kept, even if the tab is closed
+          }
+          if (got !== b - a + 1) throw new Error('the connection dropped in the middle of a segment');
+          h.flush();
+          postMessage({type: 'seg', i: i});
+          return;
+        } catch (err) {
+          if (got > saved) mark();                         // what arrived is good: keep it for the next try
+          if (j.stop || err.final) throw err;
+          if (tries >= 7) throw new Error('the connection keeps dropping (' + (err.message || err) + ')');
+          const wait = Math.min(60, 2 ** (tries + 1));
+          postMessage({type: 'retry', wait: wait, msg: String(err.message || err)});
+          await sleep(wait * 1000);
+        }
+      }
+    };
+    await Promise.all([lane(), lane(), lane()]);
+    h.flush();
+  } finally {
+    h.close();
+  }
+  if (fatal && fatal.changed) postMessage({type: 'changed'});
+  else if (fatal) postMessage({type: 'error', msg: String(fatal.message || fatal), final: !!fatal.final});
+  else if (j.stop) postMessage({type: 'paused'});
+  else postMessage({type: 'done'});
+}
 """

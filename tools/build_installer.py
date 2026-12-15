@@ -3,7 +3,7 @@ import base64, hashlib, io, os, re, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP_FILES = ["cdarchive.py", "salvage.py", "redump.py", "cooked.py", "rawgen.py", "station_ui.py", "ui_call.py",
-             "cdsector.py", "scsi.py", "deepread.py", "iso9660.py", "isowrite.py", "repair.py", "tools.py", "mountplay.py", "share.py", "importer.py", "movies.py", "artwork.py", "libmove.py", "safety.py",
+             "cdsector.py", "scsi.py", "deepread.py", "iso9660.py", "isowrite.py", "repair.py", "tools.py", "mountplay.py", "share.py", "network.py", "importer.py", "imageconv.py", "movies.py", "artwork.py", "libmove.py", "safety.py", "hostos.py",
              "CDArchiveStation.ps1", "ui/index.html"]
 REDUMPER_TAG = "b779"
 

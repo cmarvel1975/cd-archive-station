@@ -6,17 +6,21 @@
                   the first free letter itself (choosing one needs admin rights); it never takes a used one.
 * DOSBox          DOS games: the image (music tracks included) becomes drive D: INSIDE DOSBox only, the game
                   installs to its own C: folder under play\\<game>, and Play starts it again later with one click.
+* Linux           ISO images through udisks (read-only loop device, mounted like a USB stick, no password);
+                  Windows setup programs run with Wine when it is installed; DOSBox the same as on Windows.
 """
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 
+import hostos
 import iso9660
 import tools
 
-NO_WINDOW = 0x08000000
+NO_WINDOW = hostos.NO_WINDOW
 
 
 def _ps(cmd, timeout=60):
@@ -40,7 +44,10 @@ def _wincdemu_list():
 
 
 def mounted():
-    """Images mounted now, by Windows or by WinCDEmu: [{'image','letter'}]."""
+    """Images mounted now, by Windows or by WinCDEmu: [{'image','letter'}]. Linux: 'letter' is the folder."""
+    if hostos.LINUX:
+        return [{"image": m["image"], "letter": m["mount"] or m["device"], "device": m["device"]}
+                for m in hostos.loop_images()]
     rc, out = _ps("Get-Volume | ? DriveType -eq 'CD-ROM' | % { $l=$_.DriveLetter; "
                   "$i=(Get-DiskImage -DevicePath ('\\\\.\\' + $l + ':') -EA 0).ImagePath; "
                   "if ($i) { $i + '|' + $l } }", 30)
@@ -93,9 +100,15 @@ def mount(image, music=False):
     target = base + ".cue" if music and os.path.exists(base + ".cue") else base + ".iso"
     if not os.path.exists(target):
         target = image
+    if hostos.LINUX:                                 # the .bin with music tracks can't be a loop device
+        target = base + ".iso" if os.path.exists(base + ".iso") else image
     for m in mounted():                              # already mounted: reuse that drive
         if os.path.normcase(m["image"]) == os.path.normcase(target):
             return m["letter"]
+    if hostos.LINUX:
+        if target.lower().endswith(".cue"):
+            raise RuntimeError("This disc has no .iso to mount. DOSBox can still play it with its music tracks.")
+        return hostos.loop_mount(target)[1]
     exe = tools.wincdemu_batchmnt()
     if not exe:
         if target.lower().endswith(".cue"):
@@ -126,6 +139,22 @@ def unmount_iso(path):
     rc, out = _ps(f"Dismount-DiskImage -ImagePath '{q}' -EA Stop | Out-Null")
     if rc:
         raise RuntimeError(out[-300:])
+    return True
+
+
+def unmount_all():
+    """Linux: detach every image this app (or anyone) attached as a loop device from an .iso."""
+    for m in hostos.loop_images():
+        hostos.loop_unmount(m["device"])
+
+
+def run_with_wine(program):
+    """Start a Windows program from a mounted disc with Wine. False when Wine is not installed."""
+    wine = shutil.which("wine")
+    if not wine or not os.path.isfile(program):
+        return False
+    subprocess.Popen([wine, program], cwd=os.path.dirname(program), stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return True
 
 
@@ -199,7 +228,10 @@ def launch_dosbox(library, pkg, image, run=None, title=""):
     conf = os.path.join(d, "dosbox-cdas.conf")
     with open(conf, "w", encoding="utf-8") as f:
         f.write(f"# CD Archive Station: {title or pkg}\n" + "\n".join(lines) + "\n")
-    subprocess.Popen([exe, "-conf", conf], cwd=d, creationflags=0x00000008)   # DETACHED_PROCESS
+    if hostos.WINDOWS:
+        subprocess.Popen([exe, "-conf", conf], cwd=d, creationflags=0x00000008)   # DETACHED_PROCESS
+    else:
+        subprocess.Popen([exe, "-conf", conf], cwd=d, stdin=subprocess.DEVNULL, start_new_session=True)
     return conf
 
 

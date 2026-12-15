@@ -16,6 +16,7 @@ be checked at all is refused.
 import hashlib
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.error
@@ -78,6 +79,24 @@ def vt_lookup(sha256, key):
             "total": sum(int(st.get(k, 0)) for k in ("malicious", "suspicious", "undetected", "harmless"))}
 
 
+CIRCL_URL = "https://hashlookup.circl.lu/lookup/sha256/"
+
+
+def circl_lookup(sha256):
+    """CIRCL hashlookup (free, no key; holds NIST's software reference library): {'known': bool, 'product'?}.
+    Only the fingerprint is sent. Raises on network problems."""
+    req = urllib.request.Request(CIRCL_URL + sha256, headers={"User-Agent": "CDArchiveStation", "Accept": "application/json"})
+    try:
+        d = json.loads(urllib.request.urlopen(req, timeout=20).read())
+    except urllib.error.HTTPError as e:
+        if e.code in (404, 400):
+            return {"known": False}
+        raise
+    pc = d.get("ProductCode")
+    prod = d.get("ProductName") or (pc.get("ProductName") if isinstance(pc, dict) else "")
+    return {"known": True, "product": str(prod or ""), "name": str(d.get("FileName") or "")}
+
+
 def _mpcmdrun():
     for base in (os.environ.get("ProgramFiles", r"C:\Program Files"),):
         p = os.path.join(base, "Windows Defender", "MpCmdRun.exe")
@@ -95,23 +114,37 @@ def _mpcmdrun():
 
 
 def defender_scan(path):
-    """{'ran': bool, 'threat': bool}. MpCmdRun exit code 0 = no threat, 2 = threat found."""
+    """{'ran': bool, 'threat': bool, 'name'?, 'error'?}. MpCmdRun exits 0 when clean and 2 both when it found
+    a threat and when the scan itself failed ("CmdTool: Failed with hr = 0x..."), so the text decides."""
     exe = _mpcmdrun()
     if not exe:
+        if os.name != "nt":                         # Linux: ClamAV answers in the same shape
+            import hostos
+            return hostos.clamav_scan(path)
         return {"ran": False}
     try:
         r = subprocess.run([exe, "-Scan", "-ScanType", "3", "-File", os.path.abspath(path), "-DisableRemediation"],
                            capture_output=True, timeout=300, creationflags=0x08000000 if os.name == "nt" else 0)
     except (OSError, subprocess.SubprocessError):
         return {"ran": False}
-    if r.returncode not in (0, 2):
-        return {"ran": False}
-    return {"ran": True, "threat": r.returncode == 2}
+    text = (r.stdout or b"").decode("utf-8", "replace") + (r.stderr or b"").decode("utf-8", "replace")
+    found = re.search(r"found (\d+) threats?", text, re.I)
+    if r.returncode == 0 and not (found and int(found.group(1))):
+        return {"ran": True, "threat": False}
+    if (found and int(found.group(1))) or "Threat information" in text:
+        name = re.search(r"^Threat\s*:\s*(.+)$", text, re.M)
+        return {"ran": True, "threat": True, "name": name.group(1).strip() if name else ""}
+    err = re.search(r"Failed with (hr = 0x[0-9A-Fa-f]+)", text)
+    return {"ran": False, "error": err.group(1) if err else f"exit code {r.returncode}"}
 
 
 def check(path, vt_key):
     """{'ok', 'verdict', 'sha256', 'virustotal', 'defender'} for a downloaded file."""
     sha = sha256_file(path)
+    try:
+        known = circl_lookup(sha)
+    except Exception:                  # noqa: BLE001 - only extra information: never blocks a check
+        known = None
     vt, vt_err = None, None
     if vt_key:
         try:
@@ -119,12 +152,18 @@ def check(path, vt_key):
         except Exception as e:        # noqa: BLE001 - a lookup failure is reported, Defender still decides
             vt_err = str(e)
     df = defender_scan(path)
-    out = {"sha256": sha, "virustotal": vt or ({"error": vt_err} if vt_err else None), "defender": df}
+    av = "ClamAV" if str(df.get("scanner", "")).startswith("clam") else ("Windows Defender" if os.name == "nt" or "scanner" not in df
+                                                                     else "the virus scanner")
+    if os.name != "nt" and not df.get("ran") and "scanner" not in df and not df.get("error"):
+        av = "ClamAV"
+    out = {"sha256": sha, "virustotal": vt or ({"error": vt_err} if vt_err else None), "defender": df, "known": known}
     if df.get("ran") and df.get("threat"):
-        return {**out, "ok": False, "verdict": "Windows Defender found a threat"}
+        return {**out, "ok": False, "verdict": f"{av} found a threat" + (f" ({df['name']})" if df.get("name") else "")}
     if vt and not vt.get("unknown") and vt["malicious"] >= VT_REFUSE:
         return {**out, "ok": False, "verdict": f"VirusTotal: {vt['malicious']} of {vt['total']} scanners call it malicious"}
     parts = []
+    if known and known.get("known"):
+        parts.append("a known file in NIST's software library" + (f" ({known['product']})" if known.get("product") else ""))
     if vt and vt.get("unknown"):
         parts.append("not known to VirusTotal")
     elif vt:
@@ -137,10 +176,12 @@ def check(path, vt_key):
         parts.append(f"VirusTotal lookup failed ({vt_err})")
     else:
         parts.append("no VirusTotal key")
-    parts.append("Windows Defender: clean" if df.get("ran") else "Windows Defender did not run")
+    parts.append(f"{av}: clean" if df.get("ran") else
+                 f"{av} could not scan it ({df['error']})" if df.get("error") else
+                 (f"{av} did not run" if os.name == "nt" else "ClamAV is not installed (sudo apt install clamav / sudo dnf install clamav)"))
     checked = df.get("ran") or (vt and not vt.get("unknown"))
     if not checked:
         return {**out, "ok": False, "verdict": "could not be checked for viruses (" + "; ".join(parts) + ")"}
     if not df.get("ran") and vt and (vt["malicious"] + vt["suspicious"]) > 0:
-        return {**out, "ok": False, "verdict": "; ".join(parts) + ": refused without a Defender scan"}
+        return {**out, "ok": False, "verdict": "; ".join(parts) + f": refused without a {'Defender' if av == 'Windows Defender' else av} scan"}
     return {**out, "ok": True, "verdict": "; ".join(parts)}
