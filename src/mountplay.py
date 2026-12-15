@@ -21,6 +21,121 @@ import iso9660
 import tools
 
 NO_WINDOW = hostos.NO_WINDOW
+CACHE = os.path.join(hostos.cache_dir(), "mount")     # Linux: data tracks of BIN/CUE discs as plain ISOs
+
+
+def cue_tracks(cue):
+    """[{'number', 'mode', 'file'}] from a .cue sheet; 'file' is the full path of the track's data file."""
+    out, cur = [], None
+    for line in open(cue, encoding="utf-8", errors="replace"):
+        m = re.match(r'\s*FILE\s+"?(.*?)"?\s+\S+\s*$', line, re.I)
+        if m:
+            cur = os.path.join(os.path.dirname(cue), m.group(1))
+            continue
+        m = re.match(r"\s*TRACK\s+(\d+)\s+(\S+)", line, re.I)
+        if m:
+            out.append({"number": int(m.group(1)), "mode": m.group(2).upper(), "file": cur})
+    return out
+
+
+def iso_beside(image):
+    """The plain .iso that belongs to an image: Game.iso next to Game.cue, or one folder up for the
+    'ISO + WAV' layout (Game.iso + master_bincue/Game.cue). None when there is none."""
+    folder, name = os.path.split(image)
+    base = os.path.splitext(name)[0]
+    cands = [os.path.join(folder, base + ".iso")]
+    if os.path.basename(folder).lower() == "master_bincue":
+        cands.append(os.path.join(os.path.dirname(folder), base + ".iso"))
+    return next((c for c in cands if os.path.isfile(c)), None)
+
+
+def data_track(image):
+    """(file, mode) of the disc's first data track: what iso9660 or a loop device can read."""
+    if image.lower().endswith(".iso"):
+        return image, "MODE1/2048"
+    if not image.lower().endswith(".cue"):
+        return image, "MODE1/2048"
+    t = next((x for x in cue_tracks(image) if x["mode"] != "AUDIO"), None)
+    if t is None or t["number"] != 1 or not t["file"] or not os.path.isfile(t["file"]):
+        raise RuntimeError("This disc has no data track to open (music only, or the track file is missing).")
+    return t["file"], t["mode"]
+
+
+def data_iso(image, cache=None, keep=3):
+    """A plain 2048-byte ISO of the disc's data track, for a Linux loop device. The .iso beside the image
+    when there is one; a cooked (MODE1/2048) track as it is; else the user data of the raw track copied once
+    into the cache folder (and reused until the track file changes). Only the newest 'keep' copies stay."""
+    if image.lower().endswith(".iso"):
+        return image
+    near = iso_beside(image)
+    if near:
+        return near
+    src, mode = data_track(image)
+    if mode.endswith("/2048"):
+        return src
+    if mode not in ("MODE1/2352", "MODE2/2352"):
+        raise RuntimeError(f"Track 1 is {mode}; only MODE1/MODE2 data tracks can be mounted.")
+    cache = cache or CACHE
+    os.makedirs(cache, exist_ok=True)
+    st = os.stat(src)
+    import hashlib
+    key = hashlib.sha1(f"{os.path.abspath(src)}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:16]
+    name = re.sub(r"[^A-Za-z0-9 ._()-]", "_", os.path.splitext(os.path.basename(image))[0])[:60]
+    out = os.path.join(cache, f"{name} [{key}].iso")
+    if not os.path.isfile(out) or os.path.getsize(out) != st.st_size // 2352 * 2048:
+        off = 16 if mode == "MODE1/2352" else 24
+        tmp = out + ".part"
+        with open(src, "rb") as fi, open(tmp, "wb") as fo:
+            while True:
+                buf = fi.read(2352 * 512)
+                if not buf:
+                    break
+                fo.write(b"".join(buf[i + off:i + off + 2048] for i in range(0, len(buf) - 2351, 2352)))
+        os.replace(tmp, out)
+    old = sorted((os.path.getmtime(os.path.join(cache, f)), os.path.join(cache, f))
+                 for f in os.listdir(cache) if f.endswith(".iso") and os.path.join(cache, f) != out)
+    mounted_now = {m["image"] for m in _safe_loops()}
+    for _, p in old[:max(0, len(old) - (keep - 1))]:
+        if p not in mounted_now:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+    return out
+
+
+def volume_of(image):
+    """{'label', 'serial', ...} of an image's data track, as Windows shows them for the real disc; or None."""
+    try:
+        with iso9660.Image(data_track(image)[0]) as img:
+            return hostos.volume_from_descriptors(hostos._iso_descriptors(img.sector))
+    except (OSError, RuntimeError):
+        return None
+
+
+def _safe_loops():
+    try:
+        return hostos.loop_images() if hostos.LINUX else []
+    except Exception:
+        return []
+
+
+def on_disc(folder, win_path):
+    """The real path of 'INSTALL\\SETUP.EXE' on a mounted disc, whatever case Linux shows the names in
+    (plain ISO9660 discs appear in lower case). None when it is not there or leaves the disc."""
+    cur = folder
+    for part in [p for p in re.split(r"[\\/]+", win_path) if p]:
+        if part in (".", ".."):
+            return None
+        try:
+            names = os.listdir(cur)
+        except OSError:
+            return None
+        hit = part if part in names else next((n for n in names if n.lower() == part.lower()), None)
+        if hit is None:
+            return None
+        cur = os.path.join(cur, hit)
+    return cur if cur != folder else None
 
 
 def _ps(cmd, timeout=60):
@@ -95,20 +210,20 @@ def free_letter():
 
 def mount(image, music=False):
     """Mount a disc image and return its drive letter ('Z:'). With WinCDEmu: the .cue (music tracks) when
-    asked for and present, else the .iso, on the last free letter. Without it: Windows' own mounter."""
+    asked for and present, else the .iso, on the last free letter. Without it: Windows' own mounter.
+    Linux: the data track as a read-only loop device (music tracks need CDEmu); returns the folder."""
+    if hostos.LINUX:
+        target = data_iso(image)
+        for m in _safe_loops():
+            if m["image"] == target and m["mount"]:
+                return m["mount"]
+        return hostos.loop_mount(target)[1]
     base = image[:-4] if image.lower().endswith((".cue", ".iso")) else image
-    target = base + ".cue" if music and os.path.exists(base + ".cue") else base + ".iso"
-    if not os.path.exists(target):
-        target = image
-    if hostos.LINUX:                                 # the .bin with music tracks can't be a loop device
-        target = base + ".iso" if os.path.exists(base + ".iso") else image
+    iso = iso_beside(image) or (image if image.lower().endswith(".iso") else None)
+    target = base + ".cue" if music and os.path.exists(base + ".cue") else (iso or image)
     for m in mounted():                              # already mounted: reuse that drive
         if os.path.normcase(m["image"]) == os.path.normcase(target):
             return m["letter"]
-    if hostos.LINUX:
-        if target.lower().endswith(".cue"):
-            raise RuntimeError("This disc has no .iso to mount. DOSBox can still play it with its music tracks.")
-        return hostos.loop_mount(target)[1]
     exe = tools.wincdemu_batchmnt()
     if not exe:
         if target.lower().endswith(".cue"):
@@ -142,10 +257,14 @@ def unmount_iso(path):
     return True
 
 
-def unmount_all():
-    """Linux: detach every image this app (or anyone) attached as a loop device from an .iso."""
+def unmount_all(roots=()):
+    """Linux: detach the images this app attached: ones inside the library (roots) or our cache folder.
+    Other loop devices (snaps, ISOs the user opened elsewhere) are left alone."""
+    mine = [os.path.join(os.path.abspath(r), "") for r in list(roots) + [CACHE]]
     for m in hostos.loop_images():
-        hostos.loop_unmount(m["device"])
+        img = os.path.abspath(m["image"].replace(" (deleted)", ""))
+        if any(img.startswith(r) for r in mine):
+            hostos.loop_unmount(m["device"])
 
 
 def run_with_wine(program):
@@ -185,17 +304,37 @@ def save_settings(library, pkg, s):
         json.dump(s, f, indent=1)
 
 
+def autorun_program(data):
+    """The program AUTORUN.INF starts (open= or shellexecute=), upper case without arguments; or None."""
+    text = data.decode("latin-1", "replace")
+    for key in ("open", "shellexecute"):
+        m = re.search(rf"^\s*{key}\s*=\s*(.+?)\s*$", text, re.I | re.M)
+        if m:
+            v = m.group(1).strip()
+            prog = v[1:].split('"', 1)[0] if v.startswith('"') else v.split()[0]
+            prog = prog.lstrip(".\\/").replace("/", "\\")
+            if prog.lower().endswith((".exe", ".bat", ".com")):
+                return prog.upper()
+    return None
+
+
 def installers(image):
-    """Likely install programs in the root of the disc."""
+    """Likely install programs in the root of the disc; the one AUTORUN.INF starts comes first."""
     try:
-        with iso9660.Image(image) as img:
+        with iso9660.Image(data_track(image)[0]) as img:
             ents = iso9660.walk(img, limit=4000)
+            auto = next((e for e in ents if not e["dir"] and e["path"].upper() == "\\AUTORUN.INF"), None)
+            first = autorun_program(img.read(auto["lba"], min(auto["size"], 8192))) if auto else None
     except Exception:
         return []
     names = [e["path"].lstrip("\\") for e in ents if not e["dir"] and e["path"].count("\\") == 1]
     pref = ["INSTALL.EXE", "INSTALL.BAT", "SETUP.EXE", "SETUP.BAT", "INSTALL.COM", "GO.BAT", "START.BAT"]
     hits = [n for p in pref for n in names if n.upper() == p]
     hits += [n for n in names if n.upper().endswith((".EXE", ".BAT", ".COM")) and n not in hits]
+    if first:
+        real = next((e["path"].lstrip("\\") for e in ents if not e["dir"] and e["path"].lstrip("\\").upper() == first), None)
+        if real:
+            hits = [real] + [h for h in hits if h != real]
     return hits[:12]
 
 
@@ -236,9 +375,10 @@ def launch_dosbox(library, pkg, image, run=None, title=""):
 
 
 def image_for(disc_dir, base):
-    """Best image of a disc folder for playing: CUE (keeps music) else ISO."""
-    for ext in (".cue", ".iso"):
-        p = os.path.join(disc_dir, base + ext)
+    """Best image of a disc folder for playing: CUE (keeps music; also the exact master of an 'ISO + WAV'
+    disc) else ISO."""
+    for p in (os.path.join(disc_dir, base + ".cue"), os.path.join(disc_dir, "master_bincue", base + ".cue"),
+              os.path.join(disc_dir, base + ".iso")):
         if os.path.exists(p):
             return p
     for f in sorted(os.listdir(disc_dir)):

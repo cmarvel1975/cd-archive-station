@@ -293,6 +293,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
 .gamepick{max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:6px 10px;margin-top:8px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .lx .win-only{display:none!important}
+body:not(.lx) .lx-only{display:none!important}
 /* network (friends' libraries) */
 .ntabs{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:14px;background:var(--panel2)}
 .ntab{border:0;background:none;color:var(--text2);font-weight:650;font-size:14px;padding:8px 16px;border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
@@ -480,8 +481,25 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
             <p class="muted" style="font-size:13px;margin:10px 0 0">Inside DOSBox the CD is drive D: (with its music tracks) and the game gets its own C: drive, the folder <b id="p-cdir">play\&lt;game&gt;\C</b> in the library. These letters exist only inside DOSBox: your PC's own C: and D: drives are never touched.</p>
           </div>
           <div class="card glass"><h2 data-lx="Windows games (with Wine)">Windows games</h2>
+            <div class="win-only">
             <button class="btn" data-op="windows_setup" style="width:100%">Mount and run the installer</button>
-            <p class="muted" style="font-size:13px;margin:10px 0 0" data-lx="Mounts the CD and starts the install program chosen above with Wine. Without Wine it opens the CD in your file manager.">Mounts the CD on the last free drive letter and starts the install program chosen above. No admin rights needed.</p>
+            <p class="muted" style="font-size:13px;margin:10px 0 0">Mounts the CD on the last free drive letter and starts the install program chosen above. No admin rights needed.</p>
+            </div>
+            <div class="lx-only" id="p-wine">
+              <div id="p-wst"></div>
+              <div class="frow" style="grid-template-columns:1fr auto;margin-top:12px"><div><label class="f" for="p-winst">Install program on the CD</label><select class="in" id="p-winst"></select></div>
+                <div style="align-self:end"><button class="btn primary" id="p-wgo" data-op="windows_setup">Install with Wine</button></div></div>
+              <div style="display:grid;grid-template-columns:1fr 40px;gap:10px;align-items:center;margin-bottom:14px">
+                <div><div class="muted" id="p-wmsg" style="font-size:13px;line-height:1.45;height:38px;overflow:hidden"></div><div class="pbar" id="p-wbar" style="visibility:hidden" aria-hidden="true"><i></i></div></div>
+                <button class="iconbtn" id="p-wstop" data-op="wine_stop" style="visibility:hidden" title="Stop the install: closes every Wine window of this game" aria-label="Stop the install: closes every Wine window of this game"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button></div>
+              <div class="frow" style="grid-template-columns:1fr auto"><div><label class="f" for="p-wprog">Game program, after installing</label><select class="in" id="p-wprog"></select></div>
+                <div style="align-self:end"><button class="btn primary" data-op="wine_play">Play</button></div></div>
+              <div class="frow" style="grid-template-columns:1fr auto auto;align-items:end"><div><label class="f" for="p-winver">Windows version the game sees</label><select class="in" id="p-winver">
+                <option value="win95">Windows 95</option><option value="win98">Windows 98</option><option value="winxp">Windows XP (most games)</option><option value="win7">Windows 7</option><option value="win10">Windows 10</option></select></div>
+                <label class="check" style="height:40px" title="A Play entry in your desktop's app menu; it mounts the disc first"><input type="checkbox" id="p-wmenu"> In app menu</label>
+                <button class="iconbtn" data-op="wine_folder" title="Open the game's C: drive in the file manager" aria-label="Open the game's C: drive in the file manager"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></div>
+              <p class="muted" style="font-size:13px;margin:0">Each game gets its own Wine folder, <b>play/&lt;game&gt;/wine</b> in the library. Inside it the CD is drive D: with the disc's own label and serial, and the game can't see your home folder. Removing that folder removes the game.</p>
+            </div>
           </div>
         </div>
         <div class="stack">
@@ -1016,6 +1034,12 @@ function render(s) {
   if (render.toolSeq !== undefined && tsx0.seq !== render.toolSeq && document.querySelector('#v-play.on')) loadPlay();   // helper list after an install
   render.toolSeq = tsx0.seq;
   setBar('#p-toolbar', tsx0); setBar('#hb-bar', tsx0);
+  const wj = s.wine || {};
+  if (LX && document.querySelector('#v-play.on') && PLAY.info && (!wj.pkg || PLAY.key.split('|')[0] === wj.pkg)) {
+    drawWineJob(wj);
+    if (render.wineStage === 'working' && wj.stage !== 'working') loadPlay();
+  }
+  render.wineStage = wj.stage;
   if (tsx0.stage === 'working' && $('#p-toolmsg')) $('#p-toolmsg').textContent = tsx0.message + (tsx0.total ? ` · ${Math.floor(tsx0.got / tsx0.total * 100)}% of ${fmtB(tsx0.total)}` : '');
   const hb = s.helpers || {}, tsx = tsx0, hbOn = (hb.missing || []).length && (!hb.dismissed || tsx.stage === 'working' || HB.asked);
   $('#helperbar').style.display = hbOn ? 'flex' : 'none';
@@ -1371,7 +1395,30 @@ async function loadPlay() {
   $('#p-cdir').textContent = LX ? 'play/' + pkg + '/C' : 'play\\' + pkg + '\\C';
   $('#p-mounted').textContent = (I.mounted || []).length ? 'Mounted now: ' + I.mounted.map(m => m.letter + ' ' + m.image.split(/[\\/]/).pop()).join(', ') : 'Nothing mounted.';
   drawTools(I.tools);
+  if (LX) drawWine(I);
 }
+function drawWine(I) {
+  const w = I.wine || {}, st = I.settings || {};
+  const kind = w.kind === 'rpm' ? 'Fedora' : w.kind === 'deb' ? 'Ubuntu/Debian' : 'your system';
+  const ok = w.wine && w.win32;
+  $('#p-wst').innerHTML = `<div class="toolrow" style="border-bottom:0;padding:0"><span class="dot ${ok ? 'ok' : 'warn'}"></span><div><b>${w.wine ? esc(w.version || 'Wine') : 'Wine is not installed'}</b><div class="muted" style="font-size:12.5px">${ok ? 'Ready for 32-bit and 64-bit Windows games.' : w.wine ? 'Older (32-bit) games need Wine\'s 32-bit part as well.' : 'Wine runs Windows install programs and games. Free, from ' + esc(kind) + '\'s own software source.'}</div></div>${ok ? '<span class="badge b-ok">Ready</span>' : `<button class="btn" data-op="wine_support" title="Install Wine with 32-bit support from ${esc(kind)}'s own packages; the system asks for your password" aria-label="Add Windows game support">Add Windows game support</button>`}</div>`;
+  $('#p-wst').querySelectorAll('[data-op]').forEach(b => b.onclick = () => playOp(b.dataset.op));
+  $('#p-winst').innerHTML = (I.installers || []).map(x => `<option>${esc(x)}</option>`).join('') || '<option value="">(no program found on the CD)</option>';
+  const progs = st.wine_programs || [];
+  $('#p-wprog').innerHTML = progs.map(p => `<option value="${esc(p.path)}" ${p.path === st.wine_play ? 'selected' : ''}>${esc(p.name)} · ${esc(p.path.split('\\').pop())}</option>`).join('') || '<option value="">(install the game first)</option>';
+  $('#p-winver').value = st.winver || 'winxp';
+  $('#p-wmenu').checked = !!I.launcher; $('#p-wmenu').disabled = !st.wine_play;
+  drawWineJob(I.wine_job);
+}
+function drawWineJob(j) {
+  j = j || {}; const on = j.stage === 'working';
+  $('#p-wmsg').textContent = j.message || 'Setup opens in its own window. This page waits until every setup window has closed, then finds the game for Play.';
+  setBar('#p-wbar', on ? {stage:'working'} : null);
+  $('#p-wstop').style.visibility = on ? 'visible' : 'hidden';
+  $('#p-wgo').disabled = on;
+}
+$('#p-winver').onchange = () => playOp('wine_version');
+$('#p-wmenu').onchange = () => playOp('wine_menu');
 function linuxPage() {
   LX = true; FM = 'Open in the file manager';
   document.body.classList.add('lx');
@@ -1391,9 +1438,8 @@ function drawTools(t, _) {
       row(t.udisks !== false, 'udisks', 'Mounts images read-only without a password, like the file manager does.', '<span class="badge b-warn">Install udisks2</span>') +
       row(t.redumper, 'redumper', 'Only for drives that can read scrambled sectors (redump-style reads). The deep read needs nothing extra.', '<button class="btn" onclick="playOp(\'install_redumper\')" title="Download the official redumper release (checked against its SHA-256)" aria-label="Download redumper">Get it</button>') +
       row(t.clamav, 'ClamAV', 'Virus check for replacement files that Repair downloads.', hint('clamscan')) +
-      row(t.dosbox, 'DOSBox', 'Runs DOS games with the CD image and its music. Free, open source.', hint('dosbox')) +
+      row(t.dosbox && !t.dosbox_old, 'DOSBox Staging', t.dosbox_old ? 'Your system\'s DOSBox is old (no MDS images, weaker CD music). Get DOSBox Staging ' + esc(t.dosbox_pinned || '') + ' just for this app.' : 'Runs DOS games with the CD image and its music. Free, open source.', `<button class="btn" onclick="playOp('install_dosbox')" title="Download DOSBox Staging ${esc(t.dosbox_pinned || '')} (checked against its SHA-256)" aria-label="Download DOSBox Staging">Get it</button>`) +
       row(t.sevenzip, '7-Zip', 'Opens patch archives (7z, RAR, CAB, self-extracting EXE) for Repair and Patch.', hint('7z')) +
-      row(t.wine, 'Wine', 'Runs Windows install programs and games.', hint('wine')) +
       row(t.ffmpeg, 'FFmpeg', 'Turns home DVDs and video files into MP4 on the Movies page.', hint('ffmpeg'));
     const ts = S && S.tools; $('#p-toolmsg').textContent = ts && ts.message ? ts.message : '';
     return;
@@ -1411,7 +1457,11 @@ function drawTools(t, _) {
 async function playOp(op) {
   const [pkg, disc] = (PLAY.key || '|').split('|');
   const body = {op, package:pkg, disc, copy:PLAY.copy, music:$('#p-music').checked};
-  if (op === 'dosbox_install' || op === 'windows_setup') body.program = $('#p-inst').value;
+  if (op === 'dosbox_install' || (op === 'windows_setup' && !LX)) body.program = $('#p-inst').value;
+  if (op === 'windows_setup' && LX) body.program = $('#p-winst').value;
+  if (op === 'wine_play') body.program = $('#p-wprog').value;
+  if (op === 'wine_version') body.version = $('#p-winver').value;
+  if (op === 'wine_menu') body.on = $('#p-wmenu').checked;
   if (op === 'dosbox_play') body.program = $('#p-prog').value;
   if (op === 'test') { $('#p-test').innerHTML = '<p class="muted">Checking every file against its saved hashes…</p>'; }
   try {

@@ -43,6 +43,24 @@ def state_dir(app=APP, env=None, writable=None):
     return os.path.join(base, APP_ID)
 
 
+
+def cache_dir():
+    """Big throw-away files (unpacked downloads, data tracks for mounting). Linux: $XDG_CACHE_HOME (~/.cache),
+    which is on disk; /tmp is RAM on Debian 13 and Fedora. Windows: the user's temp folder."""
+    if LINUX:
+        base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+        return os.path.join(base, APP_ID)
+    import tempfile
+    return os.path.join(tempfile.gettempdir(), "CDArchiveStation")
+
+
+def work_dir():
+    """Parent folder for temporary work folders (created on first use)."""
+    d = os.path.join(cache_dir(), "work")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
 STATE = state_dir()
 if STATE != APP:
     try:
