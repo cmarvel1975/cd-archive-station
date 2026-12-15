@@ -1295,6 +1295,57 @@ def _direct_start(S):
         S.log("you", f"direct transfers could not start ({e}); friends download through the Cloudflare link")
 
 
+DRIVE_CARDS = {}
+OFFSETS = {"table": None, "loading": False}
+
+
+def _offsets():
+    """AccurateRip's offset table (downloaded in the background, kept a month)."""
+    if OFFSETS["table"] is None and not OFFSETS["loading"]:
+        OFFSETS["loading"] = True
+
+        def load():
+            import drivecard
+            import tools
+            try:
+                OFFSETS["table"] = drivecard.load_offsets(STATE, lambda url: tools._get(url, 60))
+            finally:
+                OFFSETS["loading"] = False
+        threading.Thread(target=load, daemon=True).start()
+    return OFFSETS["table"] or {}
+
+
+def drive_card(letter):
+    """The drive report card (Settings). The drive is asked only while no disc job holds it; the answer is kept."""
+    import drivecard
+    info = DRIVE_CARDS.get(letter)
+    if not info and not (JOB.running() or movie_busy()):
+        res = {}
+
+        def ask():
+            try:
+                import scsi
+                with scsi.Drive(letter) as d:
+                    res["inq"] = d.inquiry()
+                    res["caps"] = d.caps()
+            except Exception as e:                 # noqa: BLE001  shown on the card
+                res["error"] = str(e)
+        t = threading.Thread(target=ask, daemon=True)
+        t.start()
+        t.join(8)
+        if "inq" in res:
+            info = DRIVE_CARDS[letter] = res
+        elif res.get("error"):
+            return {"ok": False, "message": f"The drive didn't answer ({res['error']})."}
+    if not info:
+        return {"ok": False, "message": "The drive is busy reading; the report card shows once it is free."}
+    if is_virtual_inquiry(info["inq"]):
+        return {"ok": False, "message": "This is a virtual drive (Windows' own image mounter), not a disc reader. Pick your real drive above."}
+    c = drivecard.card(info["inq"], info["caps"], _offsets())
+    c["ok"], c["loading_offsets"] = True, OFFSETS["loading"]
+    return c
+
+
 def station_name(c=None):
     import socket
     return ((c or cfg()).get("station_name") or "").strip()[:60] or socket.gethostname()
@@ -1763,6 +1814,9 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": False, "message": str(e)})
         if u.path == "/api/network":
             return self._send(200, network_view())
+        if u.path == "/api/drivecard":
+            letter = clean_drive(urllib.parse.parse_qs(u.query).get("drive", [""])[0]) or cfg().get("drive", hostos.default_drive())
+            return self._send(200, drive_card(letter))
         if u.path == "/api/share":
             v = _share().owner_view()
             import tools

@@ -651,6 +651,11 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
         <p class="muted" style="font-size:14px;margin-top:16px">Deep read works on any drive that answers READ CD with C2 pointers (almost every drive since 2000, including the LG GT50N). redumper needs a drive with scrambled reads (Plextor, some ASUS / LG desktop drives).</p>
       </div>
       <div class="card glass" style="max-width:820px;margin-top:16px">
+        <h2>Your drive's report card <span class="sub" id="dc-name"></span></h2>
+        <div id="dc-body" class="muted" style="font-size:14px;min-height:84px">Looking at the drive…</div>
+        <p class="muted" style="font-size:13px;margin:12px 0 0">From the drive's own name, checked against redump.info's list of drives it accepts and AccurateRip's table of drive read offsets.</p>
+      </div>
+      <div class="card glass" style="max-width:820px;margin-top:16px">
         <h2>Virus check</h2>
         <div class="fone"><label class="f" for="c-vt">VirusTotal API key <span class="muted" id="vt-state" style="font-weight:400"></span></label>
           <div style="display:flex;gap:10px"><input class="in" id="c-vt" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key from virustotal.com → your name → API key" style="flex:1">
@@ -1645,7 +1650,22 @@ function fillSettings() {
   const ds = new Set([...(S.drive.drives || []), c.drive]);
   const virt = new Set(S.drive.virtual || []);
   $('#c-drive').innerHTML = [...ds].map(d => `<option value="${esc(d)}" ${d === c.drive ? 'selected' : ''}>${esc(d)}${virt.has(d) ? ' (virtual drive, for mounted images)' : ''}</option>`).join('');
+  fillDriveCard(c.drive);
 }
+const DC_TIER = {archive:['b-ok','Archive-grade'], new:['b-ok','Archive-grade'], verify:['b-ok','Very good'], exact:['b-info','Good'], limited:['b-warn','Limited']};
+async function fillDriveCard(drive) {
+  let c;
+  try { c = await api('/api/drivecard?drive=' + encodeURIComponent(drive || '')); } catch (e) { c = {ok:false, message:e.message}; }
+  $('#dc-name').textContent = c.ok ? c.drive + (c.firmware ? ' · firmware ' + c.firmware : '') : '';
+  if (!c.ok) { $('#dc-body').textContent = c.message; return; }
+  const t = DC_TIER[c.tier] || ['b-info', c.tier];
+  const ic = {ok:'✓', warn:'!', info:'•'};
+  $('#dc-body').innerHTML = `<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><span class="badge ${t[0]}">${t[1]}</span><b style="color:var(--text)">${esc(c.headline)}</b></div>`
+    + c.lines.map(([k, txt]) => `<div style="display:flex;gap:8px;margin:5px 0"><span class="badge ${k === 'ok' ? 'b-ok' : k === 'warn' ? 'b-warn' : 'b-info'}" style="min-width:22px;justify-content:center" aria-hidden="true">${ic[k]}</span><span>${esc(txt)}</span></div>`).join('')
+    + (c.loading_offsets ? '<div style="margin-top:6px">Fetching AccurateRip\'s offset table…</div>' : '');
+  if (c.loading_offsets) setTimeout(() => fillDriveCard(drive), 4000);
+}
+$('#c-drive').addEventListener('change', () => fillDriveCard($('#c-drive').value));
 function fillUpdates() {
   if (!S) return; const c = S.config;
   $('#u-ver').textContent = 'installed: v' + S.version;

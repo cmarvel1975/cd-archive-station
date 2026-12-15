@@ -358,8 +358,28 @@ class Drive:
         return self.cmd([0x28, 0, (lba >> 24) & 255, (lba >> 16) & 255, (lba >> 8) & 255, lba & 255, 0,
                          (count >> 8) & 255, count & 255, 0], count * 2048, timeout=timeout)
 
+    def flush_cache(self, lba):
+        """READ(12) with Force Unit Access and length 0: tells the drive to drop what it cached around lba, so
+        the next read really comes from the disc (what redumper and DiscImageCreator do before every retry)."""
+        if getattr(self, "fua_off", False):
+            return False
+        t0 = time.time()
+        try:
+            self.cmd([0xA8, 0x08, (lba >> 24) & 255, (lba >> 16) & 255, (lba >> 8) & 255, lba & 255, 0, 0, 0, 0, 0, 0], 0,
+                     timeout=10)
+            ok = True
+        except ScsiError as e:
+            ok = False
+            if e.key == 0x05:                       # the drive doesn't know the command: don't ask again
+                self.fua_off = True
+        if time.time() - t0 > 2:                    # slow on this drive: the far read alone will have to do
+            self.fua_off = True
+        return ok
+
     def bust_cache(self, lba, total):
-        """Read one sector far away so the next read comes from the disc, not the drive's memory."""
+        """Make the next read of lba come from the disc, not the drive's memory: drop the cache (FUA), and for
+        drives that ignore that, read one sector far away too. Re-reads are only worth comparing when fresh."""
+        self.flush_cache(lba)
         far = (lba + total // 2) % max(total, 1)
         try:
             self.read_cd(far, 1, c2=False)
