@@ -1661,7 +1661,7 @@ async function fillDriveCard(drive) {
   const t = DC_TIER[c.tier] || ['b-info', c.tier];
   const ic = {ok:'✓', warn:'!', info:'•'};
   $('#dc-body').innerHTML = `<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><span class="badge ${t[0]}">${t[1]}</span><b style="color:var(--text)">${esc(c.headline)}</b></div>`
-    + c.lines.map(([k, txt]) => `<div style="display:flex;gap:8px;margin:5px 0"><span class="badge ${k === 'ok' ? 'b-ok' : k === 'warn' ? 'b-warn' : 'b-info'}" style="min-width:22px;justify-content:center" aria-hidden="true">${ic[k]}</span><span>${esc(txt)}</span></div>`).join('')
+    + c.lines.map(([k, txt]) => `<div style="display:flex;gap:8px;margin:5px 0"><span class="badge ${k === 'ok' ? 'b-ok' : k === 'warn' ? 'b-warn' : 'b-info'}" style="min-width:22px;height:22px;flex:none;align-self:flex-start;justify-content:center" aria-hidden="true">${ic[k]}</span><span>${esc(txt)}</span></div>`).join('')
     + (c.loading_offsets ? '<div style="margin-top:6px">Fetching AccurateRip\'s offset table…</div>' : '');
   if (c.loading_offsets) setTimeout(() => fillDriveCard(drive), 4000);
 }

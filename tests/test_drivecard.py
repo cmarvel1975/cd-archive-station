@@ -104,3 +104,13 @@ class DpmProtectionTests(unittest.TestCase):
         files = [("CMS32_95.DLL", 24, 10), ("GAME.DAT", 44, 900)]
         p = deepread.detect_protection(FakeDrive(1000, files, clock=Clock()), 1000)
         self.assertTrue(p["dpm"])
+
+
+class DriveErrorTextTests(unittest.TestCase):
+    def test_missing_drive_and_no_permission_in_plain_words(self):
+        import station_ui
+        t = station_ui._drive_error_text("/dev/sr0", "[Errno 2] cannot open drive /dev/sr0: [Errno 2] No such file or directory")
+        self.assertIn("no drive at /dev/sr0", t)
+        self.assertNotIn("Errno", t)
+        t = station_ui._drive_error_text("/dev/sr0", "[Errno 13] Permission denied: '/dev/sr0'")
+        self.assertIn("cdrom or optical", t)

@@ -91,7 +91,7 @@ def lookup_offset(table, vendor, product):
     if hit:
         return hit
     p = _n(product)                                # same model sold under another brand (e.g. 'hp - DVDRAM GT50N')
-    same = sorted((v for k, v in table.items() if k.split("|", 1)[1] == p), key=lambda v: -v[1])
+    same = sorted((v for k, v in table.items() if k.partition("|")[2] == p), key=lambda v: -v[1])
     return same[0] if same else None
 
 

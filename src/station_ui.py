@@ -20,7 +20,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.8.0"
+APP_VERSION = "0.8.1"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -1315,6 +1315,17 @@ def _offsets():
     return OFFSETS["table"] or {}
 
 
+def _drive_error_text(letter, err):
+    """Plain words for why the drive could not be asked, instead of an operating system error code."""
+    e = err.lower()
+    if "no such file" in e or "cannot find" in e or "errno 2" in e:
+        return f"There is no drive at {letter} right now. Plug it in, or pick another drive above."
+    if "permission" in e or "access is denied" in e or "errno 13" in e:
+        return ("This account may not talk to the drive directly. On Linux, add yourself to the drive's group "
+                "(cdrom or optical) and sign in again.")
+    return f"The drive didn't answer when asked who it is. Try again with a disc in it. ({err[:120]})"
+
+
 def drive_card(letter):
     """The drive report card (Settings). The drive is asked only while no disc job holds it; the answer is kept."""
     import drivecard
@@ -1336,7 +1347,7 @@ def drive_card(letter):
         if "inq" in res:
             info = DRIVE_CARDS[letter] = res
         elif res.get("error"):
-            return {"ok": False, "message": f"The drive didn't answer ({res['error']})."}
+            return {"ok": False, "message": _drive_error_text(letter, res["error"])}
     if not info:
         return {"ok": False, "message": "The drive is busy reading; the report card shows once it is free."}
     if is_virtual_inquiry(info["inq"]):
