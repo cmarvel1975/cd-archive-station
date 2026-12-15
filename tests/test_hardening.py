@@ -328,3 +328,107 @@ class PieceHashTests(NetworkBase):
     def test_cut_ranges(self):
         self.assertEqual(network.cut([[0, 99]], 10, 19), [[0, 9], [20, 99]])
         self.assertEqual(network.cut([[0, 9], [20, 29]], 0, 25), [[26, 29]])
+
+
+# ---------------------------------------------------------------- direct station-to-station transfers
+class CertificateTests(unittest.TestCase):
+    def test_self_made_certificate_works_with_python_tls(self):
+        import socket
+        import ssl
+        import direct
+        cert, key = direct.make_certificate()
+        with tempfile.TemporaryDirectory() as d:
+            cp, kp = os.path.join(d, "c.pem"), os.path.join(d, "k.pem")
+            open(cp, "w").write(cert)
+            open(kp, "w").write(key)
+            sctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            sctx.load_cert_chain(cp, kp)
+            ls = socket.socket()
+            ls.bind(("127.0.0.1", 0))
+            ls.listen(1)
+
+            def serve():
+                c, _ = ls.accept()
+                with sctx.wrap_socket(c, server_side=True) as s:
+                    s.sendall(b"hi")
+            threading.Thread(target=serve, daemon=True).start()
+            fp = direct.fingerprint(cert)
+            conn = direct.Pinned("127.0.0.1", ls.getsockname()[1], fp)
+            conn.connect()
+            self.assertEqual(conn.sock.recv(2), b"hi")
+            conn.close()
+            ls.close()
+
+    def test_wrong_fingerprint_is_refused(self):
+        import socket
+        import ssl
+        import direct
+        cert, key = direct.make_certificate()
+        with tempfile.TemporaryDirectory() as d:
+            cp, kp = os.path.join(d, "c.pem"), os.path.join(d, "k.pem")
+            open(cp, "w").write(cert)
+            open(kp, "w").write(key)
+            sctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            sctx.load_cert_chain(cp, kp)
+            ls = socket.socket()
+            ls.bind(("127.0.0.1", 0))
+            ls.listen(1)
+
+            def serve():
+                c, _ = ls.accept()
+                try:
+                    with sctx.wrap_socket(c, server_side=True) as s:
+                        s.recv(1)
+                except OSError:
+                    pass
+            threading.Thread(target=serve, daemon=True).start()
+            conn = direct.Pinned("127.0.0.1", ls.getsockname()[1], "0" * 64)
+            with self.assertRaises(ssl.SSLError):
+                conn.connect()
+            ls.close()
+
+
+class DirectTransferTests(NetworkBase):
+    def setUp(self):
+        import direct
+        super().setUp()
+        direct.ALLOW_LOOPBACK = True
+        self.addCleanup(setattr, direct, "ALLOW_LOOPBACK", False)
+        self.D = direct.DirectServer(self.f.S, self.tmp.name, port=0, port_mapping=False).start()
+        self.f.S.direct = self.D
+        self.D.port = self.D.srv.server_address[1]
+        self.D.candidates = lambda: [{"addr": "127.0.0.1", "kind": "lan"}]
+        self.addCleanup(self.D.stop)
+
+    def test_disc_comes_straight_from_the_friends_pc(self):
+        served = []
+        real = share.GuestHandler._download
+
+        def spy(h, inv, rid, how="link"):
+            served.append(how)
+            return real(h, inv, rid, how)
+        from unittest import mock
+        with mock.patch.object(share.GuestHandler, "_download", spy):
+            t = self._download()
+            self.assertTrue(wait(lambda: t["state"] in ("done", "error"), 30), t["state"])
+        self.assertEqual(t["state"], "done", t["message"])
+        self.assertIn("direct", served)
+        self.assertEqual(set(served) - {"direct"}, set(), served)
+        dest = os.path.join(self.lib, "original", "Mafia", "Disc_01")
+        self.assertEqual(open(os.path.join(dest, "Mafia_Disc_01 (Track 1).bin"), "rb").read(), self.f.disc.t1)
+
+    def test_direct_server_needs_the_requests_token(self):
+        import direct
+        t = self._download()
+        self.assertTrue(wait(lambda: t["state"] in ("done", "error"), 30))
+        rid = self.f.S.state["requests"][0]["id"]
+        rt = {"addr": "127.0.0.1", "port": self.D.port, "fp": self.D.fp, "token": "wrong", "kind": "lan"}
+        r, c = direct.open_range(rt, rid, 0, 9)
+        self.assertEqual(r.status, 403)
+        c.close()
+
+    def test_falls_back_to_the_link_when_no_direct_path_answers(self):
+        self.D.candidates = lambda: [{"addr": "127.0.0.1", "kind": "lan", "port": 1}]
+        t = self._download()
+        self.assertTrue(wait(lambda: t["state"] in ("done", "error"), 40), t["state"])
+        self.assertEqual(t["state"], "done", t["message"])

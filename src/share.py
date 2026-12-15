@@ -287,6 +287,7 @@ class Share:
         self.crcs = {}                     # (path, size, mtime) -> CRC-32, for the resumable ZIPs
         self.layouts = {}                  # request id -> {"sig", "parts", "size", "hashes", "seg"} once prepared
         self.hash_seg = HASH_SEG
+        self.direct = None                 # direct.DirectServer while direct transfers are on
         self.seg_cache = {}                # (sig, seg) -> piece hashes, so a second friend doesn't wait for them again
         self.preparing = {}                # request id -> fraction done
         self.slots = UPLOAD_SLOTS
@@ -811,6 +812,17 @@ class GuestHandler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/dl/([0-9a-f]{16})", path)
         if m:
             return self._download(inv, m.group(1))
+        m = re.fullmatch(r"/api/direct/([0-9a-f]{16})", path)
+        if m:                                       # where this PC can be reached straight, for one approved disc
+            D = S.direct
+            with S.lock:
+                r = next((x for x in S.state["requests"] if x["id"] == m.group(1) and x["invite"] == inv["id"]), None)
+                if not D or not D.srv or not r or r["status"] != "approved":
+                    return self._send(404, {"error": "no direct path"})
+                if not r.get("direct"):
+                    r["direct"] = secrets.token_urlsafe(24)
+                    S._save()
+            return self._send(200, {"port": D.port, "fp": D.fp, "token": r["direct"], "candidates": D.candidates()})
         m = re.fullmatch(r"/api/hashes/([0-9a-f]{16})", path)
         if m:                                       # piece checksums of an approved, prepared disc ZIP
             with S.lock:
@@ -846,7 +858,7 @@ class GuestHandler(BaseHTTPRequestHandler):
             return self._send(200 if r else 409, {"ok": bool(r), "error": err, "id": r["id"] if r else None})
         return self._send(404, {"error": "not found"})
 
-    def _download(self, inv, rid):
+    def _download(self, inv, rid, how="link"):
         """One ZIP per approved disc. Its bytes are fixed in advance (stored files, CRCs worked out when the
         owner approved), so the guest page can fetch it in segments with Range requests: Pause keeps the
         segments it has, Start goes on from there, also after a dropped connection or a closed browser.
@@ -889,13 +901,13 @@ class GuestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {a}-{b}/{total}")
         self._security_headers()
         self.end_headers()
-        first, last = a == 0, b == total - 1
+        first, last = a == 0 and b > 0, b == total - 1          # (a one-byte probe of a direct path isn't a start)
         if first:
             with S.lock:
                 r["downloads"] = r.get("downloads", 0) + 1
                 S._save()
             S.log(inv["name"], f"started downloading {r['title']} disc {r['disc']} ({len(lay['sig'])} files, "
-                               f"{total} bytes{', in segments' if rng else ''})")
+                               f"{total} bytes{', in segments' if rng else ''}{', straight to their PC' if how == 'direct' else ''})")
         sent = 0
         try:
             for chunk in iter_range(lay["parts"], a, b):
@@ -911,6 +923,42 @@ class GuestHandler(BaseHTTPRequestHandler):
             if not rng:                              # a paused segment is normal; a dropped whole download is news
                 S.log(inv["name"], f"download stopped before the end: {r['title']} disc {r['disc']} ({sent} bytes)")
 
+
+
+class DirectHandler(GuestHandler):
+    """The direct (TLS, fixed port) server: approved disc ZIPs and their checksums only, for the holder of the
+    request's direct token (handed out over the Cloudflare link after sign-in). Nothing else is reachable."""
+
+    def _host_ok(self):
+        return True
+
+    def _ip(self):
+        return self.client_address[0]
+
+    def _request(self, rid):
+        tok = self.headers.get("X-CDAS-Direct") or ""
+        S = self.S
+        with S.lock:
+            r = next((x for x in S.state["requests"] if x["id"] == rid), None)
+        if not r or not r.get("direct") or not hmac.compare_digest(r["direct"], tok):
+            return None, None
+        inv = S.live_invite(r["invite"])
+        return (r, inv) if inv else (None, None)
+
+    def do_GET(self):
+        m = re.fullmatch(r"/(dl|api/hashes)/([0-9a-f]{16})", self.path.split("?")[0])
+        r, inv = self._request(m.group(2)) if m else (None, None)
+        if not r:
+            return self._send(403, {"error": "forbidden"})
+        if m.group(1) == "dl":
+            return self._download(inv, r["id"], how="direct")
+        lay = r["status"] == "approved" and self.S.layout_for(r)
+        if not lay or not lay.get("hashes"):
+            return self._send(404, {"error": "not ready"})
+        return self._send(200, {"seg": lay["seg"], "size": lay["size"], "etag": layout_etag(lay), "sha256": lay["hashes"]})
+
+    def do_POST(self):
+        return self._send(405, {"error": "not here"})
 
 GUEST_PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

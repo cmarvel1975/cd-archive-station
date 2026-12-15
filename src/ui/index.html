@@ -598,6 +598,9 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
             <div id="n-inv" style="margin-top:10px"></div>
             <div class="frow" style="grid-template-columns:1fr 1fr;margin-top:12px"><div><label class="f" for="n-name">This station's name</label><input class="in" id="n-name" maxlength="60"></div>
               <div><label class="f" for="n-slots">Uploads at once</label><select class="in" id="n-slots"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>8</option><option>10</option></select></div></div>
+            <label class="setline" style="margin:12px 0 0;cursor:pointer"><input type="checkbox" id="n-direct">
+              <span><b>Direct transfers</b>: friends download straight from this PC when they can reach it (same home network, IPv6, or a port your router opens), encrypted and checked piece by piece. Otherwise through the Cloudflare link. Windows may ask once to let Python on your network: choose Allow.</span></label>
+            <div id="n-directst" class="muted" style="font-size:13px;margin:4px 0 0 26px;min-height:18px"></div>
             <p class="muted" style="font-size:13px;margin:10px 0 0">Friends see what their invite lets them see. Downloads wait for your OK unless you mark that friend as trusted. When every upload slot is busy, the next friend waits in a queue and sees their place.</p></div></div>
         <div class="stack"><div class="card glass"><h2>Add a friend's library</h2>
           <div class="fone"><label class="f" for="n-url">Their share link</label><input class="in" id="n-url" placeholder="https://….trycloudflare.com"></div>
@@ -1424,7 +1427,8 @@ const NICO = {"start": "<path d=\"M7 5l12 7-12 7z\" fill=\"currentColor\"/>", "p
 const nbtn = (act, label, data) => `<button class="iconbtn" data-nact="${act}" ${data || ''} title="${label}" aria-label="${label}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NICO[act === 'download' ? 'get' : act]}</svg></button>`;
 const NET = {v: null, res: [], sort: 'title', dir: 1, timer: 0, searched: false};
 const NSTATE = {queued:'Queued', requesting:'Asking', waiting:'Waiting for OK', queued_there:'In their queue', downloading:'Downloading',
-  checking:'Checking', filing:'Adding to library', paused:'Paused', stopped:'Stopped', done:'Done', error:'Problem', denied:'Refused', expired:'Expired'};
+  connecting:'Connecting', checking:'Checking', filing:'Adding to library', paused:'Paused', stopped:'Stopped', done:'Done', error:'Problem', denied:'Refused', expired:'Expired'};
+const NVIA = {lan:'direct · home network', ipv6:'direct · IPv6', internet:'direct · router port', tailscale:'direct · Tailscale', link:'via Cloudflare link'};
 const NCOPY = {original:'Disc image', fixed:'Repaired image', patched:'Patched', files:'Files', movie:'Movie'};
 const nBadge = st => { const m = {VERIFIED:['b-ok','✓ Verified','Every sector proven'], PROTECTED:['b-ok','🔒 Protected','Verified; copy-protected disc'], REPAIRED:['b-warn','🛠 Repaired','Verified after repair'], COMPLETED:['b-info','Ready','']}[st] || ['b-info', esc(st || '–'), ''];
   return `<span class="badge ${m[0]}" title="${m[2]}">${m[1]}</span>`; };
@@ -1464,6 +1468,10 @@ function drawNet() {
     <span><b>${esc(i.name)}</b>: trusted friend, downloads start without asking me</span></label>`).join('') : '<div class="muted" style="font-size:13.5px">No invites yet: make one for each friend in Sharing.</div>';
   if (document.activeElement !== $('#n-name')) $('#n-name').value = v.station_name || '';
   $('#n-slots').value = String(sh.slots); $('#n-max').value = String(v.max_active);
+  $('#n-direct').checked = v.direct.on;
+  $('#n-directst').textContent = !v.direct.on ? 'Off: friends download through the Cloudflare link.'
+    : !v.direct.running ? (sh.status === 'on' ? (v.direct.error || 'Starting…') : 'Starts with sharing.')
+    : `Listening on port ${v.direct.port}. ` + (v.direct.mapped ? `Your router opened it for the internet (${v.direct.mapped}).` : 'Reachable on your home network' + (v.direct.ipv6 ? ' and over IPv6.' : '; your router didn\'t open a port (UPnP off?), so friends elsewhere use the Cloudflare link.'));
   // downloads
   $('#n-dlempty').style.display = v.transfers.length ? 'none' : '';
   const active = v.transfers.filter(t => t.state === 'downloading');
@@ -1480,7 +1488,7 @@ function drawNet() {
       + nbtn('up', 'Move up the queue') + nbtn('down', 'Move down the queue') + nbtn('remove', 'Remove from the list');
     return `<tr class="hit" data-tid="${esc(t.id)}"><td title="${esc(t.title)}">${esc(t.title)}<div class="nsub">Disc ${t.disc} · ${NCOPY[t.copy] || esc(t.copy)} · ${fmtB(t.total || t.size)}</div></td>
       <td>${esc(t.friend_name)}</td>
-      <td><div class="segbar" title="${pct}%">${bar}</div><div class="nsub" title="${esc(t.message || '')}">${NSTATE[t.state] || esc(t.state)}${t.state === 'downloading' ? ' · ' + pct + '%' : ''}${t.state === 'done' ? (t.result && t.result.message ? ' · ' + esc(t.result.message) : '') : t.message ? ' · ' + esc(t.message) : ''}</div></td>
+      <td><div class="segbar" title="${pct}%">${bar}</div><div class="nsub" title="${esc(t.message || '')}">${NSTATE[t.state] || esc(t.state)}${t.state === 'downloading' ? ' · ' + pct + '%' + (t.via ? ' · ' + (NVIA[t.via] || '') : '') : ''}${t.state === 'done' ? (t.result && t.result.message ? ' · ' + esc(t.result.message) : '') : t.message ? ' · ' + esc(t.message) : ''}</div></td>
       <td>${t.state === 'downloading' ? fmtSpeed(t.speed) : '–'}</td><td>${left}</td><td><div class="nacts">${btns}</div></td></tr>`;
   }).join('');
   // uploads
@@ -1552,6 +1560,7 @@ $('#n-add').onclick = async () => {
 };
 $('#n-inv').addEventListener('change', async e => { const c = e.target.closest('[data-trust]'); if (!c) return;
   try { await api('/api/network', {op:'trust', id:c.dataset.trust, on:c.checked}); toast(c.checked ? 'Trusted: their downloads start without asking you' : 'Their downloads need your OK again'); } catch (err) { toast(err.message); } });
+$('#n-direct').onchange = () => api('/api/network', {op:'settings', direct:$('#n-direct').checked}).catch(e => toast(e.message));
 $('#n-slots').onchange = () => api('/api/network', {op:'settings', slots:+$('#n-slots').value}).catch(e => toast(e.message));
 $('#n-max').onchange = () => api('/api/network', {op:'settings', max_active:+$('#n-max').value}).catch(e => toast(e.message));
 $('#n-name').onchange = () => api('/api/network', {op:'settings', station_name:$('#n-name').value}).catch(e => toast(e.message));

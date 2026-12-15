@@ -30,7 +30,7 @@ import zipfile
 SEGMENT = 8 << 20
 LANES = 3
 REFRESH_S = 120
-STATES_RUNNING = ("requesting", "waiting", "queued_there", "downloading", "checking", "filing")
+STATES_RUNNING = ("requesting", "waiting", "connecting", "queued_there", "downloading", "checking", "filing")
 
 
 COPY_NAMES = ("original", "fixed", "patched", "files", "movie")
@@ -602,6 +602,7 @@ class Network:
             with open(part, "ab") as f:
                 f.truncate(t["total"])
         self._fetch_hashes(c, t)
+        self._pick_direct(c, t)
         for attempt in range(4):                      # a damaged piece is fetched again, up to three times
             self._set(t, "downloading", "")
             todo = missing(t["done"], t["total"], self.segment)
@@ -693,6 +694,24 @@ class Network:
                 and len(hs) == -(-t["total"] // seg) and all(isinstance(h, str) and re.fullmatch(r"[0-9a-f]{64}", h) for h in hs):
             t["hashes"] = {"seg": seg, "sha256": hs, "etag": js.get("etag") or t["etag"]}
 
+    def _pick_direct(self, c, t):
+        """Ask the owner's station where it can be reached straight, and use the first path that proves itself.
+        The Cloudflare link stays the fallback (and the only path for stations before 0.8.1)."""
+        import direct
+        t["route"] = None
+        try:
+            st, _, js = c._req("GET", f"/api/direct/{t['rid']}")
+        except FriendError:
+            return
+        if st != 200 or not isinstance(js, dict):
+            return
+        self._set(t, "connecting", "looking for a direct path to your friend's PC")
+        rt = direct.pick_route(js, t["rid"], t.get("etag", ""))
+        with self.lock:
+            t["route"] = rt
+        self.log(f"{t['title']} disc {t['disc']}: " + (direct.ROUTE_LABEL.get(rt["kind"], "direct") if rt
+                                                       else "no direct path, using the Cloudflare link"))
+
     def _check_pieces(self, t, part):
         """Byte ranges whose SHA-256 doesn't match the owner's list (empty if all match, or there is no list)."""
         hl = t.get("hashes")
@@ -748,7 +767,18 @@ class Network:
         return dest
 
     def _fetch(self, c, t, fo, a, b, rate):
-        r, conn = c.open_range(t["rid"], a, b, t.get("etag", ""))
+        import direct
+        import ssl
+        r = conn = None
+        rt = t.get("route")
+        if rt:
+            try:
+                r, conn = direct.open_range(rt, t["rid"], a, b, t.get("etag", ""))
+            except (OSError, ssl.SSLError, http.client.HTTPException):
+                self._drop_route(t)
+        if r is None:
+            rt = None
+            r, conn = c.open_range(t["rid"], a, b, t.get("etag", ""))
         try:
             if r.status == 503:
                 body = r.read(2000)
@@ -784,9 +814,17 @@ class Network:
                 pos += len(chunk)
             fo.flush()
         except (OSError, http.client.HTTPException) as e:
+            if rt:
+                self._drop_route(t)
             raise FriendError(f"the connection dropped ({e.__class__.__name__})") from e
         finally:
             conn.close()
+
+    def _drop_route(self, t):
+        with self.lock:
+            if t.get("route"):
+                t["route"] = None
+                self.log(f"{t['title']} disc {t['disc']}: the direct path stopped answering; using the Cloudflare link")
 
     # ------------------------------------------------------------------ view
     def view(self):
@@ -804,7 +842,8 @@ class Network:
             for t in sorted(self.state["transfers"], key=lambda x: x.get("order", 0)):
                 tr.append({k: t.get(k) for k in ("id", "friend", "friend_name", "title", "kind", "disc", "copy", "size",
                                                   "total", "state", "message", "speed", "result", "added", "finished")}
-                          | {"got": have(t["done"]), "map": _map(t["done"], t["total"])})
+                          | {"got": have(t["done"]), "map": _map(t["done"], t["total"]),
+                             "via": (t.get("route") or {}).get("kind") or ("link" if t["state"] in STATES_RUNNING else "")})
             return {"friends": friends, "transfers": tr, "max_active": self.state.get("max_active", 2)}
 
 

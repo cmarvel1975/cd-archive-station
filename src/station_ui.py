@@ -1279,6 +1279,22 @@ def _share():
     return SHARE
 
 
+def _direct_start(S):
+    """Direct transfers (on unless turned off in Settings): friends' downloads come straight from this PC when
+    they can reach it (home network, IPv6, a port the router opens), else through the Cloudflare link."""
+    c = cfg()
+    if S.direct or not c.get("direct_transfers", True):
+        return
+    import direct
+    try:
+        S.direct = direct.DirectServer(S, STATE, port=int(c.get("direct_port") or direct.DEFAULT_PORT),
+                                       port_mapping=c.get("port_mapping", True), log=S.log).start()
+        S.log("you", f"direct transfers on, port {S.direct.port}")
+    except (OSError, ValueError) as e:
+        S.direct = None
+        S.log("you", f"direct transfers could not start ({e}); friends download through the Cloudflare link")
+
+
 def station_name(c=None):
     import socket
     return ((c or cfg()).get("station_name") or "").strip()[:60] or socket.gethostname()
@@ -1292,9 +1308,13 @@ def share_op(d):
     op = d.get("op")
     if op == "start":
         S.start()
+        _direct_start(S)
         return True, "starting"
     if op == "stop":
         S.stop()
+        if S.direct:
+            S.direct.stop()
+            S.direct = None
         return True, "stopped"
     if op == "invite":
         scope = d.get("scope")
@@ -1414,6 +1434,10 @@ def network_view():
         v["share"] = {"status": "off", "slots": cfg().get("upload_slots", 3), "invites": []}
     v["uploads"] = ups
     v["station_name"] = station_name()
+    D = SHARE.direct if SHARE else None
+    v["direct"] = {"on": bool(cfg().get("direct_transfers", True)), "running": bool(D and D.srv),
+                   "port": D.port if D else None, "mapped": (f"{D.mapped[2]}, {D.mapped[0]}:{D.mapped[1]}" if D and D.mapped else ""),
+                   "ipv6": bool(D and D.srv and any(k == "ipv6" for _, k in D.addresses()))}
     return v
 
 
@@ -1449,6 +1473,15 @@ def network_op(d):
             c["upload_slots"] = max(1, min(10, int(d["slots"])))
             if SHARE:
                 SHARE.slots = c["upload_slots"]
+        if "direct" in d:
+            c["direct_transfers"] = bool(d["direct"])
+            if SHARE:
+                if c["direct_transfers"] and SHARE.active:
+                    save_cfg(c)
+                    _direct_start(SHARE)
+                elif not c["direct_transfers"] and SHARE.direct:
+                    SHARE.direct.stop()
+                    SHARE.direct = None
         if "station_name" in d:
             c["station_name"] = re.sub(r"[\x00-\x1f<>]", "", str(d["station_name"])).strip()[:60]
             if SHARE:
