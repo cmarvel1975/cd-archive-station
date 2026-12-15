@@ -944,13 +944,17 @@ IMPORT_STATE = {"stage": None, "message": ""}
 
 
 def pick_file():
-    """Windows' own Open dialog, in front of the app window. Returns a path or ''."""
+    """The system's own Open dialog, in front of the app window. Returns a path or ''."""
+    import imageconv
+    exts = [e.lstrip(".") for e in imageconv.PICK_EXT]
+    title = "Pick the downloaded game (disc image or the ZIP/7z/RAR it came in)"
     if hostos.LINUX:
-        return hostos.pick_file_linux("Pick the downloaded game (.cue or .iso)", ["*.cue", "*.iso", "*.CUE", "*.ISO"],
-                                      start=os.path.join(os.path.expanduser("~"), "Downloads"))
+        pats = [f"*.{e}" for e in exts] + [f"*.{e.upper()}" for e in exts]
+        return hostos.pick_file_linux(title, pats, start=os.path.join(os.path.expanduser("~"), "Downloads"))
+    flt = ";".join(f"*.{e}" for e in exts)
     ps = ("Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}; "
-          "$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Pick the downloaded game (.cue or .iso)'; "
-          "$d.Filter = 'Disc images (*.cue;*.iso)|*.cue;*.iso|All files (*.*)|*.*'; "
+          f"$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = '{title}'; "
+          f"$d.Filter = 'Disc images and archives|{flt}|All files (*.*)|*.*'; "
           "$d.InitialDirectory = [Environment]::GetFolderPath('UserProfile') + '\\Downloads'; "
           "if ($d.ShowDialog($f) -eq 'OK') { $d.FileName }")
     r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
@@ -973,25 +977,27 @@ def import_op(d):
         title = re.sub(r"[\x00-\x1f]", "", str(d.get("title") or "")).strip()[:80]
         disc = int(d.get("disc") or 0) or None
         importer.scan(path)                                  # fail early, in the dialog
-        IMPORT_STATE.update(stage="working", message="Copying…")
+        IMPORT_STATE.update(stage="working", message="Starting…", got=0, total=0)
+
+        def prog(a, b):
+            IMPORT_STATE.update(got=a, total=b)
 
         def run():
-            import cdarchive, mountplay
+            import cdarchive
             try:
                 r = importer.do_import(path, copy_root("original"), title=title or None,
                                        package=importer.safe_package(title) if title else None, disc=disc,
-                                       log=lambda m: IMPORT_STATE.update(message=m))
-                IMPORT_STATE.update(message="Checking every file against its hash list…")
-                chk = mountplay.test_image(r["dest"])
-                row = importer.add_inventory_row(os.path.join(library_root(), "INVENTORY.csv"), cdarchive.FIELDS, r, chk)
+                                       log=lambda m: IMPORT_STATE.update(message=m, got=0, total=0), progress=prog)
+                row = importer.add_inventory_row(os.path.join(library_root(), "INVENTORY.csv"), cdarchive.FIELDS, r)
                 st = row["verification_status"]
-                IMPORT_STATE.update(stage="done", package=r["package"], status=st,
-                                    message=f"{r['title']} disc {r['disc']} added: " +
-                                    {"VERIFIED": "every file matches its hash list.",
-                                     "ERRORS": "some files don't match their hash list (damaged or incomplete download).",
-                                     "IMPORTED": "no hash list came with it, so it couldn't be checked."}[st])
+                cdarchive.applog(f"import {r['package']} disc {r['disc']}: {st}; {r['notes']}")
+                IMPORT_STATE.update(stage="done", package=r["package"], status=st, got=0, total=0,
+                                    message=f"{r['title']} disc {r['disc']} added as {r['format']}: " +
+                                    {"VERIFIED": "bit-identical to the redump.org copy.",
+                                     "ERRORS": "it has problems (see the notes in the Library).",
+                                     "IMPORTED": "every data sector checks out; redump.org doesn't list it, so it can't be proven."}[st])
             except Exception as e:                           # noqa: BLE001  shown to the user
-                IMPORT_STATE.update(stage="error", message=str(e))
+                IMPORT_STATE.update(stage="error", message=str(e), got=0, total=0)
         threading.Thread(target=run, daemon=True).start()
         return True, "started"
     return False, "unknown"

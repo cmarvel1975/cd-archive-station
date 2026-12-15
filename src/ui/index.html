@@ -428,7 +428,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
           <div style="width:110px"><label class="f" for="imp-disc">Disc</label><input class="in" id="imp-disc" type="number" min="1" max="99" style="width:100%"></div>
           <button class="btn primary" id="imp-go">Add to library</button><button class="btn" id="imp-cancel">Cancel</button></div>
         <div id="imp-files" class="muted" style="margin-top:12px;font-size:13px"></div>
-        <div id="imp-msg" style="margin-top:10px"></div></div>
+        <div id="imp-msg" style="margin-top:10px;min-height:20px"></div><div class="pbar" id="imp-bar" style="visibility:hidden" aria-hidden="true"><i></i></div></div>
       <div class="libgrid" id="lib"></div>
     </section>
 
@@ -944,6 +944,7 @@ function render(s) {
   } else if (HB.asked && tsx.stage === 'done') { HB.asked = false; toast('Game helpers installed'); }
   drawMovie(s.movie);
   const im = s.import || {};
+  setBar('#imp-bar', IMP.watch ? im : null);
   if (IMP.watch && im.stage) {
     $('#imp-msg').innerHTML = im.stage === 'done' ? `<div class="verdict ${im.status === 'ERRORS' ? 'warn' : 'ok'}">${esc(im.message)}</div>` : im.stage === 'error' ? `<div class="verdict warn">${esc(im.message)}</div>` : esc(im.message || '');
     if (im.stage !== 'working') { IMP.watch = false; loadLibrary(); if (im.stage === 'done') toast(im.message); }
@@ -972,7 +973,7 @@ function showIdent(r) {
   document.querySelectorAll('.cand').forEach(c => c.onclick = () => { $('#f-title').value = c.textContent; });
 }
 function badge(st) {
-  const m = {VERIFIED:['b-ok','✓ Verified'], REPAIRED:['b-warn','🛠 Repaired'], PROTECTED:['b-ok','🔒 Verified, copy-protected'], COMPLETED_WITH_ERRORS:['b-warn','⚠ Saved with errors'], PARTIAL:['b-warn','◐ Partial'], FAILED:['b-bad','✕ Failed'], FILES_ONLY:['b-info','🗂 Files only']}[st] || ['b-info', esc(st || '–')];
+  const m = {VERIFIED:['b-ok','✓ Verified'], REPAIRED:['b-warn','🛠 Repaired'], PROTECTED:['b-ok','🔒 Verified, copy-protected'], COMPLETED_WITH_ERRORS:['b-warn','⚠ Saved with errors'], ERRORS:['b-warn','⚠ Has errors'], IMPORTED:['b-info','📥 Added, not in redump'], PARTIAL:['b-warn','◐ Partial'], FAILED:['b-bad','✕ Failed'], FILES_ONLY:['b-info','🗂 Files only']}[st] || ['b-info', esc(st || '–')];
   return `<span class="badge ${m[0]}">${m[1]}</span>`;
 }
 function renderResult(job) {
@@ -1079,7 +1080,9 @@ function pkgStatus(p) {
   if (!st.length) return p.has_files ? 'FILES_ONLY' : '';
   if (st.every(x => x === 'VERIFIED') && (p.copies || []).includes('fixed')) return 'REPAIRED';
   if (st.every(x => x === 'VERIFIED' || x === 'PROTECTED') && st.includes('PROTECTED')) return 'PROTECTED';
-  return st.every(x => x === 'VERIFIED') ? 'VERIFIED' : st.includes('FAILED') ? 'FAILED' : 'COMPLETED_WITH_ERRORS';
+  if (st.every(x => x === 'VERIFIED')) return 'VERIFIED';
+  if (st.every(x => x === 'VERIFIED' || x === 'PROTECTED' || x === 'IMPORTED')) return 'IMPORTED';   // added games: checked, not proven
+  return st.includes('FAILED') ? 'FAILED' : 'COMPLETED_WITH_ERRORS';
 }
 function drawLib() {
   const q = $('#libq').value.toLowerCase();
@@ -1100,15 +1103,16 @@ $('#imp-pick').onclick = async () => {
     const r = (await api('/api/import', {op:'pick'})).result || {};
     if (r.cancelled) return;
     Object.assign(IMP, r); $('#imp').style.display = '';
-    $('#imp-src').textContent = 'From ' + r.source + '. The files are copied into your library; the originals stay where they are.';
+    $('#imp-src').textContent = (r.format ? r.format + '. ' : '') + 'From ' + r.source + '. It becomes the library\'s own image (BIN/CUE, or ISO for a one-track data disc) and is checked against redump.org; the originals stay where they are.';
     $('#imp-title').value = r.title; $('#imp-disc').value = r.disc; $('#imp-msg').textContent = '';
+    const listed = r.files.some(f => /\.(hashes\.txt|sfv|md5)$/i.test(f.name));
     $('#imp-files').innerHTML = r.files.map(f => `<div><code>${esc(f.name)}</code> · ${fmtB(f.size)}</div>`).join('') +
-      (r.files.some(f => f.name.endsWith('.hashes.txt')) ? '<div style="margin-top:6px">✓ Has a hash list: every file is checked after copying.</div>' : '<div style="margin-top:6px">No hash list came with it, so it can\'t be checked.</div>');
+      (listed ? '<div style="margin-top:6px">✓ Came with a hash list: the download is checked against it first.</div>' : '');
   } catch (e) { toast(e.message); }
 };
 $('#imp-cancel').onclick = () => { $('#imp').style.display = 'none'; };
 $('#imp-go').onclick = async () => {
-  try { await api('/api/import', {op:'import', path:IMP.path, title:$('#imp-title').value, disc:$('#imp-disc').value}); $('#imp-msg').textContent = 'Copying…'; IMP.watch = true; }
+  try { await api('/api/import', {op:'import', path:IMP.path, title:$('#imp-title').value, disc:$('#imp-disc').value}); $('#imp-msg').textContent = 'Starting…'; IMP.watch = true; }
   catch (e) { $('#imp-msg').textContent = e.message; }
 };
 function treeHtml(items, pkg, root) {

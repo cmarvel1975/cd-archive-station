@@ -44,10 +44,10 @@ DVDs into MP4 and share the library privately with people you trust."""
 DEB_DEPENDS = ["python3 (>= 3.10)", "udisks2", "pkexec | policykit-1", "xdg-utils", "libnotify-bin", "zenity",
                "libsecret-tools", "eject", "systemd"]
 DEB_RECOMMENDS = ["firefox | chromium | chromium-browser | www-browser", "7zip | p7zip-full", "dosbox-staging | dosbox",
-                  "ffmpeg", "clamav", "wine"]
+                  "ffmpeg", "clamav", "wine", "mame-tools"]
 RPM_REQUIRES = ["python3 >= 3.10", "udisks2", "polkit", "xdg-utils", "libnotify", "zenity", "libsecret",
                 "util-linux", "systemd"]
-RPM_RECOMMENDS = ["(firefox or chromium)", "7zip", "dosbox-staging", "ffmpeg-free", "clamav", "clamav-update", "wine"]
+RPM_RECOMMENDS = ["(firefox or chromium)", "7zip", "dosbox-staging", "ffmpeg-free", "clamav", "clamav-update", "wine", "mame-tools"]
 
 LAUNCHER = f"""#!/bin/sh
 # CD Archive Station: opens the app window (a second start only brings the open window forward).

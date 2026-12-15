@@ -12,6 +12,10 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 - `tools/linux_smoke_test.sh`: installs a package in a fresh container and checks every feature that runs without a disc drive, then the whole test suite.
 - **Sharing downloads in segments:** guests get Start, Pause, Stop, Restart and Save buttons with a live progress bar, speed and time left. Downloads go on after a pause, a dropped connection, a reload or a closed tab (8 MiB segments, three at once, kept every MiB in the browser's own storage); ZIP64 for copies over 4 GB. The owner's Sharing page shows each guest's progress.
 - Progress bars for helper-program downloads and app updates.
+- **Add a downloaded game takes any common image:** CUE/BIN (one BIN or one per track, 2048- or 2352-byte sectors, WAV/MP3/OGG/FLAC audio tracks), ISO, CloneCD (CCD/IMG/SUB), Alcohol 120% (MDS/MDF), Nero (NRG), ECM, MAME CHD (chdman: mame-tools on Linux, taken from MAME's official release on Windows), a BIN or IMG with no CUE, or a ZIP/7z/RAR holding one. Each becomes the library's own redump-style image (one BIN per track with its INDEX 00 pregap, or ISO for a one-track data disc) with its own hash list, and is checked: **Verified** when every track is bit-identical to a redump.org entry (which also names the game and disc), **Has errors** when a data sector fails its error check or the download's own hash list (.hashes.txt, .sfv, .md5) doesn't match, otherwise **Added, not in redump**. A progress bar follows the conversion.
+
+### Fixed
+- Imported games showed "Saved with errors" in the Library even when nothing was wrong.
 
 ## [0.7.17] - 2026-12-14
 

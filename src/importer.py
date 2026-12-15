@@ -1,23 +1,35 @@
-"""Add a downloaded game: copy a disc image someone shared (BIN/CUE or ISO plus its .hashes.txt/.dat)
-into the library's original\\ folder, so Library, Mount & Play and Sharing see it like a disc read here.
+"""Add a downloaded game: turn a disc image someone shared into the library's own image in original\\,
+so Library, Mount & Play and Sharing see it like a disc read here.
 
-Nothing is changed in the source folder. If the image came with a .hashes.txt, every file is checked
-against it after the copy, so a damaged or incomplete download is reported instead of filed as good.
+Takes CUE/BIN, ISO, CloneCD (CCD/IMG), Alcohol (MDS/MDF), Nero (NRG), ECM, CHD, a BIN with no CUE, or a
+ZIP/7z/RAR holding one of them (imageconv.py does the formats). The library gets redump-style BIN/CUE
+(ISO for a one-track data disc, like a disc read here), its own .hashes.txt, and a status:
+VERIFIED when the tracks are bit-identical to a redump.org entry, ERRORS when data sectors fail their
+error check or the download's own hash list doesn't match, IMPORTED otherwise.
+
+Nothing is changed in the source folder.
 """
 import csv
+import hashlib
 import json
 import os
 import re
 import shutil
+import sys
 import time
+import zlib
 
-IMAGE_EXT = (".cue", ".iso")
-SIDE_EXT = (".cue", ".iso", ".dat", ".hashes.txt", ".md5", ".sha1", ".sfv")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import imageconv  # noqa: E402
+
+IMAGE_EXT = imageconv.PICK_EXT
+SIDE_EXT = (".hashes.txt", ".dat", ".md5", ".sha1", ".sfv")
+_ALL_EXT = (".hashes.txt", ".bin.ecm") + SIDE_EXT + imageconv.IMAGE_EXT + imageconv.ARCHIVE_EXT + (".sub",)
 
 
 def _stem(name):
     n = os.path.basename(name)
-    for ext in (".hashes.txt",) + SIDE_EXT + (".bin",):
+    for ext in _ALL_EXT:
         if n.lower().endswith(ext):
             n = n[: -len(ext)]
             break
@@ -31,99 +43,265 @@ def safe_package(text):
 
 def cue_files(cue):
     """Files a CUE sheet points at (same folder only)."""
-    out = []
     try:
-        for line in open(cue, encoding="utf-8", errors="replace"):
-            m = re.match(r'\s*FILE\s+"([^"]+)"', line, re.I) or re.match(r"\s*FILE\s+(\S+)", line, re.I)
-            if m:
-                out.append(os.path.basename(m.group(1)))
+        return imageconv._cue_files(cue)
     except OSError:
-        pass
-    return out
+        return []
+
+
+def _guess(stem):
+    """Package, title and disc number from a file name: 'Game_Disc_02', 'Game (USA) (Disc 2)', 'Game CD2'."""
+    m = re.match(r"(.+?)_Disc_(\d+)$", stem)
+    if m:
+        return m.group(1), m.group(1).replace("_", " "), int(m.group(2))
+    disc = 1
+    m = re.search(r"\((?:Disc|CD)\s*(\d+)[^)]*\)", stem, re.I) or re.search(r"[ _-](?:Disc|CD)[ _-]?(\d+)$", stem, re.I)
+    if m:
+        disc = int(m.group(1))
+        stem = (stem[:m.start()] + stem[m.end():]).strip()
+    title = re.sub(r"\s*\([^)]*\)", "", stem).replace("_", " ").strip() or stem
+    return safe_package(title), title, disc
+
+
+def _side_files(folder, stem):
+    return [os.path.join(folder, n) for n in os.listdir(folder)
+            if _stem(n) == stem and n.lower().endswith(SIDE_EXT)]
 
 
 def scan(path):
-    """What would be imported for the picked file: package, title, disc number and the files."""
+    """What would be imported for the picked file: package, title, disc number, format and the files."""
     path = os.path.abspath(path)
     if not os.path.isfile(path):
         raise ValueError("That file doesn't exist.")
     folder, stem = os.path.dirname(path), _stem(path)
-    names = os.listdir(folder)
-    files = {n for n in names if _stem(n) == stem and (n.lower().endswith(SIDE_EXT) or n.lower().endswith(".bin"))}
-    for n in list(files):
-        if n.lower().endswith(".cue"):
-            files |= {f for f in cue_files(os.path.join(folder, n)) if f in names}
-    if not any(n.lower().endswith(IMAGE_EXT) for n in files):
-        raise ValueError("No .cue or .iso image found next to that file.")
-    for n in [n for n in files if n.lower().endswith(".cue")]:
-        missing = [f for f in cue_files(os.path.join(folder, n)) if f not in names]
-        if missing:
-            raise ValueError(f"The CUE sheet needs {', '.join(missing)}, which isn't in that folder (still downloading?).")
-    m = re.match(r"(.+?)_Disc_(\d+)$", stem)
-    pkg, disc = (m.group(1), int(m.group(2))) if m else (safe_package(stem), 1)
-    return {"source": folder, "stem": stem, "package": pkg, "title": pkg.replace("_", " "), "disc": disc,
-            "files": [{"name": n, "size": os.path.getsize(os.path.join(folder, n))} for n in sorted(files)]}
+    archive = path.lower().endswith(imageconv.ARCHIVE_EXT)
+    if archive:
+        files, fmt = [path], f"{os.path.splitext(path)[1][1:].upper()} archive (unpacked when you add it)"
+    else:
+        lay = imageconv.open_image(path)
+        files, fmt = list(dict.fromkeys(lay.files + _side_files(folder, stem))), lay.describe()
+        if lay.notes:
+            fmt += "; " + "; ".join(lay.notes)
+    pkg, title, disc = _guess(stem)
+    return {"source": folder, "stem": stem, "package": pkg, "title": title, "disc": disc, "format": fmt,
+            "archive": archive, "path": path,
+            "files": [{"name": os.path.basename(n), "size": os.path.getsize(n)} for n in sorted(files)]}
 
 
-def do_import(path, original_root, title=None, package=None, disc=None, log=print):
-    """Copy into original\\<package>\\Disc_NN. Returns {package, disc, dest, files}."""
+def _check_download(folder, stem, image_files, log):
+    """The download's own hash list (our .hashes.txt, .sfv, .md5): None if there is none, else list of bad files."""
+    lists = [p for p in _side_files(folder, stem) if p.lower().endswith((".hashes.txt", ".sfv", ".md5"))]
+    if not lists:
+        return None
+    bad, checked = [], 0
+    for lp in lists:
+        for line in open(lp, encoding="utf-8", errors="replace"):
+            line = line.strip()
+            if not line or line.startswith((";", "#")):
+                continue
+            if lp.lower().endswith(".hashes.txt"):
+                if "|" not in line:
+                    continue
+                parts = [x.strip() for x in line.split("|")]
+                name, algo, want = parts[0], "sha256", parts[5] if len(parts) > 5 else ""
+            elif lp.lower().endswith(".sfv"):
+                name, _, want = line.rpartition(" ")
+                algo = "crc32"
+            else:
+                want, _, name = line.partition(" ")
+                name, algo = name.lstrip(" *"), "md5"
+            p = os.path.join(folder, name.strip())
+            if not os.path.exists(p):
+                continue
+            log(f"Checking {name} against the download's hash list")
+            checked += 1
+            if algo == "crc32":
+                c = 0
+                with open(p, "rb") as f:
+                    for b in iter(lambda: f.read(8 << 20), b""):
+                        c = zlib.crc32(b, c)
+                got = f"{c & 0xffffffff:08x}"
+            else:
+                h = hashlib.new(algo)
+                with open(p, "rb") as f:
+                    for b in iter(lambda: f.read(8 << 20), b""):
+                        h.update(b)
+                got = h.hexdigest()
+            if got.lower() != want.strip().lower():
+                bad.append(name.strip())
+    return bad if checked else None
+
+
+def _sector_check(dest, tracks, progress=None):
+    """Data sectors whose error check (EDC) fails, over every data track."""
+    import cdsector
+    bad = 0
+    for name, mode in tracks:
+        if mode == "AUDIO":
+            continue
+        p = os.path.join(dest, name)
+        n = os.path.getsize(p) // imageconv.RAW
+        with open(p, "rb") as f:
+            i = 0
+            while i < n:
+                k = min(2048, n - i)
+                blob = f.read(k * imageconv.RAW)
+                raws = [blob[j * imageconv.RAW:(j + 1) * imageconv.RAW] for j in range(k)]
+                bad += sum(1 for ok in cdsector.check_batch(raws, _lba_of(raws[0])) if not ok)
+                i += k
+    return bad
+
+
+def _lba_of(raw):
+    def unbcd(x):
+        return (x >> 4) * 10 + (x & 0xF)
+    m, s, f = unbcd(raw[12]), unbcd(raw[13]), unbcd(raw[14])
+    return (m * 60 + s) * 75 + f - 150
+
+
+def _rename(dest, res, old, new):
+    """Give the converted files the library's name for the disc (after redump.org named the game)."""
+    if old == new:
+        return res
+    names = []
+    for n in res["bins"]:
+        nn = new + n[len(old):]
+        os.replace(os.path.join(dest, n), os.path.join(dest, nn))
+        names.append(nn)
+    cue = os.path.join(dest, res["cue"])
+    txt = open(cue, encoding="utf-8").read()
+    for a, b in zip(res["bins"], names):
+        txt = txt.replace(f'"{a}"', f'"{b}"')
+    os.remove(cue)
+    open(os.path.join(dest, new + ".cue"), "w", encoding="utf-8", newline="\n").write(txt)
+    return {"cue": new + ".cue", "bins": names, "tracks": [(b, m) for b, (_, m) in zip(names, res["tracks"])]}
+
+
+def do_import(path, original_root, title=None, package=None, disc=None, log=print, progress=None):
+    """Convert into original\\<package>\\Disc_NN. Returns {package, title, disc, dest, files, status, notes, ...}."""
+    import redump
     s = scan(path)
-    pkg = safe_package(package or s["package"])
     disc = int(disc or s["disc"])
-    base = f"{pkg}_Disc_{disc:02d}"
-    dest = os.path.join(original_root, pkg, f"Disc_{disc:02d}")
-    if os.path.isdir(dest) and os.listdir(dest):
-        raise ValueError(f"{pkg} disc {disc} is already in the library.")
-    part = dest + ".importing"
-    shutil.rmtree(part, ignore_errors=True)
-    os.makedirs(part)
-    renamed = {}
-    for f in s["files"]:
-        n = f["name"]
-        new = n
-        if s["stem"] != base and _stem(n) == s["stem"] and not n.lower().endswith(".bin"):
-            new = base + n[len(s["stem"]):]          # name the image like the library does; BINs keep
-        renamed[n] = new                             # their names because the CUE refers to them
-        log(f"Copying {n}")
-        shutil.copy2(os.path.join(s["source"], n), os.path.join(part, new))
-    for n, new in renamed.items():                   # keep the hash list in step with renamed files
-        if new.endswith((".hashes.txt", ".dat")):
-            p = os.path.join(part, new)
-            txt = open(p, encoding="utf-8", errors="replace").read()
-            for a, b in renamed.items():
-                if a != b:
-                    txt = txt.replace(a, b)
-            open(p, "w", encoding="utf-8").write(txt)
-    if os.path.isdir(dest):
-        os.rmdir(dest)
-    os.replace(part, dest)
-    st = os.path.join(original_root, pkg, ".package_state.json")
-    if not os.path.exists(st):
-        json.dump({"status": "COMPLETE", "imported": time.strftime("%Y-%m-%d %H:%M:%S")}, open(st, "w"))
-    return {"package": pkg, "title": title or s["title"], "disc": disc, "dest": dest, "base": base,
-            "files": list(renamed.values()), "source": s["source"]}
+    typed = bool(title)
+    title = title or s["title"]
+    pkg = safe_package(package or s["package"])
+    first = os.path.join(original_root, pkg, f"Disc_{disc:02d}")
+    if os.path.isdir(first) and os.listdir(first):
+        raise ValueError(f"{pkg} disc {disc} is already in the library.")    # before any copying
+    stage = os.path.join(original_root, f".import_{os.getpid()}_{int(time.time() * 1000)}")
+    unpack = stage + ".unpack"
+    try:
+        os.makedirs(stage)
+        image, notes = path, []
+        if s["archive"]:
+            import tools
+            log(f"Unpacking {os.path.basename(path)}")
+            tools.extract_archive(path, unpack)
+            image = imageconv.pick_image(unpack)
+            if not image:
+                raise ValueError(f"There's no disc image inside {os.path.basename(path)}.")
+            notes.append(f"unpacked from {os.path.basename(path)}")
+        lay = imageconv.open_image(image)
+        bad_dl = _check_download(os.path.dirname(image), _stem(image), lay.files, log)
+        log(f"Converting {lay.format} to the library's own image")
+        tmp_base = "import"
+        res = imageconv.write_bincue(lay, stage, tmp_base, progress=progress)
+        notes = [f"imported from {lay.format}"] + notes + lay.notes
+        log("Comparing with redump.org")
+        m = None
+        games, _idx, _dat = redump.load()
+        if games:
+            m = redump.match([os.path.join(stage, b) for b in res["bins"]])
+        game = m["redump_game"] if m else None
+        if game and not typed:
+            title = redump.clean_title(game)
+            pkg = safe_package(title)
+            g = re.search(r"\(Disc (\d+)\)", game)
+            if g:
+                disc = int(g.group(1))
+        dest = os.path.join(original_root, pkg, f"Disc_{disc:02d}")
+        if os.path.isdir(dest) and os.listdir(dest):
+            raise ValueError(f"{pkg} disc {disc} is already in the library.")
+        base = f"{pkg}_Disc_{disc:02d}"
+        res = _rename(stage, res, tmp_base, base)
+        bad_sec = 0 if game else _sector_check(stage, res["tracks"])
+        if game:
+            notes.append(f"bit-identical to redump.org '{game}' ({len(res['bins'])}/{len(res['bins'])} tracks)")
+        elif games:
+            notes.append("not in redump.org's list" + (f" ({m['matched']}/{m['total']} tracks match an entry)" if m and m["matched"] else ""))
+        if not game:
+            notes.append(f"{bad_sec} data sector{'s' if bad_sec != 1 else ''} fail their error check" if bad_sec
+                         else "all data sectors pass their error check")
+        if bad_dl:
+            notes.append(f"{', '.join(bad_dl)} doesn't match the hash list that came with the download")
+        status = "ERRORS" if (bad_sec or bad_dl) else "VERIFIED" if game else "IMPORTED"
+        files = [res["cue"]] + res["bins"]
+        image_name = res["cue"]
+        if len(res["tracks"]) == 1 and res["tracks"][0][1] == "MODE1/2352":
+            log("Writing the ISO")
+            iso = base + ".iso"
+            with open(os.path.join(stage, res["bins"][0]), "rb") as fi, open(os.path.join(stage, iso), "xb") as fo:
+                while True:
+                    b = fi.read(imageconv.RAW * 1024)
+                    if not b:
+                        break
+                    fo.write(b"".join(b[i + 16:i + 16 + 2048] for i in range(0, len(b), imageconv.RAW)))
+            os.remove(os.path.join(stage, res["bins"][0]))
+            os.remove(os.path.join(stage, res["cue"]))
+            files, image_name = [iso], iso
+            notes.append("one data track, kept as ISO (the exact BIN can be rebuilt from it)")
+        import cdarchive
+        log("Writing the hash list")
+        cdarchive.write_hash_manifest(stage, base, [os.path.join(stage, f) for f in files], title)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        if os.path.isdir(dest):
+            os.rmdir(dest)
+        os.replace(stage, dest)
+        st = os.path.join(original_root, pkg, ".package_state.json")
+        if not os.path.exists(st):
+            json.dump({"status": "COMPLETE", "imported": time.strftime("%Y-%m-%d %H:%M:%S")}, open(st, "w"))
+        all_files = files + [base + ".hashes.txt", base + ".dat"]
+        return {"package": pkg, "title": title, "disc": disc, "dest": dest, "base": base, "files": all_files,
+                "image": image_name, "source": s["source"], "status": status, "notes": "; ".join(notes),
+                "format": "ISO" if image_name.endswith(".iso") else "BIN/CUE",
+                "redump": f"{game}: {len(res['bins'])}/{len(res['bins'])} tracks" if game else ("no match" if games else "")}
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+        shutil.rmtree(unpack, ignore_errors=True)
 
 
-def add_inventory_row(inv_path, fields, r, check):
+def add_inventory_row(inv_path, fields, r, check=None):
     """One INVENTORY.csv row for an imported disc (replaces an earlier row for the same disc)."""
     rows = []
     if os.path.exists(inv_path):
         with open(inv_path, encoding="utf-8-sig", newline="") as f:
             rows = [x for x in csv.DictReader(f)
-                    if not (x["software_package"] == r["package"] and str(x["disc_number"]) == str(r["disc"]))]
-    img = next((f for f in r["files"] if f.endswith(".cue")), None) or next((f for f in r["files"] if f.endswith(".iso")), "")
-    has_hashes = any(f.endswith(".hashes.txt") for f in r["files"])
+                    if not (x.get("software_package") == r["package"] and str(x.get("disc_number")) == str(r["disc"]))]
+    img = r.get("image") or next((f for f in r["files"] if f.endswith((".cue", ".iso"))), "")
+    data = [f for f in r["files"] if f.endswith((".cue", ".bin", ".iso"))]
+    status = r.get("status")
+    if not status:                                   # older callers: decided by the hash list check alone
+        has = any(f.endswith(".hashes.txt") for f in r["files"])
+        status = ("VERIFIED" if (check or {}).get("ok") else "ERRORS") if has else "IMPORTED"
+    sha = ""
+    if img.endswith(".iso"):
+        h = hashlib.sha256()
+        with open(os.path.join(r["dest"], img), "rb") as f:
+            for b in iter(lambda: f.read(8 << 20), b""):
+                h.update(b)
+        sha = h.hexdigest()
     row = {k: "" for k in fields}
     row.update(software_package=r["package"], title=r["title"], disc_number=r["disc"], disc_kind="CD",
                image_filename=img, image_format="BIN/CUE" if img.endswith(".cue") else "ISO",
-               image_size_bytes=sum(os.path.getsize(os.path.join(r["dest"], f)) for f in r["files"]),
-               imaging_date=time.strftime("%Y-%m-%d %H:%M:%S"),
-               verification_status=("VERIFIED" if check.get("ok") else "ERRORS") if has_hashes else "IMPORTED",
-               notes=f"imported from {r['source']}" + ("" if has_hashes else " (no hash list came with it, so not checked)"),
-               copies="original")
+               image_size_bytes=sum(os.path.getsize(os.path.join(r["dest"], f)) for f in data),
+               sha256=sha, imaging_date=time.strftime("%Y-%m-%d %H:%M:%S"), verification_status=status,
+               redump=r.get("redump", ""), read_engine="import",
+               notes=r.get("notes") or f"imported from {r['source']}", copies="original")
     rows.append(row)
-    with open(inv_path, "w", newline="", encoding="utf-8") as f:
+    tmp = inv_path + ".tmp"
+    with open(tmp, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fields, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
+    os.replace(tmp, inv_path)
     return row

@@ -16,6 +16,7 @@ import base64
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -34,7 +35,8 @@ NO_WINDOW = hostos.NO_WINDOW
 
 # Linux: the distribution's own packages (signed by Ubuntu / Fedora) instead of downloads.
 LINUX_PACKAGES = {"7z": ("7zip", "7zip"), "dosbox": ("dosbox", "dosbox-staging"), "ffmpeg": ("ffmpeg", "ffmpeg-free"),
-                  "wine": ("wine", "wine"), "clamscan": ("clamav", "clamav clamav-update")}
+                  "wine": ("wine", "wine"), "clamscan": ("clamav", "clamav clamav-update"),
+                  "chdman": ("mame-tools", "mame-tools")}
 
 
 def system_tool(*names):
@@ -74,6 +76,11 @@ FFMPEG_REPO = "BtbN/FFmpeg-Builds"           # official FFmpeg Windows builds li
 REDUMPER = {"tag": "b779", "repo": "superg/redumper",          # same build the Windows installer pins
             "linux-x64": "eea43366b83a46c9e7f0734daceaced29446950a96c33f510f4303803dbd2e70",
             "linux-arm64": "c37cd41d68fd354a4c920ccf0c20961401ea0def71a7d434a816e8008dc0fdb9"}
+
+
+MAME = {"tag": "mame0289", "repo": "mamedev/mame",                  # chdman.exe comes out of MAME's own release
+        "x64": ("mame0289b_x64.exe", "a1aa7912168c9d1b05e611906bc21b8b9be3935822aead36d12a1da363150b7d"),
+        "arm64": ("mame0289b_arm64.exe", "f4cb463256c34b6772aee5bc553e770aca8204c31f1f947e849d8f8495bc6346")}
 
 
 PROGRESS = None          # optional hook (bytes_so_far, total_or_0): the app shows a progress bar with it
@@ -154,6 +161,31 @@ def extract_archive(path, dest):
     if r.returncode not in (0, 1):
         raise RuntimeError(f"could not open {os.path.basename(path)} as an archive: {r.stdout[-300:]}")
     return dest
+
+
+def chdman():
+    """Path to chdman (MAME's CHD tool) for importing .chd images. Linux: the mame-tools package. Windows: taken
+    out of MAME's official release (pinned SHA-256) on first use; only chdman.exe is kept."""
+    if hostos.LINUX:
+        return _need("chdman")
+    exe = os.path.join(TOOLS, "chdman", "chdman.exe")
+    if os.path.exists(exe):
+        return exe
+    arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+    name, sha = MAME[arch]
+    data = _get(f"https://github.com/{MAME['repo']}/releases/download/{MAME['tag']}/{name}", timeout=600)
+    _check(data, sha, "MAME (for chdman)")
+    os.makedirs(os.path.dirname(exe), exist_ok=True)
+    pkg = os.path.join(os.path.dirname(exe), name)
+    open(pkg, "wb").write(data)
+    try:
+        r = subprocess.run([sevenzip(), "e", pkg, f"-o{os.path.dirname(exe)}", "chdman.exe", "-y"], capture_output=True,
+                           text=True, errors="replace", creationflags=NO_WINDOW, timeout=600)
+    finally:
+        os.remove(pkg)
+    if not os.path.exists(exe):
+        raise RuntimeError("chdman could not be unpacked from MAME's release: " + (r.stdout or "")[-200:])
+    return exe
 
 
 def dosbox():

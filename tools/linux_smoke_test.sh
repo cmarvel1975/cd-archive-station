@@ -36,7 +36,7 @@ for t in python3 udisksctl pkexec xdg-open notify-send zenity secret-tool eject 
   check "$t is installed" sh -c "command -v $t"
 done
 echo "== recommended programs"
-for t in 7z ffmpeg ffprobe wine clamscan freshclam; do
+for t in 7z ffmpeg ffprobe wine clamscan freshclam chdman; do
   check "$t is installed" sh -c "command -v $t"
 done
 check "dosbox is installed" sh -c "command -v dosbox || command -v dosbox-staging"
