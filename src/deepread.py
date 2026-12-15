@@ -31,7 +31,7 @@ import zlib
 
 import cdsector
 import rawgen
-from scsi import Drive, ScsiError, c2_count
+from scsi import Drive, DriveHung, ScsiError, c2_count
 
 RAW = 2352
 CHUNK = 24
@@ -889,6 +889,8 @@ class DataReader:
                 got = d.read_cd(lba - 2, 3, c2=True)[2]
             else:
                 got = d.read_cd(lba, 1, c2=True)[0]
+        except DriveHung:
+            raise
         except ScsiError as e:
             self._err(e)
             log("reread_error", lba=lba, attempt=attempt, speed=speed_label, error=str(e))
@@ -899,6 +901,8 @@ class DataReader:
                 data = d.read_user(lba, 1)
                 if self.mode in (None, 1):
                     s.add(rawgen.sector_ref(lba, data), None)
+            except DriveHung:
+                raise
             except ScsiError as e:
                 self._err(e)
         if s.reads and s.solve(self.mode or 1):
@@ -906,6 +910,15 @@ class DataReader:
         return False
 
     def recover(self):
+        try:
+            return self._recover()
+        except DriveHung as e:
+            self.notes.append(f"{e}. Re-reading stopped; everything read so far is saved. Unplug the drive and "
+                              "plug it back in before the next disc (use 'Read damaged parts again' later)")
+            log("drive_hung", error=str(e))
+            return self._end_recover(set(), drive_ok=False)
+
+    def _recover(self):
         t0 = time.time()
         dead = set()          # LBAs of zones given up: only sampled from now on
         idle_rounds = 0
@@ -979,12 +992,19 @@ class DataReader:
                 break
         self._end_recover(dead)
 
-    def _end_recover(self, dead):
+    def _end_recover(self, dead, drive_ok=True):
         left = sum(1 for l in dead if self.status[l - self.start] == BAD)
         if left:
             self.notes.append(f"gave up on {left} sector(s) in damaged zones where nothing came back "
                               f"(tried from both edges, then sampled); another drive may read them")
-        self.d.set_speed(None)
+        if drive_ok:
+            try:
+                self.d.set_speed(None)
+            except DriveHung as e:
+                self.notes.append(f"{e}. Unplug the drive and plug it back in before the next disc")
+                log("drive_hung", error=str(e))
+            except ScsiError:
+                pass
         self.map.write(force=True)
 
 

@@ -17,6 +17,9 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 - Long file names on discs (Joliet and Rock Ridge), and **Linux game discs** (Loki and friends) are recognised and explained on Mount & Play.
 - A clear **No CD/DVD drive found** screen when no drive is plugged in.
 
+### Fixed
+- **A drive that stops answering no longer stalls a read for hours.** Seen on Games Disk 1: the USB drive held one re-read command for 3 hours and then hung again. Every drive command now gets cancelled when it has had no reply 20 s after its own time limit; re-reading then stops, everything read so far is saved, and the report says to unplug the drive and plug it back in (then use "Read damaged parts again").
+
 ### Fixed (Linux)
 - Mount failed for every disc with music tracks ("no .iso to mount"): the data track is now mounted (copied once into `~/.cache` when needed), also for the "ISO + WAV" layout.
 - Setup programs were not found on a mounted disc whose names Linux shows in lower case.
