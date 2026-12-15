@@ -41,6 +41,9 @@ NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 SESSION_HOURS = 12
 APPROVAL_HOURS = 48
+UPLOAD_SLOTS = 3          # downloads served at once; the others wait in a queue and see their place
+SLOT_IDLE_S = 20          # a download with no piece asked for in this long gives its slot up
+QUEUE_IDLE_S = 90         # a queued download that stops asking leaves the queue
 
 
 def _kill_with_app(proc):
@@ -261,6 +264,11 @@ class Share:
         self.crcs = {}                     # (path, size, mtime) -> CRC-32, for the resumable ZIPs
         self.layouts = {}                  # request id -> {"sig", "parts", "size"} once prepared
         self.preparing = {}                # request id -> fraction done
+        self.slots = UPLOAD_SLOTS
+        self.serving = {}                  # request id -> last time a piece was asked for (has an upload slot)
+        self.queue = {}                    # request id -> [first asked, last asked] (waiting for a slot)
+        self.rates = {}                    # request id -> [(time, bytes)] of the last seconds, for the speed
+        self.station = {"name": "", "version": ""}
 
     # ------------------------------------------------------------------ state
     def _save(self):
@@ -289,18 +297,29 @@ class Share:
         return i if i and not i.get("revoked") and i["expires"] > time.time() else None
 
     # ------------------------------------------------------------------ owner actions
-    def create_invite(self, name, days, scope):
+    def create_invite(self, name, days, scope, auto=False):
         name = re.sub(r"[\x00-\x1f<>]", "", str(name)).strip()[:60] or "Guest"
         days = max(1, min(30, int(days or 7)))
         code = new_code()
         inv = {"id": secrets.token_hex(6), "name": name, "hash": code_hash(code), "created": time.time(),
                "expires": time.time() + days * 86400, "scope": scope if isinstance(scope, list) else "all",
-               "revoked": False, "last_seen": None}
+               "revoked": False, "last_seen": None, "auto": bool(auto)}
         with self.lock:
             self.state["invites"].append(inv)
             self._save()
         self.log("you", f"created an invite for {name} ({days} day{'s' if days != 1 else ''})")
         return {**self.public_invite(inv), "code": code}       # the code is shown once, never stored in clear
+
+    def set_auto(self, iid, on):
+        """Trusted friend: their requests are approved at once (still only what the invite lets them see)."""
+        with self.lock:
+            inv = self.live_invite(iid)
+            if not inv:
+                return False
+            inv["auto"] = bool(on)
+            self._save()
+        self.log("you", f"{'trusted' if on else 'no longer trusted'} {inv['name']}: downloads {'start without' if on else 'need'} your approval")
+        return True
 
     def revoke(self, iid):
         with self.lock:
@@ -362,7 +381,7 @@ class Share:
         return n
 
     def public_invite(self, i):
-        return {k: i.get(k) for k in ("id", "name", "created", "expires", "scope", "revoked", "last_seen")}
+        return {k: i.get(k) for k in ("id", "name", "created", "expires", "scope", "revoked", "last_seen", "auto")}
 
     def owner_view(self):
         now = time.time()
@@ -386,6 +405,10 @@ class Share:
             e["sent_bytes"] = sum(y - x + 1 for x, y in r["sent"])
         if r["id"] in self.preparing:
             e["preparing"] = round(self.preparing[r["id"]], 3)
+        if self.serving.get(r["id"], 0) > time.time() - SLOT_IDLE_S:
+            e["uploading"], e["speed"] = True, self.speed(r["id"])
+        if r["id"] in self.queue:
+            e["queue"] = sorted(self.queue, key=lambda k: self.queue[k][0]).index(r["id"]) + 1
         return e
 
     # ------------------------------------------------------------------ guest helpers
@@ -449,9 +472,13 @@ class Share:
             r = {"id": secrets.token_hex(8), "invite": inv["id"], "package": package, "title": p["title"],
                  "disc": disc, "copy": copy, "note": re.sub(r"[\x00-\x1f]", " ", str(note or ""))[:300],
                  "status": "pending", "created": time.time(), "downloads": 0}
+            if inv.get("auto"):
+                r.update(status="approved", decided=time.time(), until=time.time() + APPROVAL_HOURS * 3600, auto=True)
             self.state["requests"].append(r)
             self._save()
-        self.log(inv["name"], f"asked for {p['title']} disc {disc} ({copy})")
+        self.log(inv["name"], f"asked for {p['title']} disc {disc} ({copy})" + (" (trusted friend: approved at once)" if inv.get("auto") else ""))
+        if inv.get("auto"):
+            self.prepare(r)
         return r, None
 
     def files_for(self, r):
@@ -524,6 +551,44 @@ class Share:
                 self.preparing.pop(rid, None)
         threading.Thread(target=run, daemon=True).start()
 
+    # ------------------------------------------------------------------ upload slots
+    def take_slot(self, rid):
+        """0 = serve this download now; N = it waits, N-th in the queue (first come, first served)."""
+        now = time.time()
+        with self.lock:
+            self.serving = {k: v for k, v in self.serving.items() if v > now - SLOT_IDLE_S}
+            self.queue = {k: v for k, v in self.queue.items() if v[1] > now - QUEUE_IDLE_S}
+            if rid in self.serving:
+                self.serving[rid] = now
+                return 0
+            self.queue.setdefault(rid, [now, now])[1] = now
+            order = sorted(self.queue, key=lambda k: self.queue[k][0])
+            if order.index(rid) < self.slots - len(self.serving):      # a slot is free and it's this one's turn
+                self.queue.pop(rid)
+                self.serving[rid] = now
+                return 0
+            return order.index(rid) + 1
+
+    def queue_place(self, rid):
+        with self.lock:
+            if rid not in self.queue:
+                return 0
+            return sorted(self.queue, key=lambda k: self.queue[k][0]).index(rid) + 1
+
+    def count(self, rid, n):
+        now = time.time()
+        with self.lock:
+            self.serving[rid] = now
+            q = self.rates.setdefault(rid, [])
+            q.append((now, n))
+            while q and q[0][0] < now - 5:
+                q.pop(0)
+
+    def speed(self, rid):
+        now = time.time()
+        q = [x for x in self.rates.get(rid, []) if x[0] >= now - 5]
+        return int(sum(n for _, n in q) / 5) if q else 0
+
     def guest_requests(self, inv):
         now = time.time()
         out = []
@@ -545,6 +610,8 @@ class Share:
                 e["download_size"] = lay["size"] if lay else sum(s for _, s, _ in self.files_for(r))
                 if not lay and r["id"] in self.preparing:
                     e["preparing"] = round(self.preparing[r["id"]], 3)
+                if self.queue_place(r["id"]):
+                    e["queue"] = self.queue_place(r["id"])
             out.append(e)
         return out
 
@@ -675,7 +742,9 @@ class GuestHandler(BaseHTTPRequestHandler):
             return self._send(200, DOWNLOAD_WORKER, "text/javascript; charset=utf-8")
         inv = S.session(self._cookie_sid())
         if path == "/api/me":
-            return self._send(200, {"signed_in": bool(inv), "name": inv["name"] if inv else ""})
+            return self._send(200, {"signed_in": bool(inv), "name": inv["name"] if inv else "",
+                                    "station": S.station.get("name", "") if inv else "",
+                                    "version": S.station.get("version", "") if inv else "", "slots": S.slots if inv else None})
         if not inv:
             return self._send(401, {"error": "sign in first"})
         if path == "/api/library":
@@ -750,6 +819,10 @@ class GuestHandler(BaseHTTPRequestHandler):
         if not lay:
             return self._send(503, {"error": "the download is being prepared; try again in a moment"},
                               extra={"Retry-After": "5"})
+        place = S.take_slot(rid)
+        if place:
+            return self._send(503, {"error": f"waiting for a free upload slot (place {place} in the queue)", "queue": place},
+                              extra={"Retry-After": "10"})
         total = lay["size"]
         rng = parse_range(self.headers.get("Range"), total)
         if rng is False:
@@ -778,6 +851,7 @@ class GuestHandler(BaseHTTPRequestHandler):
             for chunk in iter_range(lay["parts"], a, b):
                 self.wfile.write(chunk)
                 sent += len(chunk)
+                S.count(rid, len(chunk))
             self.wfile.flush()
             with S.lock:
                 r["sent"] = merge_range(r.get("sent") or [], a, b)
@@ -922,10 +996,11 @@ async function dlStart(d){if(d.st==='run'||!d.x.ready)return;const x=d.x;
  d.m.running=true;keep(d.id,d.m);d.st='run';d.samples=[{t:Date.now(),g:d.got}];if(!d.msg.startsWith('The shared'))d.msg='';paint(d);
  const w=d.w=new Worker('/dl-worker.js');
  w.onmessage=e=>{const m=e.data;
-  if(m.type==='bytes'){d.got+=m.n;const now=Date.now();d.samples.push({t:now,g:d.got});while(d.samples.length>2&&now-d.samples[0].t>6000)d.samples.shift();if(!d.pt||now-d.pt>250){d.pt=now;paint(d)}}
+  if(m.type==='bytes'){if(d.msg.startsWith('Waiting'))d.msg='';d.got+=m.n;const now=Date.now();d.samples.push({t:now,g:d.got});while(d.samples.length>2&&now-d.samples[0].t>6000)d.samples.shift();if(!d.pt||now-d.pt>250){d.pt=now;paint(d)}}
   else if(m.type==='seg'){d.m.done=d.m.done.slice(0,m.i)+'1'+d.m.done.slice(m.i+1);if(d.m.part)delete d.m.part[m.i];keep(d.id,d.m)}
   else if(m.type==='part'){(d.m.part=d.m.part||{})[m.i]=m.got;keep(d.id,d.m)}
   else if(m.type==='retry'){d.msg=`Connection trouble (${m.msg}); trying again in ${m.wait} s.`;paint(d)}
+  else if(m.type==='wait'){d.msg=m.msg.charAt(0).toUpperCase()+m.msg.slice(1)+'.';paint(d)}
   else{w.terminate();d.w=null;d.m.running=false;d.got=gotOf(d.m);
    if(m.type==='done'){d.m.finished=true;d.st='done';d.msg='';keep(d.id,d.m);paint(d);dlSave(d)}
    else if(m.type==='paused'){keep(d.id,d.m);d.st=d.stopping?'stopping':'paused';d.msg='';paint(d)}
@@ -1004,7 +1079,11 @@ async function run(m, j) {
             const t = await r.json().catch(() => ({}));
             throw Object.assign(new Error(t.error || ('HTTP ' + r.status)), {final: true});
           }
-          if (r.status === 503) { await sleep(5000); tries--; continue; }
+          if (r.status === 503) {                        // getting ready, or every upload slot is busy: wait our turn
+            const t = await r.json().catch(() => ({}));
+            postMessage({type: 'wait', msg: t.error || 'waiting'});
+            await sleep(t.queue ? 10000 : 5000); tries--; continue;
+          }
           if (r.status !== 206) throw new Error('the server answered HTTP ' + r.status);
           const tag = r.headers.get('ETag');
           if (m.etag && tag && tag !== m.etag) throw Object.assign(new Error('changed'), {final: true, changed: true});

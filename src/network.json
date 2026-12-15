@@ -1,0 +1,159 @@
+{
+ "friends": [
+  {
+   "id": "649f1f3eec9d",
+   "name": "Mike",
+   "url": "http://127.0.0.1:42097",
+   "added": 1797294598.4961383,
+   "last_seen": 1797294659.474001
+  }
+ ],
+ "transfers": [
+  {
+   "id": "3f15289b4cb1",
+   "friend": "649f1f3eec9d",
+   "friend_name": "Mike",
+   "package": "Age_of_Empires_II",
+   "title": "Age of Empires II: The Age of Kings",
+   "kind": "game",
+   "disc": 1,
+   "copy": "files",
+   "size": 650000000,
+   "total": 7879781,
+   "done": [
+    [
+     0,
+     7879780
+    ]
+   ],
+   "etag": "\"b9d6c466ac0895197180c137\"",
+   "rid": "6a80a9d3d9dd667d",
+   "state": "done",
+   "message": "in your library",
+   "speed": 0,
+   "added": 1797294602.9749534,
+   "order": 1,
+   "result": {
+    "status": "DONE",
+    "dest": "/tmp/uih/home/iso_and_files/files/Age_of_Empires_II/Disc_01",
+    "message": "in your library"
+   },
+   "finished": 1797294640.3232763
+  },
+  {
+   "id": "4288660b912b",
+   "friend": "649f1f3eec9d",
+   "friend_name": "Mike",
+   "package": "Alien_Legacy",
+   "title": "Alien Legacy",
+   "kind": "game",
+   "disc": 1,
+   "copy": "files",
+   "size": 650000000,
+   "total": 7879781,
+   "done": [
+    [
+     0,
+     7879780
+    ]
+   ],
+   "etag": "\"b9d6c466ac0895197180c137\"",
+   "rid": "7b2e4782f4097198",
+   "state": "done",
+   "message": "in your library",
+   "speed": 0,
+   "added": 1797294603.6036777,
+   "order": 2,
+   "result": {
+    "status": "DONE",
+    "dest": "/tmp/uih/home/iso_and_files/files/Alien_Legacy/Disc_01",
+    "message": "in your library"
+   },
+   "finished": 1797294636.33679
+  },
+  {
+   "id": "e2776cecf55d",
+   "friend": "649f1f3eec9d",
+   "friend_name": "Mike",
+   "package": "Battle_Realms",
+   "title": "Battle Realms",
+   "kind": "game",
+   "disc": 1,
+   "copy": "original",
+   "size": 552000000,
+   "total": 7879781,
+   "done": [
+    [
+     0,
+     7879780
+    ]
+   ],
+   "etag": "\"b9d6c466ac0895197180c137\"",
+   "rid": "2e543a06173ae203",
+   "state": "done",
+   "message": "in your library; every data sector checks out",
+   "speed": 0,
+   "added": 1797294604.1759696,
+   "order": 3,
+   "result": {
+    "status": "IMPORTED",
+    "dest": "/tmp/uih/home/iso_and_files/original/Battle_Realms/Disc_01",
+    "message": "in your library; every data sector checks out"
+   },
+   "finished": 1797294675.172072
+  },
+  {
+   "id": "e072576127c9",
+   "friend": "649f1f3eec9d",
+   "friend_name": "Mike",
+   "package": "Age_of_Empires_II",
+   "title": "Age of Empires II: The Age of Kings",
+   "kind": "game",
+   "disc": 1,
+   "copy": "files",
+   "size": 650000000,
+   "total": 7879781,
+   "done": [
+    [
+     0,
+     7879780
+    ]
+   ],
+   "etag": "\"b9d6c466ac0895197180c137\"",
+   "rid": "6a80a9d3d9dd667d",
+   "state": "error",
+   "message": "Age of Empires II: The Age of Kings disc 1 (files) is already in your library",
+   "speed": 0,
+   "added": 1797294669.5532823,
+   "order": 4,
+   "result": null
+  },
+  {
+   "id": "909cd70d4720",
+   "friend": "649f1f3eec9d",
+   "friend_name": "Mike",
+   "package": "Alien_Legacy",
+   "title": "Alien Legacy",
+   "kind": "game",
+   "disc": 1,
+   "copy": "files",
+   "size": 650000000,
+   "total": 7879781,
+   "done": [
+    [
+     0,
+     7879780
+    ]
+   ],
+   "etag": "\"b9d6c466ac0895197180c137\"",
+   "rid": "7b2e4782f4097198",
+   "state": "error",
+   "message": "Alien Legacy disc 1 (files) is already in your library",
+   "speed": 0,
+   "added": 1797294670.1430402,
+   "order": 5,
+   "result": null
+  }
+ ],
+ "max_active": 2
+}

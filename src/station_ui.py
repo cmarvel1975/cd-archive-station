@@ -1264,9 +1264,17 @@ def _share():
     if SHARE is None:
         import share
         import tools
-        SHARE = share.Share(os.path.join(HERE, "share_state.json"), share_catalogue,
+        SHARE = share.Share(os.path.join(STATE, "share_state.json"), share_catalogue,
                             os.path.join(library_root(), "logs"), tools.cloudflared)
+        c = cfg()
+        SHARE.slots = max(1, min(10, int(c.get("upload_slots") or share.UPLOAD_SLOTS)))
+        SHARE.station = {"name": station_name(c), "version": APP_VERSION}
     return SHARE
+
+
+def station_name(c=None):
+    import socket
+    return ((c or cfg()).get("station_name") or "").strip()[:60] or socket.gethostname()
 
 
 SHARE = None
@@ -1297,6 +1305,146 @@ def share_op(d):
         return (n is not None), (f"Cleared {n}." if n is not None else "unknown list")
     if op in ("approve", "deny"):
         return S.decide(str(d.get("id", "")), op == "approve"), op
+    return False, "unknown operation"
+
+
+# ---------------------------------------------------------------- friends' libraries (network.py)
+NETWORK = None
+
+
+def _secret_set(name, value):
+    c = cfg()
+    set_secret(c, name, value)
+    save_cfg(c)
+
+
+def network_file(t, folder):
+    """File a finished download: a disc image becomes the library's own image (importer), other copies go
+    into their copy folder. Returns {"status", "dest", "message"}."""
+    import cdarchive
+    import imageconv
+    import importer
+    pkg, disc = t["package"], int(t["disc"])
+    src = f"{t['friend_name']}'s library"
+    if t.get("kind") == "movie" or pkg.startswith("movies/"):
+        dest = os.path.join(library_root(), "downloads", importer.safe_package(t["title"]), f"Disc_{disc:02d}")
+    elif t["copy"] == "original":
+        image = imageconv.pick_image(folder)
+        if not image:
+            raise ValueError("the download holds no disc image")
+        r = importer.do_import(image, copy_root("original"), title=t["title"], package=pkg, disc=disc,
+                               log=lambda m: None)
+        r["notes"] = f"downloaded from {src}; " + r["notes"]
+        row = importer.add_inventory_row(os.path.join(library_root(), "INVENTORY.csv"), cdarchive.FIELDS, r)
+        st = row["verification_status"]
+        return {"status": st, "dest": r["dest"], "message": {"VERIFIED": "in your library, bit-identical to redump.org",
+                                                             "ERRORS": "in your library, but it has problems (see its notes)",
+                                                             "IMPORTED": "in your library; every data sector checks out"}[st]}
+    else:
+        dest = os.path.join(copy_root(t["copy"]), pkg, f"Disc_{disc:02d}")
+    if os.path.isdir(dest) and os.listdir(dest):
+        raise ValueError(f"{t['title']} disc {disc} ({t['copy']}) is already in your library")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if os.path.isdir(dest):
+        os.rmdir(dest)
+    shutil.move(folder, dest)
+    return {"status": "DONE", "dest": dest, "message": "in your library"}
+
+
+def have_local(package, disc, copy):
+    """Is this disc copy already in my library (so a download would only end in 'already there')?"""
+    if package.startswith("movies/") or copy == "movie":
+        return False
+    d = os.path.join(copy_root(copy if copy in COPIES else "original"), package, f"Disc_{int(disc):02d}")
+    return os.path.isdir(d) and bool(os.listdir(d))
+
+
+def _network():
+    global NETWORK
+    if NETWORK is None:
+        import network
+        NETWORK = network.Network(os.path.join(STATE, "network.json"), library_root, network_file, get_secret,
+                                  _secret_set, log=lambda m: cdarchive_log(m), have_local=have_local)
+        NETWORK.start()
+    return NETWORK
+
+
+def cdarchive_log(msg):
+    try:
+        import cdarchive
+        cdarchive.applog("network: " + msg)
+    except Exception:                                # noqa: BLE001  logging never breaks the queue
+        pass
+
+
+def network_busy():
+    return bool(NETWORK and any(t["state"] in ("requesting", "waiting", "queued_there", "downloading", "checking", "filing")
+                                for t in NETWORK.state["transfers"]))
+
+
+def network_view():
+    N = _network()
+    v = N.view()
+    ups = []
+    if SHARE:
+        o = SHARE.owner_view()
+        for r in o["requests"]:
+            if r["status"] != "approved":
+                continue
+            total, sent = r.get("total_bytes") or 0, r.get("sent_bytes") or 0
+            if not (r.get("uploading") or r.get("queue") or (total and sent < total and sent)):
+                continue
+            ups.append({"id": r["id"], "who": r["who"], "title": r["title"], "disc": r["disc"], "copy": r["copy"],
+                        "total": total, "sent": sent, "speed": r.get("speed", 0), "queue": r.get("queue", 0),
+                        "uploading": bool(r.get("uploading"))})
+        v["share"] = {"status": o["status"], "slots": SHARE.slots, "invites": [i for i in o["invites"] if not i["revoked"] and i["expires"] > time.time()]}
+    else:
+        v["share"] = {"status": "off", "slots": cfg().get("upload_slots", 3), "invites": []}
+    v["uploads"] = ups
+    v["station_name"] = station_name()
+    return v
+
+
+def network_op(d):
+    N = _network()
+    op = d.get("op")
+    if op == "add":
+        return True, N.add_friend(d.get("url", ""), d.get("code", ""), d.get("name", ""))
+    if op == "edit":
+        return True, N.update_friend(str(d.get("id", "")), d.get("url") or None, d.get("code") or None, d.get("name") or None)
+    if op == "remove":
+        return N.remove_friend(str(d.get("id", ""))), "removed"
+    if op == "refresh":
+        fid = str(d.get("id") or "") or None
+        threading.Thread(target=N.refresh, args=(fid,), daemon=True).start()
+        return True, "refreshing"
+    if op == "search":
+        return True, {"results": N.search(str(d.get("q", ""))[:120], str(d.get("friend") or "") or None, bool(d.get("verified")))[:2000]}
+    if op == "download":
+        t = N.add_download(str(d.get("friend", "")), str(d.get("package", "")), int(d.get("disc") or 0), str(d.get("copy", "")))
+        return True, {"id": t["id"]}
+    if op == "act":
+        return N.action(str(d.get("id", "")), str(d.get("action", ""))), "ok"
+    if op == "clear":
+        N.clear_finished()
+        return True, "cleared"
+    if op == "settings":
+        c = cfg()
+        if "max_active" in d:
+            N.state["max_active"] = max(1, min(5, int(d["max_active"])))
+            N.save()
+        if "slots" in d:
+            c["upload_slots"] = max(1, min(10, int(d["slots"])))
+            if SHARE:
+                SHARE.slots = c["upload_slots"]
+        if "station_name" in d:
+            c["station_name"] = re.sub(r"[\x00-\x1f<>]", "", str(d["station_name"])).strip()[:60]
+            if SHARE:
+                SHARE.station["name"] = station_name(c)
+        save_cfg(c)
+        return True, "saved"
+    if op == "trust":
+        return _share().set_auto(str(d.get("id", "")), bool(d.get("on"))), "saved"
     return False, "unknown operation"
 
 
@@ -1568,6 +1716,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "files": repair.ia_files(ident)[:2000]})
             except Exception as e:
                 return self._send(200, {"ok": False, "message": str(e)})
+        if u.path == "/api/network":
+            return self._send(200, network_view())
         if u.path == "/api/share":
             v = _share().owner_view()
             import tools
@@ -1640,6 +1790,12 @@ class H(BaseHTTPRequestHandler):
                 return self._send(400, {"ok": False, "message": "bad request"})
             gone = delete_copies(pkg, disc, copy)
             return self._send(200, {"ok": True, "deleted": gone})
+        if p == "/api/network":
+            try:
+                ok, msg = network_op(d)
+            except Exception as e:                    # noqa: BLE001  shown to the user
+                ok, msg = False, str(e)
+            return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
         if p == "/api/share":
             try:
                 ok, msg = share_op(d)
@@ -1976,11 +2132,14 @@ def main():
     DRIVE.start()
     threading.Thread(target=command_watch, daemon=True).start()
     threading.Thread(target=refresh_redump, daemon=True).start()
+    if os.path.exists(os.path.join(STATE, "network.json")):
+        threading.Thread(target=_network, daemon=True).start()      # queued downloads pick up where they stopped
 
     def reaper():   # exit when the window has been closed for a minute and nothing is running
         while True:
             time.sleep(10)
-            if time.time() - LAST_PING[0] > 60 and not JOB.running() and not movie_busy() and not (SHARE and SHARE.active):
+            if time.time() - LAST_PING[0] > 60 and not JOB.running() and not movie_busy() and not (SHARE and SHARE.active) \
+                    and not network_busy():
                 try:
                     os.remove(PORT_FILE)
                 except OSError:
