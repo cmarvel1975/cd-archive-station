@@ -155,9 +155,10 @@ print(s['version']); assert s['version'] == open('$APP/VERSION').read().strip()"
 fi
 
 echo "== test suite on this system's Python ($(python3 --version))"
-cp -r "$SRC/src" "$SRC/tests" /tmp/suite/ 2>/dev/null || { mkdir -p /tmp/suite && cp -r "$SRC/src" "$SRC/tests" /tmp/suite/; }
+mkdir -p /tmp/suite && cp -r "$SRC/src" "$SRC/tests" "$SRC/tools" /tmp/suite/    # tools: the packaging tests read the build scripts
 chown -R tester /tmp/suite
-check "full test suite" $U sh -c "cd /tmp/suite && python3 -m pytest -q -p no:cacheprovider tests 2>&1 | tail -5"
+# a failing test fails this check (the old "| tail" hid pytest's exit code)
+check "full test suite" $U sh -c "cd /tmp/suite && python3 -m pytest -q -p no:cacheprovider tests > /tmp/suite.log 2>&1; rc=\$?; tail -8 /tmp/suite.log; exit \$rc"
 tail -3 /tmp/out.txt
 
 echo "== $PRETTY_NAME: $FAIL failure(s)"
