@@ -976,6 +976,10 @@ def write_read_report(ddir, base, title, r, imp, status, verdict):
         if "SecuROM" in p["name"]:
             L.append("- SecuROM marks discs in ways a BIN/CUE copy cannot hold (subchannel and physical position "
                      "checks): the data is preserved, the physical protection layout is not captured.")
+        if "StarForce" in p["name"]:
+            L.append("- StarForce measures where sectors physically sit on the pressed disc. The image keeps every "
+                     "byte, but that layout cannot be stored in a BIN/CUE: the game's own disc check will not accept "
+                     "a burned or mounted copy. The data itself is preserved.")
         if "LaserLock" in p["name"]:
             L.append("- LaserLock: check the disc for a physical ring; that mark cannot be captured in an image.")
     for t in r["tracks"][1:]:

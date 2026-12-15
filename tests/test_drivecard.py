@@ -78,3 +78,29 @@ class CacheFlushTests(unittest.TestCase):
         self.assertEqual(int.from_bytes(bytes(fua[0][2:6]), "big"), 1000)
         self.assertEqual(int.from_bytes(bytes(fua[0][6:10]), "big"), 0)   # zero length: nothing is transferred
         self.assertLess(sent.index(fua[0]), len(sent) - 1)          # before the far read
+
+
+class DpmProtectionTests(unittest.TestCase):
+    """SecuROM 4+, StarForce: protections that check where sectors physically sit (Data Position Measurement).
+    An image keeps every byte but not that layout: the report must say so instead of implying a full copy."""
+
+    def setUp(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+    def test_starforce_needs_its_pair_of_files(self):
+        import deepread
+        from fakedisc import Clock, FakeDrive
+        files = [("PROTECT.DLL", 24, 10), ("PROTECT.EXE", 34, 10), ("GAME.DAT", 44, 900)]
+        p = deepread.detect_protection(FakeDrive(1000, files, clock=Clock()), 1000)
+        self.assertEqual(p["name"], "StarForce")
+        self.assertTrue(p["dpm"])
+        self.assertEqual(p.get("areas", []), [])
+        lone = [("PROTECT.EXE", 34, 10), ("GAME.DAT", 44, 900)]          # one generic name alone is not StarForce
+        self.assertIsNone(deepread.detect_protection(FakeDrive(1000, lone, clock=Clock()), 1000))
+
+    def test_securom_is_marked_as_physically_checked(self):
+        import deepread
+        from fakedisc import Clock, FakeDrive
+        files = [("CMS32_95.DLL", 24, 10), ("GAME.DAT", 44, 900)]
+        p = deepread.detect_protection(FakeDrive(1000, files, clock=Clock()), 1000)
+        self.assertTrue(p["dpm"])

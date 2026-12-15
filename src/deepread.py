@@ -266,7 +266,14 @@ MARKERS = [
                   "CLOKSPL.EXE", "DPLAYERX.DLL"}, (".ICD",), True),
     ("LaserLock", set(), ("LASERLOK",), True),
     ("SecuROM", {"CMS16.DLL", "CMS_95.DLL", "CMS32_95.DLL", "CMS_NT.DLL", "CMS32_NT.DLL"}, (), False),
+    # StarForce ships a set of PROTECT.* files (BinaryObjectScanner): one generic name alone proves nothing.
+    ("StarForce", {"PROTECT.DLL", "PROTECT.EXE", "PROTECT.X86", "PROTECT.X64", "PROTECT.MSG"}, (), False),
 ]
+# Fewest marker files that must be present before a protection is named.
+MIN_HITS = {"StarForce": 2}
+# Protections that check where sectors physically sit on the disc (Data Position Measurement / twin sectors).
+# A BIN/CUE keeps every byte but not that layout, so the copy will not pass the game's own disc check.
+DPM = {"SecuROM", "StarForce"}
 
 
 # "Looking for copy protection" only reads the file list. On a scratched disc each of those reads can take
@@ -331,7 +338,7 @@ def detect_protection(d, count):
     for name, exact, parts, has_areas in MARKERS:
         hits = sorted(n for n in names if n in exact or any(p in n for p in parts))
         hits += sorted(n + "\\" for n in dirs if any(p in n for p in parts))
-        if hits:
+        if len(hits) >= MIN_HITS.get(name, 1):
             found.append((name, hits))
             gaps = gaps or has_areas
     if not found:
@@ -367,7 +374,8 @@ def detect_protection(d, count):
         ver = _safedisc_version(img, entries) or _secdrv_version(entries)
         if ver:
             name = name.replace("SafeDisc", ver, 1)
-    return {"name": name, "markers": [h for _, hs in found for h in hs][:20], "areas": areas}
+    return {"name": name, "markers": [h for _, hs in found for h in hs][:20], "areas": areas,
+            "dpm": any(n in DPM for n, _ in found)}
 
 
 # SafeDisc version by the size of its secdrv.sys driver (BinaryObjectScanner's table, from redump entries):
