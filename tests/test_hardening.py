@@ -283,3 +283,48 @@ class ShareHardeningTests(SegmentedBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------- per-piece checksums (research: eMule AICH / BitTorrent v2)
+class PieceHashTests(NetworkBase):
+    def test_owner_lists_a_sha256_per_piece_of_the_zip(self):
+        import hashlib
+        self.f.S.hash_seg = 64 * 1024
+        fr = self.add()
+        c = self.N.client(fr["id"])
+        rid = c.ask("Mafia", 1, "original")["id"]
+        self.f.approve_all()
+        self.assertTrue(wait(lambda: any(r.get("ready") for r in c.requests()), 20))
+        js = c.get(f"/api/hashes/{rid}")
+        lay = self.f.S.layouts[rid]
+        whole = b"".join(share.iter_range(lay["parts"], 0, lay["size"] - 1))
+        seg = js["seg"]
+        self.assertEqual(seg, 64 * 1024)
+        self.assertEqual(js["sha256"], [hashlib.sha256(whole[i:i + seg]).hexdigest() for i in range(0, len(whole), seg)])
+
+    def test_a_piece_that_arrives_damaged_is_fetched_again_on_its_own(self):
+        from unittest import mock
+        self.f.S.hash_seg = 64 * 1024
+        logs = []
+        self.N.log = logs.append
+        real = network.Network._fetch
+        hits = {"n": 0}
+
+        def corrupt_once(self_, c, t_, fo, a, b, rate):
+            real(self_, c, t_, fo, a, b, rate)
+            if a == 65536 and hits["n"] == 0:
+                hits["n"] += 1
+                fo.seek(a + 10)
+                fo.write(b"XXXX")
+                fo.flush()
+        with mock.patch.object(network.Network, "_fetch", corrupt_once):
+            t = self._download()
+            self.assertTrue(wait(lambda: t["state"] in ("done", "error"), 30), t["state"])
+        self.assertEqual(t["state"], "done", t["message"])
+        self.assertTrue(any("damaged" in m and "again" in m for m in logs), logs)
+        dest = os.path.join(self.lib, "original", "Mafia", "Disc_01")
+        self.assertEqual(open(os.path.join(dest, "Mafia_Disc_01 (Track 1).bin"), "rb").read(), self.f.disc.t1)
+
+    def test_cut_ranges(self):
+        self.assertEqual(network.cut([[0, 99]], 10, 19), [[0, 9], [20, 99]])
+        self.assertEqual(network.cut([[0, 9], [20, 29]], 0, 25), [[26, 29]])

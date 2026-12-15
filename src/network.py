@@ -15,6 +15,7 @@ How it fits together
   own BIN/CUE or ISO, checked against redump.org), other copies go into their copy folder.
 * Uploads are limited to a few at once by the sharing side; the others wait in a queue and see their place.
 """
+import hashlib
 import http.client
 import json
 import os
@@ -100,6 +101,20 @@ def missing(ranges, total, seg=SEGMENT):
             out.append((pos, e))
             pos = e + 1
         pos = max(pos, b + 1)
+    return out
+
+
+def cut(ranges, a, b):
+    """Take [a, b] (inclusive) out of sorted, merged ranges."""
+    out = []
+    for x, y in ranges:
+        if y < a or x > b:
+            out.append([x, y])
+            continue
+        if x < a:
+            out.append([x, a - 1])
+        if y > b:
+            out.append([b + 1, y])
     return out
 
 
@@ -586,50 +601,64 @@ class Network:
                 raise ValueError(f"not enough free space for it ({t['total'] * 2 / 1e9:.1f} GB needed while it is unpacked)")
             with open(part, "ab") as f:
                 f.truncate(t["total"])
-        self._set(t, "downloading", "")
-        todo = missing(t["done"], t["total"], self.segment)
-        lock = threading.Lock()
-        errors, rate = [], [time.time(), 0]
+        self._fetch_hashes(c, t)
+        for attempt in range(4):                      # a damaged piece is fetched again, up to three times
+            self._set(t, "downloading", "")
+            todo = missing(t["done"], t["total"], self.segment)
+            lock = threading.Lock()
+            errors, rate = [], [time.time(), 0]
 
-        def lane():
-            with open(part, "r+b") as fo:
-                while not self._flag(t) and not errors:
-                    with lock:
-                        if not todo:
-                            return
-                        a, b = todo.pop(0)
-                    try:
-                        self._fetch(c, t, fo, a, b, rate)
-                    except FriendError as e:
+            def lane():
+                with open(part, "r+b") as fo:
+                    while not self._flag(t) and not errors:
                         with lock:
-                            todo.insert(0, (a, b))
-                            errors.append(e)
-                    except _Busy as e:
-                        with lock:
-                            todo.insert(0, (a, b))
-                        self._set(t, "queued_there", str(e))
-                        for _ in range(20):
-                            if self._flag(t):
+                            if not todo:
                                 return
-                            time.sleep(0.5)
-                        self._set(t, "downloading", "")
-        lanes = [threading.Thread(target=lane, daemon=True) for _ in range(LANES)]
-        for x in lanes:
-            x.start()
-        while any(x.is_alive() for x in lanes):
-            time.sleep(0.5)
+                            a, b = todo.pop(0)
+                        try:
+                            self._fetch(c, t, fo, a, b, rate)
+                        except FriendError as e:
+                            with lock:
+                                todo.insert(0, (a, b))
+                                errors.append(e)
+                        except _Busy as e:
+                            with lock:
+                                todo.insert(0, (a, b))
+                            self._set(t, "queued_there", str(e))
+                            for _ in range(20):
+                                if self._flag(t):
+                                    return
+                                time.sleep(0.5)
+                            self._set(t, "downloading", "")
+            lanes = [threading.Thread(target=lane, daemon=True) for _ in range(LANES)]
+            for x in lanes:
+                x.start()
+            while any(x.is_alive() for x in lanes):
+                time.sleep(0.5)
+                with self.lock:
+                    dt = time.time() - rate[0]
+                    if dt >= 2:                                 # smoothed, so a slow piece doesn't read as a stall
+                        t["speed"] = int(rate[1] / dt) if not t.get("speed") else int(0.6 * t["speed"] + 0.4 * rate[1] / dt)
+                        rate[0], rate[1] = time.time(), 0
+                        self.save()
+            if self._flag(t):
+                return
+            if errors:
+                raise errors[0]
+            if have(t["done"]) < t["total"]:
+                raise FriendError("some pieces are still missing")
+            bad = self._check_pieces(t, part)
+            if not bad:
+                break
             with self.lock:
-                dt = time.time() - rate[0]
-                if dt >= 2:                                 # smoothed, so a slow piece doesn't read as a stall
-                    t["speed"] = int(rate[1] / dt) if not t.get("speed") else int(0.6 * t["speed"] + 0.4 * rate[1] / dt)
-                    rate[0], rate[1] = time.time(), 0
-                    self.save()
-        if self._flag(t):
-            return
-        if errors:
-            raise errors[0]
-        if have(t["done"]) < t["total"]:
-            raise FriendError("some pieces are still missing")
+                for a, b in bad:
+                    t["done"] = cut(t["done"], a, b)
+                self.save()
+            self.log(f"{len(bad)} piece(s) of {t['title']} disc {t['disc']} arrived damaged; fetching them again")
+            if attempt == 3:
+                self._discard(t)
+                raise ValueError("pieces keep arriving damaged from their station; press Start to try again later")
+
         # 4. check, unpack, file
         self._set(t, "checking", "testing every file in the download (CRC-32)")
         dest = self._unpack(t, part)
@@ -646,6 +675,48 @@ class Network:
             t["state"], t["message"] = "done", res.get("message", "")
             self.save()
         self.log(f"downloaded {t['title']} disc {t['disc']} ({t['copy']}) from {t['friend_name']}: {res.get('status', '')}")
+
+    def _fetch_hashes(self, c, t):
+        """The owner's SHA-256 for every piece of this ZIP (stations before 0.8.1 have none: then only the
+        CRC-32 test at the end protects the download)."""
+        if t.get("hashes") and t["hashes"].get("etag") == t["etag"]:
+            return
+        t.pop("hashes", None)
+        try:
+            st, _, js = c._req("GET", f"/api/hashes/{t['rid']}")
+        except FriendError:
+            return
+        if st != 200 or not isinstance(js, dict):
+            return
+        seg, hs = js.get("seg"), js.get("sha256")
+        if isinstance(seg, int) and seg >= 4096 and isinstance(hs, list) and js.get("size") == t["total"] \
+                and len(hs) == -(-t["total"] // seg) and all(isinstance(h, str) and re.fullmatch(r"[0-9a-f]{64}", h) for h in hs):
+            t["hashes"] = {"seg": seg, "sha256": hs, "etag": js.get("etag") or t["etag"]}
+
+    def _check_pieces(self, t, part):
+        """Byte ranges whose SHA-256 doesn't match the owner's list (empty if all match, or there is no list)."""
+        hl = t.get("hashes")
+        if not hl or have(t["done"]) < t["total"]:
+            return []
+        self._set(t, "checking", "checking every piece against your friend's checksums")
+        seg, bad = hl["seg"], []
+        with open(part, "rb") as f:
+            for k, want in enumerate(hl["sha256"]):
+                if self._flag(t):
+                    return []
+                a = k * seg
+                b = min(a + seg, t["total"]) - 1
+                f.seek(a)
+                h, left = hashlib.sha256(), b - a + 1
+                while left:
+                    d = f.read(min(1 << 20, left))
+                    if not d:
+                        break
+                    h.update(d)
+                    left -= len(d)
+                if h.hexdigest() != want:
+                    bad.append((a, b))
+        return bad
 
     def _unpack(self, t, part):
         """Check the finished ZIP and unpack it next to the part file. A ZIP that is damaged in any way is thrown

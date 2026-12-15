@@ -201,6 +201,29 @@ def iter_range(parts, start, end, chunk=1 << 20):
             break
 
 
+HASH_SEG = 8 << 20        # one SHA-256 per 8 MiB piece of a disc ZIP
+
+
+def segment_hashes(parts, size, seg=HASH_SEG, progress=None):
+    """SHA-256 of every seg-byte piece of the ZIP the parts describe: the guest checks each piece as it lands and
+    fetches only a damaged piece again (the eMule / BitTorrent idea, simple because the ZIP has one source)."""
+    out, h, n = [], hashlib.sha256(), 0
+    for chunk in iter_range(parts, 0, size - 1, chunk=1 << 20):
+        while chunk:
+            take = chunk[:seg - n]
+            h.update(take)
+            n += len(take)
+            chunk = chunk[len(take):]
+            if progress:
+                progress(len(take))
+            if n == seg:
+                out.append(h.hexdigest())
+                h, n = hashlib.sha256(), 0
+    if n:
+        out.append(h.hexdigest())
+    return out
+
+
 def merge_range(ranges, a, b):
     """Add the byte range a..b (inclusive) to a sorted list of disjoint [start, end] ranges, merging neighbours."""
     out = []
@@ -262,7 +285,9 @@ class Share:
         self.status = "off"                # off | starting | on | error
         self.error = ""
         self.crcs = {}                     # (path, size, mtime) -> CRC-32, for the resumable ZIPs
-        self.layouts = {}                  # request id -> {"sig", "parts", "size"} once prepared
+        self.layouts = {}                  # request id -> {"sig", "parts", "size", "hashes", "seg"} once prepared
+        self.hash_seg = HASH_SEG
+        self.seg_cache = {}                # (sig, seg) -> piece hashes, so a second friend doesn't wait for them again
         self.preparing = {}                # request id -> fraction done
         self.slots = UPLOAD_SLOTS
         self.serving = {}                  # request id -> last time a piece was asked for (has an upload slot)
@@ -541,7 +566,7 @@ class Share:
         def run():
             try:
                 files = self.files_for(r)
-                total = sum(s for _, s, _ in files) or 1
+                total = (sum(s for _, s, _ in files) or 1) * 2       # two passes: CRC-32s, then the piece checksums
                 done = [0]
 
                 def prog(n):
@@ -550,7 +575,12 @@ class Share:
                 sig = self._signature(files)
                 entries = [(rel, full, size, file_crc(full, self.crcs, prog), os.stat(full).st_mtime) for rel, size, full in files]
                 parts = zip_layout(entries)
-                self.layouts[rid] = {"sig": sig, "parts": parts, "size": layout_size(parts)}
+                size, seg = layout_size(parts), self.hash_seg
+                key = (sig, seg)
+                if key not in self.seg_cache:
+                    self.seg_cache = {k: v for k, v in list(self.seg_cache.items())[-50:]}
+                    self.seg_cache[key] = segment_hashes(parts, size, seg, prog)
+                self.layouts[rid] = {"sig": sig, "parts": parts, "size": size, "hashes": self.seg_cache[key], "seg": seg}
             except OSError as e:
                 self.log("you", f"could not prepare {r['title']} disc {r['disc']} for download: {e}")
             finally:
@@ -781,6 +811,14 @@ class GuestHandler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/dl/([0-9a-f]{16})", path)
         if m:
             return self._download(inv, m.group(1))
+        m = re.fullmatch(r"/api/hashes/([0-9a-f]{16})", path)
+        if m:                                       # piece checksums of an approved, prepared disc ZIP
+            with S.lock:
+                r = next((x for x in S.state["requests"] if x["id"] == m.group(1) and x["invite"] == inv["id"]), None)
+            lay = r and r["status"] == "approved" and S.layout_for(r)
+            if not lay or not lay.get("hashes"):
+                return self._send(404, {"error": "not ready"})
+            return self._send(200, {"seg": lay["seg"], "size": lay["size"], "etag": layout_etag(lay), "sha256": lay["hashes"]})
         return self._send(404, {"error": "not found"})
 
     def do_POST(self):
