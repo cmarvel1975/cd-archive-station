@@ -432,3 +432,50 @@ class DirectTransferTests(NetworkBase):
         t = self._download()
         self.assertTrue(wait(lambda: t["state"] in ("done", "error"), 40), t["state"])
         self.assertEqual(t["state"], "done", t["message"])
+
+
+class DirectStartTests(unittest.TestCase):
+    """Starting sharing must answer at once: the certificate and the router port are done in the background."""
+
+    def test_start_returns_at_once_and_a_stopped_share_drops_the_server(self):
+        import threading
+        import time as _t
+        import direct
+        import station_ui
+        gate, made = threading.Event(), []
+
+        class SlowServer:
+            def __init__(self, *a, **k):
+                self.port, self.stopped = 47631, False
+
+            def start(self):
+                gate.wait(5)
+                made.append(self)
+                return self
+
+            def stop(self):
+                self.stopped = True
+
+        class FakeShare:
+            direct, status = None, "on"
+            active = property(lambda s: s.status in ("starting", "on"))
+
+            def log(self, *a):
+                pass
+        old_srv, old_cfg = direct.DirectServer, station_ui.cfg
+        direct.DirectServer, station_ui.cfg = SlowServer, lambda: {}
+        try:
+            S = FakeShare()
+            t0 = _t.time()
+            station_ui._direct_start(S)
+            self.assertLess(_t.time() - t0, 0.5)
+            S.status = "off"                       # the owner pressed Stop while it was starting
+            gate.set()
+            for _ in range(50):
+                if made and not S.direct_starting:
+                    break
+                _t.sleep(0.05)
+            self.assertIsNone(S.direct)
+            self.assertTrue(made[0].stopped)
+        finally:
+            direct.DirectServer, station_ui.cfg = old_srv, old_cfg

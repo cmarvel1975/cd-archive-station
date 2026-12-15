@@ -1281,18 +1281,30 @@ def _share():
 
 def _direct_start(S):
     """Direct transfers (on unless turned off in Settings): friends' downloads come straight from this PC when
-    they can reach it (home network, IPv6, a port the router opens), else through the Cloudflare link."""
+    they can reach it (home network, IPv6, a port the router opens), else through the Cloudflare link.
+    Runs in the background: the first start makes the station's certificate and asks the router for a port,
+    which can take a few seconds, and the Start button must answer at once."""
     c = cfg()
-    if S.direct or not c.get("direct_transfers", True):
+    if S.direct or not c.get("direct_transfers", True) or getattr(S, "direct_starting", False):
         return
-    import direct
-    try:
-        S.direct = direct.DirectServer(S, STATE, port=int(c.get("direct_port") or direct.DEFAULT_PORT),
-                                       port_mapping=c.get("port_mapping", True), log=S.log).start()
-        S.log("you", f"direct transfers on, port {S.direct.port}")
-    except (OSError, ValueError) as e:
-        S.direct = None
-        S.log("you", f"direct transfers could not start ({e}); friends download through the Cloudflare link")
+    S.direct_starting = True
+
+    def run():
+        import direct
+        try:
+            d = direct.DirectServer(S, STATE, port=int(c.get("direct_port") or direct.DEFAULT_PORT),
+                                    port_mapping=c.get("port_mapping", True), log=S.log).start()
+            if not S.active or not cfg().get("direct_transfers", True):     # stopped or switched off meanwhile
+                d.stop()
+                return
+            S.direct = d
+            S.log("you", f"direct transfers on, port {d.port}")
+        except (OSError, ValueError) as e:
+            S.direct = None
+            S.log("you", f"direct transfers could not start ({e}); friends download through the Cloudflare link")
+        finally:
+            S.direct_starting = False
+    threading.Thread(target=run, daemon=True, name="direct-start").start()
 
 
 DRIVE_CARDS = {}
