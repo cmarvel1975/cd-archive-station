@@ -20,7 +20,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.8.2"
+APP_VERSION = "0.8.3"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -966,6 +966,8 @@ def wine_op(op, pkg, disc, img, info, d):
         return False, "Wine is not installed: press 'Add Windows game support' first."
     if job.busy():
         return False, "A Wine install is running: finish or stop it first."
+    if op == "wine_extra":
+        return wine_extra(pkg, st, str(d.get("name", "")), bool(d.get("on")), job)
     if op == "windows_setup":
         prog = d.get("program") or (info["installers"] or [""])[0]
         if not prog:
@@ -1015,6 +1017,49 @@ def wine_op(op, pkg, disc, img, info, d):
     return False, "unknown operation"
 
 
+def wine_extra(pkg, st, key, on, job):
+    """Switch cnc-ddraw or DXVK on or off for one game (wineextras); a download runs as the Wine job."""
+    import mountplay, tools, wineextras, winerun
+    if key not in wineextras.EXTRAS:
+        return False, "unknown extra"
+    spec = wineextras.EXTRAS[key]
+    lib = library_root()
+    pfx = os.path.join(lib, "play", pkg, "wine")
+    if not os.path.exists(os.path.join(pfx, "system.reg")):
+        return False, "Install the game with Wine first."
+    if not on:
+        wineextras.disable(key, pfx)
+        st[f"wine_{key}"] = False
+        mountplay.save_settings(lib, pkg, st)
+        return True, f"{spec['name']} is off for this game; its own files are back."
+    game_dir = None
+    if key == "cncddraw":
+        exe = winerun.unix_path(pfx, st.get("wine_play") or "") if st.get("wine_play") else None
+        if not exe:
+            return False, "Install the game and pick its program first: cnc-ddraw goes beside it."
+        game_dir = os.path.dirname(exe)
+    elif not wineextras.vulkan_ready():
+        return False, ("DXVK needs Vulkan, which comes with your graphics driver: install mesa-vulkan-drivers "
+                       "(Ubuntu/Debian) or mesa-vulkan-drivers / the NVIDIA driver (Fedora), then try again.")
+
+    def go():
+        try:
+            job.state = {"stage": "working", "pkg": pkg, "started": time.time(),
+                         "message": f"Getting {spec['name']} {spec['version']} ({spec['license']} licence, checked "
+                                    "against its known checksum) and adding it to this game…"}
+            wineextras.enable(key, pfx, game_dir, os.path.join(tools.TOOLS, "wine-extras"), tools._get)
+            s2 = mountplay.settings(lib, pkg)
+            s2[f"wine_{key}"] = True
+            mountplay.save_settings(lib, pkg, s2)
+            job.state = {"stage": "done", "pkg": pkg,
+                         "message": f"{spec['name']} is on for this game. Press Play to try it; switch it off if "
+                                    "the game looks worse."}
+        except Exception as e:                    # noqa: BLE001  shown to the user
+            job.state = {"stage": "error", "pkg": pkg, "message": f"{spec['name']}: {e}"}
+    threading.Thread(target=go, daemon=True).start()
+    return True, f"Adding {spec['name']}…"
+
+
 def play_from_menu(pkg, disc):
     """'cd-archive-station --play <game> <disc>' from an app-menu entry: mount the disc and start the game."""
     try:
@@ -1055,6 +1100,8 @@ def play_info(pkg, disc):
         info["wine_job"] = dict(WINE.state) if WINE.state.get("pkg") in (None, pkg) else {}
         info["launcher"] = os.path.exists(winerun.launcher_path(pkg))
         info["wine_versions"] = list(winerun.VERSIONS)
+        import wineextras
+        info["wine_extras"] = sorted(wineextras.enabled(os.path.join(lib, "play", pkg, "wine")))
     info["tools"] = tools.status()
     if hostos.LINUX:
         info["tools"]["cdemu"] = mountplay.cdemu_ready()
@@ -1130,7 +1177,8 @@ def play_op(d):
             mountplay.save_settings(lib, pkg, st)
         mountplay.launch_dosbox(lib, pkg, img, run if run and run != "D:\\" else None, title=pkg)
         return True, "DOSBox started"
-    if hostos.LINUX and op in ("windows_setup", "wine_play", "wine_stop", "wine_version", "wine_menu", "wine_folder"):
+    if hostos.LINUX and op in ("windows_setup", "wine_play", "wine_stop", "wine_version", "wine_menu", "wine_folder",
+                                         "wine_extra"):
         return wine_op(op, pkg, disc, img, info, d)
     if op == "windows_setup":
         letter = mountplay.mount(iso)

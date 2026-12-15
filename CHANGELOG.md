@@ -5,6 +5,15 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.8.3] - 2026-12-15
+
+### Added
+- **Wine extras for old games, per game (Linux, Mount & Play).** Two switches under the Windows version:
+  - **Fix old 2D graphics (cnc-ddraw 7.1.0.0, MIT):** a DirectDraw replacement for 2D games from about 1995 to 2005 that show a black, flickering or tiny screen under Wine. It goes beside the game's program.
+  - **Faster 3D with Vulkan (DXVK 3.2.1, zlib):** Direct3D 8 to 11 on Vulkan, usually much faster than Wine's own route for 3D games from about 2000 on. Needs the graphics driver's Vulkan support (the switch stays off and says so when it is missing).
+  Both are pinned releases checked against their SHA-256 before use, downloaded once, and unpacked without leaving their folder. Switching one off puts back the files it replaced (the game's own ddraw.dll, Wine's own Direct3D DLLs). The DLL overrides travel with the game's Wine folder, so Install, Play and the app-menu entry all use them.
+- CD music under Wine stays with CDEmu (0.8.2): the known winmm replacements (ogg-winmm, cdaudio-winmm) are unmaintained and have no licence, so they are not used.
+
 ## [0.8.2] - 2026-12-15
 
 ### Added

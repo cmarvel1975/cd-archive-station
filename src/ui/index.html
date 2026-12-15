@@ -266,6 +266,8 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
 .imgrow code{font:12.5px var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
 .check{display:flex;align-items:center;gap:9px;font-size:14.5px;cursor:pointer}
 .check input{width:18px;height:18px;accent-color:var(--accent)}
+.xrow{display:flex;flex-wrap:wrap;gap:10px 22px;margin:0 0 14px;min-height:24px}
+.xrow .check{font-size:14px}
 .navbadge{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--bad);color:#fff;font-size:12px;font-weight:700;display:grid;place-items:center}
 .sharelink{font:14px var(--mono);padding:10px 12px;border-radius:12px;border:1px solid var(--line2);background:color-mix(in srgb,var(--bg) 55%,transparent);word-break:break-all}
 .codebox{font:700 26px/1.2 var(--mono);letter-spacing:.12em;padding:14px;border-radius:14px;text-align:center;background:var(--ok-bg);color:var(--ok);border:1px dashed color-mix(in srgb,var(--ok) 50%,transparent)}
@@ -499,6 +501,10 @@ body:not(.lx) .lx-only{display:none!important}
                 <option value="win95">Windows 95</option><option value="win98">Windows 98</option><option value="winxp">Windows XP (most games)</option><option value="win7">Windows 7</option><option value="win10">Windows 10</option></select></div>
                 <label class="check" style="height:40px" title="A Play entry in your desktop's app menu; it mounts the disc first"><input type="checkbox" id="p-wmenu"> In app menu</label>
                 <button class="iconbtn" data-op="wine_folder" title="Open the game's C: drive in the file manager" aria-label="Open the game's C: drive in the file manager"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></div>
+              <div class="xrow" role="group" aria-label="Extras for this game">
+                <label class="check" for="p-x-cncddraw" title="cnc-ddraw (free, MIT licence) replaces DirectDraw for 2D games from about 1995 to 2005 that show a black, flickering or tiny screen. Goes beside the game's program; switching it off puts the game's own files back."><input type="checkbox" id="p-x-cncddraw" data-x="cncddraw"> Fix old 2D graphics <span class="muted">(cnc-ddraw)</span></label>
+                <label class="check" for="p-x-dxvk" title="DXVK (free, zlib licence) runs Direct3D 8 to 11 on Vulkan: usually much faster for 3D games from about 2000 on. Needs your graphics driver's Vulkan support. Switching it off puts Wine's own files back."><input type="checkbox" id="p-x-dxvk" data-x="dxvk"> Faster 3D with Vulkan <span class="muted">(DXVK)</span></label>
+              </div>
               <p class="muted" style="font-size:13px;margin:0">Each game gets its own Wine folder, <b>play/&lt;game&gt;/wine</b> in the library. Inside it the CD is drive D: with the disc's own label and serial, and the game can't see your home folder. Removing that folder removes the game.</p>
             </div>
           </div>
@@ -1413,6 +1419,11 @@ function drawWine(I) {
   $('#p-wprog').innerHTML = progs.map(p => `<option value="${esc(p.path)}" ${p.path === st.wine_play ? 'selected' : ''}>${esc(p.name)} · ${esc(p.path.split('\\').pop())}</option>`).join('') || '<option value="">(install the game first)</option>';
   $('#p-winver').value = st.winver || 'winxp';
   $('#p-wmenu').checked = !!I.launcher; $('#p-wmenu').disabled = !st.wine_play;
+  const xon = I.wine_extras || [];
+  document.querySelectorAll('[data-x]').forEach(c => {
+    c.checked = xon.includes(c.dataset.x);
+    c.disabled = !st.wine_play || (c.dataset.x === 'dxvk' && !w.vulkan && !c.checked);
+  });
   drawWineJob(I.wine_job);
 }
 function drawWineJob(j) {
@@ -1424,6 +1435,7 @@ function drawWineJob(j) {
 }
 $('#p-winver').onchange = () => playOp('wine_version');
 $('#p-wmenu').onchange = () => playOp('wine_menu');
+document.querySelectorAll('[data-x]').forEach(c => c.onchange = () => playOp('wine_extra', {name: c.dataset.x, on: c.checked}));
 function linuxPage() {
   LX = true; FM = 'Open in the file manager';
   document.body.classList.add('lx');
@@ -1460,9 +1472,10 @@ function drawTools(t, _) {
     (t.wincdemu && t.directx && t.directplay ? '' : '<div style="margin-top:14px"><button class="btn primary" style="width:100%" onclick="playOp(\'install_helpers\')">Install the missing ones</button><div class="muted" style="font-size:12.5px;margin-top:8px;line-height:1.45">Official downloads, signature-checked. Windows asks for permission once.</div></div>');
   const ts = S && S.tools; $('#p-toolmsg').textContent = ts && ts.message ? ts.message : '';
 }
-async function playOp(op) {
+async function playOp(op, extra) {
   const [pkg, disc] = (PLAY.key || '|').split('|');
   const body = {op, package:pkg, disc, copy:PLAY.copy, music:$('#p-music').checked};
+  if (op === 'wine_extra') { body.name = extra.name; body.on = extra.on; }
   if (op === 'dosbox_install' || (op === 'windows_setup' && !LX)) body.program = $('#p-inst').value;
   if (op === 'windows_setup' && LX) body.program = $('#p-winst').value;
   if (op === 'wine_play') body.program = $('#p-wprog').value;
