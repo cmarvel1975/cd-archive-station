@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import share  # noqa: E402
 
 
-class ShareDownloadTests(unittest.TestCase):
+class ShareBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
@@ -71,6 +71,8 @@ class ShareDownloadTests(unittest.TestCase):
         rid = self.S.state["requests"][-1]["id"]
         return rid
 
+
+class ShareDownloadTests(ShareBase):
     def test_pending_or_denied_cannot_download(self):
         rid = self.ask_and_approve()
         self.assertEqual(self.req("GET", f"/dl/{rid}")[0], 403)
@@ -135,7 +137,7 @@ class ShareDownloadTests(unittest.TestCase):
         self.assertIsNone(self.S.clear("everything"))
 
 
-class SegmentedDownloadTests(ShareDownloadTests):
+class SegmentedBase(ShareBase):
     """Segmented downloads (owner request: start, pause, stop, restart): the ZIP has fixed bytes, so any part
     of it can be fetched again and the parts join into the same file."""
 
@@ -150,6 +152,8 @@ class SegmentedDownloadTests(ShareDownloadTests):
         r = c.getresponse()
         return r.status, dict(r.getheaders()), r.read()
 
+
+class SegmentedDownloadTests(SegmentedBase):
     def test_segments_join_into_the_whole_zip(self):
         rid = self.approved()
         st, hdr, whole = self.req("GET", f"/dl/{rid}")

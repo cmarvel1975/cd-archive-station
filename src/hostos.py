@@ -12,7 +12,9 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from contextlib import contextmanager
 
 WINDOWS = os.name == "nt"
 LINUX = sys.platform.startswith("linux")
@@ -279,6 +281,46 @@ def pe_version_info(path, limit=64 << 20):
 
 # ---------------------------------------------------------------- one copy, window, notices, keep awake
 _LOCK = None
+
+
+_THREAD_LOCKS = {}
+_TL_GUARD = threading.Lock()
+
+
+@contextmanager
+def file_lock(path, wait=60, stale=120):
+    """Only one writer at a time for a shared file (INVENTORY.csv): threads of this app and other processes
+    (the disc job runs as its own program). A lock left by a program that died is taken over after `stale` s."""
+    key = os.path.realpath(path)
+    with _TL_GUARD:
+        tl = _THREAD_LOCKS.setdefault(key, threading.Lock())
+    lp = path + ".lock"
+    with tl:
+        t0, fd = time.time(), None
+        while fd is None:
+            try:
+                fd = os.open(lp, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, f"{os.getpid()} {time.time():.0f}".encode())
+            except FileExistsError:
+                try:
+                    old = time.time() - os.path.getmtime(lp)
+                except OSError:
+                    continue
+                if old > stale or time.time() - t0 > wait:
+                    try:
+                        os.remove(lp)
+                    except OSError:
+                        pass
+                    continue
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            os.close(fd)
+            try:
+                os.remove(lp)
+            except OSError:
+                pass
 
 
 def take_single_instance_lock(path=None):

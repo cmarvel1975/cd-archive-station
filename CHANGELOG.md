@@ -5,6 +5,24 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.8.1] - 2026-12-15
+
+### Added
+- **Direct transfers between stations.** A friend's download now comes straight from their PC when it can: same home network first, then IPv6, then a port your router opens for the app (UPnP or NAT-PMP, renewed while sharing), then Tailscale. The Cloudflare link is only the meeting point and the fallback, so big discs no longer squeeze through it. The link is encrypted (the friend's station proves itself with a certificate fingerprint handed over through the invite) and each download gets its own one-time key. The Transfers list shows the route ("on your home network", "straight to their PC", "through the Cloudflare link"). Network page: a **Direct transfers** switch; Windows asks once to allow the app through its firewall.
+- **Every 8 MB piece of a friend's download is checked** against a SHA-256 list from their station while it arrives. A damaged piece is fetched again (up to 3 more times) instead of throwing the whole disc away at the end.
+- **Your drive's report card** (Settings): whether redump.info accepts new dumps from this drive model, its read offset from AccurateRip's list, and what it can do (raw reads, C2 error pointers, cache behaviour).
+- **Disc proof file:** every read writes `<disc>.submission.json` with what a redump.info entry needs (drive, firmware, read offset, per-track hashes, the CUE, the volume's dates and the PVD block), and the read report shows when the volume was made.
+- **StarForce** is named when its files are on the disc. For StarForce and SecuROM the read report says plainly that the image keeps every byte but not the physical sector layout the game checks.
+
+### Changed
+- Before a sector is read again, the drive's own cache is dropped first (Force Unit Access), so a re-read really comes from the disc and not from the drive's memory. Drives that refuse it fall back to the old far-away read.
+
+### Fixed (independent review of 0.8.0)
+- A friend's station could send package or file names with `..` or drive letters, very large or compressed ZIPs, or JSON without end; all are now refused, sizes are capped and free disk space is checked before a download starts.
+- Image import: a CUE, MDS or NRG could point outside its own folder or describe impossible sector sizes; both are refused.
+- The library list (INVENTORY.csv) is now written under a lock, so two jobs finishing at the same moment can't lose a row. Titles and notes starting with `=`, `+`, `@` or `-` can't run as spreadsheet formulas.
+- Too many wrong invite codes from one address no longer locks every guest out; only that address waits.
+
 ## [0.8.0] - 2026-12-14
 
 ### Added

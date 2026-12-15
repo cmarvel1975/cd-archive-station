@@ -20,7 +20,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.8.0"
+APP_VERSION = "0.8.1"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -588,21 +588,28 @@ def delete_copies(pkg, disc, copy):
                 shutil.rmtree(parent)
     if copy in ("all", "original"):
         inv = os.path.join(library_root(), "INVENTORY.csv")
-        try:
-            with open(inv, encoding="utf-8-sig", newline="") as f:      # read everything BEFORE rewriting the file
-                rd = csv.DictReader(f)
-                fields, rows = list(rd.fieldnames or []), list(rd)
-        except OSError:
-            return gone
-        keep = [r for r in rows if not (r.get("software_package") == pkg and
-                                        (not disc.isdigit() or str(r.get("disc_number")) == str(int(disc))))]
-        if fields and len(keep) != len(rows):
-            with open(inv + ".tmp", "w", newline="", encoding="utf-8") as f:
-                w = csv.DictWriter(f, fields, extrasaction="ignore")
-                w.writeheader()
-                w.writerows(keep)
-            os.replace(inv + ".tmp", inv)
+        with hostos.file_lock(inv):
+            _drop_rows(inv, pkg, disc)
     return gone
+
+
+def _drop_rows(inv, pkg, disc):
+    """Drop the INVENTORY.csv rows of a deleted game or disc (caller holds the inventory lock)."""
+    try:
+        with open(inv, encoding="utf-8-sig", newline="") as f:      # read everything BEFORE rewriting the file
+            rd = csv.DictReader(f)
+            fields, rows = list(rd.fieldnames or []), list(rd)
+    except OSError:
+        return
+    keep = [r for r in rows if not (r.get("software_package") == pkg and
+                                    (not disc.isdigit() or str(r.get("disc_number")) == str(int(disc))))]
+    if fields and len(keep) != len(rows):
+        tmp = f"{inv}.{os.getpid()}.tmp"
+        with open(tmp, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fields, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(keep)
+        os.replace(tmp, inv)
 
 
 def inventory():
@@ -1272,6 +1279,96 @@ def _share():
     return SHARE
 
 
+def _direct_start(S):
+    """Direct transfers (on unless turned off in Settings): friends' downloads come straight from this PC when
+    they can reach it (home network, IPv6, a port the router opens), else through the Cloudflare link.
+    Runs in the background: the first start makes the station's certificate and asks the router for a port,
+    which can take a few seconds, and the Start button must answer at once."""
+    c = cfg()
+    if S.direct or not c.get("direct_transfers", True) or getattr(S, "direct_starting", False):
+        return
+    S.direct_starting = True
+
+    def run():
+        import direct
+        try:
+            d = direct.DirectServer(S, STATE, port=int(c.get("direct_port") or direct.DEFAULT_PORT),
+                                    port_mapping=c.get("port_mapping", True), log=S.log).start()
+            if not S.active or not cfg().get("direct_transfers", True):     # stopped or switched off meanwhile
+                d.stop()
+                return
+            S.direct = d
+            S.log("you", f"direct transfers on, port {d.port}")
+        except (OSError, ValueError) as e:
+            S.direct = None
+            S.log("you", f"direct transfers could not start ({e}); friends download through the Cloudflare link")
+        finally:
+            S.direct_starting = False
+    threading.Thread(target=run, daemon=True, name="direct-start").start()
+
+
+DRIVE_CARDS = {}
+OFFSETS = {"table": None, "loading": False}
+
+
+def _offsets():
+    """AccurateRip's offset table (downloaded in the background, kept a month)."""
+    if OFFSETS["table"] is None and not OFFSETS["loading"]:
+        OFFSETS["loading"] = True
+
+        def load():
+            import drivecard
+            import tools
+            try:
+                OFFSETS["table"] = drivecard.load_offsets(STATE, lambda url: tools._get(url, 60))
+            finally:
+                OFFSETS["loading"] = False
+        threading.Thread(target=load, daemon=True).start()
+    return OFFSETS["table"] or {}
+
+
+def _drive_error_text(letter, err):
+    """Plain words for why the drive could not be asked, instead of an operating system error code."""
+    e = err.lower()
+    if "no such file" in e or "cannot find" in e or "errno 2" in e:
+        return f"There is no drive at {letter} right now. Plug it in, or pick another drive above."
+    if "permission" in e or "access is denied" in e or "errno 13" in e:
+        return ("This account may not talk to the drive directly. On Linux, add yourself to the drive's group "
+                "(cdrom or optical) and sign in again.")
+    return f"The drive didn't answer when asked who it is. Try again with a disc in it. ({err[:120]})"
+
+
+def drive_card(letter):
+    """The drive report card (Settings). The drive is asked only while no disc job holds it; the answer is kept."""
+    import drivecard
+    info = DRIVE_CARDS.get(letter)
+    if not info and not (JOB.running() or movie_busy()):
+        res = {}
+
+        def ask():
+            try:
+                import scsi
+                with scsi.Drive(letter) as d:
+                    res["inq"] = d.inquiry()
+                    res["caps"] = d.caps()
+            except Exception as e:                 # noqa: BLE001  shown on the card
+                res["error"] = str(e)
+        t = threading.Thread(target=ask, daemon=True)
+        t.start()
+        t.join(8)
+        if "inq" in res:
+            info = DRIVE_CARDS[letter] = res
+        elif res.get("error"):
+            return {"ok": False, "message": _drive_error_text(letter, res["error"])}
+    if not info:
+        return {"ok": False, "message": "The drive is busy reading; the report card shows once it is free."}
+    if is_virtual_inquiry(info["inq"]):
+        return {"ok": False, "message": "This is a virtual drive (Windows' own image mounter), not a disc reader. Pick your real drive above."}
+    c = drivecard.card(info["inq"], info["caps"], _offsets())
+    c["ok"], c["loading_offsets"] = True, OFFSETS["loading"]
+    return c
+
+
 def station_name(c=None):
     import socket
     return ((c or cfg()).get("station_name") or "").strip()[:60] or socket.gethostname()
@@ -1285,9 +1382,13 @@ def share_op(d):
     op = d.get("op")
     if op == "start":
         S.start()
+        _direct_start(S)
         return True, "starting"
     if op == "stop":
         S.stop()
+        if S.direct:
+            S.direct.stop()
+            S.direct = None
         return True, "stopped"
     if op == "invite":
         scope = d.get("scope")
@@ -1324,7 +1425,10 @@ def network_file(t, folder):
     import cdarchive
     import imageconv
     import importer
+    import network
     pkg, disc = t["package"], int(t["disc"])
+    if not network.valid_package(pkg) or t["copy"] not in network.COPY_NAMES:   # a friend's name never becomes a path
+        raise ValueError("that download has a name this library can't use; not filed")
     src = f"{t['friend_name']}'s library"
     if t.get("kind") == "movie" or pkg.startswith("movies/"):
         dest = os.path.join(library_root(), "downloads", importer.safe_package(t["title"]), f"Disc_{disc:02d}")
@@ -1342,6 +1446,8 @@ def network_file(t, folder):
                                                              "IMPORTED": "in your library; every data sector checks out"}[st]}
     else:
         dest = os.path.join(copy_root(t["copy"]), pkg, f"Disc_{disc:02d}")
+    if not inside_roots(dest):
+        raise ValueError("that download would land outside your library; not filed")
     if os.path.isdir(dest) and os.listdir(dest):
         raise ValueError(f"{t['title']} disc {disc} ({t['copy']}) is already in your library")
     os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -1402,6 +1508,10 @@ def network_view():
         v["share"] = {"status": "off", "slots": cfg().get("upload_slots", 3), "invites": []}
     v["uploads"] = ups
     v["station_name"] = station_name()
+    D = SHARE.direct if SHARE else None
+    v["direct"] = {"on": bool(cfg().get("direct_transfers", True)), "running": bool(D and D.srv),
+                   "port": D.port if D else None, "mapped": (f"{D.mapped[2]}, {D.mapped[0]}:{D.mapped[1]}" if D and D.mapped else ""),
+                   "ipv6": bool(D and D.srv and any(k == "ipv6" for _, k in D.addresses()))}
     return v
 
 
@@ -1437,6 +1547,15 @@ def network_op(d):
             c["upload_slots"] = max(1, min(10, int(d["slots"])))
             if SHARE:
                 SHARE.slots = c["upload_slots"]
+        if "direct" in d:
+            c["direct_transfers"] = bool(d["direct"])
+            if SHARE:
+                if c["direct_transfers"] and SHARE.active:
+                    save_cfg(c)
+                    _direct_start(SHARE)
+                elif not c["direct_transfers"] and SHARE.direct:
+                    SHARE.direct.stop()
+                    SHARE.direct = None
         if "station_name" in d:
             c["station_name"] = re.sub(r"[\x00-\x1f<>]", "", str(d["station_name"])).strip()[:60]
             if SHARE:
@@ -1718,6 +1837,9 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": False, "message": str(e)})
         if u.path == "/api/network":
             return self._send(200, network_view())
+        if u.path == "/api/drivecard":
+            letter = clean_drive(urllib.parse.parse_qs(u.query).get("drive", [""])[0]) or cfg().get("drive", hostos.default_drive())
+            return self._send(200, drive_card(letter))
         if u.path == "/api/share":
             v = _share().owner_view()
             import tools

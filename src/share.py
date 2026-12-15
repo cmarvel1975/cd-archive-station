@@ -201,6 +201,29 @@ def iter_range(parts, start, end, chunk=1 << 20):
             break
 
 
+HASH_SEG = 8 << 20        # one SHA-256 per 8 MiB piece of a disc ZIP
+
+
+def segment_hashes(parts, size, seg=HASH_SEG, progress=None):
+    """SHA-256 of every seg-byte piece of the ZIP the parts describe: the guest checks each piece as it lands and
+    fetches only a damaged piece again (the eMule / BitTorrent idea, simple because the ZIP has one source)."""
+    out, h, n = [], hashlib.sha256(), 0
+    for chunk in iter_range(parts, 0, size - 1, chunk=1 << 20):
+        while chunk:
+            take = chunk[:seg - n]
+            h.update(take)
+            n += len(take)
+            chunk = chunk[len(take):]
+            if progress:
+                progress(len(take))
+            if n == seg:
+                out.append(h.hexdigest())
+                h, n = hashlib.sha256(), 0
+    if n:
+        out.append(h.hexdigest())
+    return out
+
+
 def merge_range(ranges, a, b):
     """Add the byte range a..b (inclusive) to a sorted list of disjoint [start, end] ranges, merging neighbours."""
     out = []
@@ -262,7 +285,10 @@ class Share:
         self.status = "off"                # off | starting | on | error
         self.error = ""
         self.crcs = {}                     # (path, size, mtime) -> CRC-32, for the resumable ZIPs
-        self.layouts = {}                  # request id -> {"sig", "parts", "size"} once prepared
+        self.layouts = {}                  # request id -> {"sig", "parts", "size", "hashes", "seg"} once prepared
+        self.hash_seg = HASH_SEG
+        self.direct = None                 # direct.DirectServer while direct transfers are on
+        self.seg_cache = {}                # (sig, seg) -> piece hashes, so a second friend doesn't wait for them again
         self.preparing = {}                # request id -> fraction done
         self.slots = UPLOAD_SLOTS
         self.serving = {}                  # request id -> last time a piece was asked for (has an upload slot)
@@ -426,9 +452,15 @@ class Share:
         now = time.time()
         with self.lock:
             self.all_fails = [t for t in self.all_fails if t > now - 600]
+            self.fails = {k: v for k, v in self.fails.items() if v and v[-1] > now - 600}
             mine = self.fails[ip] = [t for t in self.fails.get(ip, []) if t > now - 600]
-            if len(mine) >= 5 or len(self.all_fails) >= 30:
+            if len(mine) >= 5:
                 return None, "Too many wrong codes. Wait 10 minutes and try again."
+        if len(self.all_fails) >= 30:
+            # many wrong codes from many places: slow every try down (guessing a 60-bit code stays hopeless),
+            # but never lock real friends out, which anyone with the link could otherwise do on purpose
+            time.sleep(min(5.0, 0.1 * (len(self.all_fails) - 29)))
+        with self.lock:
             h = code_hash(code)
             inv = next((i for i in self.state["invites"] if hmac.compare_digest(i["hash"], h)), None)
             if not inv or inv.get("revoked") or inv["expires"] < now:
@@ -535,7 +567,7 @@ class Share:
         def run():
             try:
                 files = self.files_for(r)
-                total = sum(s for _, s, _ in files) or 1
+                total = (sum(s for _, s, _ in files) or 1) * 2       # two passes: CRC-32s, then the piece checksums
                 done = [0]
 
                 def prog(n):
@@ -544,7 +576,12 @@ class Share:
                 sig = self._signature(files)
                 entries = [(rel, full, size, file_crc(full, self.crcs, prog), os.stat(full).st_mtime) for rel, size, full in files]
                 parts = zip_layout(entries)
-                self.layouts[rid] = {"sig": sig, "parts": parts, "size": layout_size(parts)}
+                size, seg = layout_size(parts), self.hash_seg
+                key = (sig, seg)
+                if key not in self.seg_cache:
+                    self.seg_cache = {k: v for k, v in list(self.seg_cache.items())[-50:]}
+                    self.seg_cache[key] = segment_hashes(parts, size, seg, prog)
+                self.layouts[rid] = {"sig": sig, "parts": parts, "size": size, "hashes": self.seg_cache[key], "seg": seg}
             except OSError as e:
                 self.log("you", f"could not prepare {r['title']} disc {r['disc']} for download: {e}")
             finally:
@@ -598,7 +635,7 @@ class Share:
             st = r["status"]
             if st == "approved" and (r.get("until") or 0) < now:
                 st = "expired"
-            e = {k: r[k] for k in ("id", "title", "disc", "copy", "created")}
+            e = {k: r[k] for k in ("id", "package", "title", "disc", "copy", "created")}
             e["status"] = st
             if st == "approved":
                 e["until"] = r["until"]
@@ -712,8 +749,11 @@ class GuestHandler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
 
     def _body(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > 8192:
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return None
+        if not 0 <= n <= 8192:
             return None
         try:
             return json.loads(self.rfile.read(n) or b"{}")
@@ -772,6 +812,25 @@ class GuestHandler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/dl/([0-9a-f]{16})", path)
         if m:
             return self._download(inv, m.group(1))
+        m = re.fullmatch(r"/api/direct/([0-9a-f]{16})", path)
+        if m:                                       # where this PC can be reached straight, for one approved disc
+            D = S.direct
+            with S.lock:
+                r = next((x for x in S.state["requests"] if x["id"] == m.group(1) and x["invite"] == inv["id"]), None)
+                if not D or not D.srv or not r or r["status"] != "approved":
+                    return self._send(404, {"error": "no direct path"})
+                if not r.get("direct"):
+                    r["direct"] = secrets.token_urlsafe(24)
+                    S._save()
+            return self._send(200, {"port": D.port, "fp": D.fp, "token": r["direct"], "candidates": D.candidates()})
+        m = re.fullmatch(r"/api/hashes/([0-9a-f]{16})", path)
+        if m:                                       # piece checksums of an approved, prepared disc ZIP
+            with S.lock:
+                r = next((x for x in S.state["requests"] if x["id"] == m.group(1) and x["invite"] == inv["id"]), None)
+            lay = r and r["status"] == "approved" and S.layout_for(r)
+            if not lay or not lay.get("hashes"):
+                return self._send(404, {"error": "not ready"})
+            return self._send(200, {"seg": lay["seg"], "size": lay["size"], "etag": layout_etag(lay), "sha256": lay["hashes"]})
         return self._send(404, {"error": "not found"})
 
     def do_POST(self):
@@ -796,10 +855,10 @@ class GuestHandler(BaseHTTPRequestHandler):
             return self._send(401, {"error": "sign in first"})
         if self.path == "/api/request":
             r, err = S.add_request(inv, str(d.get("package", "")), str(d.get("disc", "")), str(d.get("copy", "")), d.get("note"))
-            return self._send(200 if r else 409, {"ok": bool(r), "error": err})
+            return self._send(200 if r else 409, {"ok": bool(r), "error": err, "id": r["id"] if r else None})
         return self._send(404, {"error": "not found"})
 
-    def _download(self, inv, rid):
+    def _download(self, inv, rid, how="link"):
         """One ZIP per approved disc. Its bytes are fixed in advance (stored files, CRCs worked out when the
         owner approved), so the guest page can fetch it in segments with Range requests: Pause keeps the
         segments it has, Start goes on from there, also after a dropped connection or a closed browser.
@@ -827,6 +886,9 @@ class GuestHandler(BaseHTTPRequestHandler):
         rng = parse_range(self.headers.get("Range"), total)
         if rng is False:
             return self._send(416, {"error": "bad range"}, extra={"Content-Range": f"bytes */{total}"})
+        ir = self.headers.get("If-Range")
+        if rng and ir and ir.strip() != layout_etag(lay):     # their part is of an older copy: send the whole new one
+            rng = None
         a, b = rng if rng else (0, total - 1)
         filename = download_name(r)
         self.send_response(206 if rng else 200)
@@ -839,13 +901,13 @@ class GuestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {a}-{b}/{total}")
         self._security_headers()
         self.end_headers()
-        first, last = a == 0, b == total - 1
+        first, last = a == 0 and b > 0, b == total - 1          # (a one-byte probe of a direct path isn't a start)
         if first:
             with S.lock:
                 r["downloads"] = r.get("downloads", 0) + 1
                 S._save()
             S.log(inv["name"], f"started downloading {r['title']} disc {r['disc']} ({len(lay['sig'])} files, "
-                               f"{total} bytes{', in segments' if rng else ''})")
+                               f"{total} bytes{', in segments' if rng else ''}{', straight to their PC' if how == 'direct' else ''})")
         sent = 0
         try:
             for chunk in iter_range(lay["parts"], a, b):
@@ -861,6 +923,42 @@ class GuestHandler(BaseHTTPRequestHandler):
             if not rng:                              # a paused segment is normal; a dropped whole download is news
                 S.log(inv["name"], f"download stopped before the end: {r['title']} disc {r['disc']} ({sent} bytes)")
 
+
+
+class DirectHandler(GuestHandler):
+    """The direct (TLS, fixed port) server: approved disc ZIPs and their checksums only, for the holder of the
+    request's direct token (handed out over the Cloudflare link after sign-in). Nothing else is reachable."""
+
+    def _host_ok(self):
+        return True
+
+    def _ip(self):
+        return self.client_address[0]
+
+    def _request(self, rid):
+        tok = self.headers.get("X-CDAS-Direct") or ""
+        S = self.S
+        with S.lock:
+            r = next((x for x in S.state["requests"] if x["id"] == rid), None)
+        if not r or not r.get("direct") or not hmac.compare_digest(r["direct"], tok):
+            return None, None
+        inv = S.live_invite(r["invite"])
+        return (r, inv) if inv else (None, None)
+
+    def do_GET(self):
+        m = re.fullmatch(r"/(dl|api/hashes)/([0-9a-f]{16})", self.path.split("?")[0])
+        r, inv = self._request(m.group(2)) if m else (None, None)
+        if not r:
+            return self._send(403, {"error": "forbidden"})
+        if m.group(1) == "dl":
+            return self._download(inv, r["id"], how="direct")
+        lay = r["status"] == "approved" and self.S.layout_for(r)
+        if not lay or not lay.get("hashes"):
+            return self._send(404, {"error": "not ready"})
+        return self._send(200, {"seg": lay["seg"], "size": lay["size"], "etag": layout_etag(lay), "sha256": lay["hashes"]})
+
+    def do_POST(self):
+        return self._send(405, {"error": "not here"})
 
 GUEST_PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

@@ -101,8 +101,21 @@ if [ -n "$NEXT" ]; then
   python3 "$SRC/tools/fake_release_api.py" "$NEXT" 8899 &
   pkill -u tester -f '^python3 .*[s]tation_ui.py'; sleep 2
   check "the earlier copy has closed" sh -c "! pgrep -u tester -f '^python3 .*[s]tation_ui.py'"
+  $U sh -c "rm -f ~/.config/cd-archive-station/ui.port"      # the closed copy's file names a port nobody answers on
   $U sh -c "cd /tmp && CDAS_UPDATE_API=http://127.0.0.1:8899 PATH=/usr/local/bin:\$PATH timeout 120 cd-archive-station --no-window > /tmp/ui-upd.log 2>&1 &"
-  sleep 6
+  # wait until the new copy answers (a busy machine can take far longer than a few seconds to start Python)
+  $U python3 -c "
+import os, time, urllib.request
+f = os.path.expanduser('~/.config/cd-archive-station/ui.port')
+for i in range(90):
+    try:
+        port, tok = open(f).read().split()
+        urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/api/state?token={tok}', headers={'X-Token': tok}), timeout=5)
+        print(f'app answered after {i} s'); break
+    except Exception:
+        time.sleep(1)
+else:
+    print('app did not answer within 90 s'); print(open('/tmp/ui-upd.log').read()[-3000:])"
   check "the app sees the newer release and installs it" $U python3 -c "
 import json, os, time, urllib.request
 port, tok = open(os.path.expanduser('~/.config/cd-archive-station/ui.port')).read().split()
@@ -120,11 +133,17 @@ for i in range(30):
   NEXTV=$(basename "$NEXT" | sed -E 's/^cd-archive-station[_-]([0-9.]+)[_-].*/\1/')
   for i in $(seq 1 60); do [ "$(cat $APP/VERSION 2>/dev/null)" = "$NEXTV" ] && break; sleep 2; done
   check "the new version ($NEXTV) is installed" sh -c "test \"\$(cat $APP/VERSION)\" = '$NEXTV'"
-  sleep 8
   check "the app started again by itself, on the new version" $U python3 -c "
-import json, os, urllib.request
-port, tok = open(os.path.expanduser('~/.config/cd-archive-station/ui.port')).read().split()
-s = json.loads(urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/api/state?token={tok}', headers={'X-Token': tok}), timeout=20).read())
+import json, os, time, urllib.request
+for i in range(60):                                  # the updater starts the new version; give it time on a busy machine
+    try:
+        port, tok = open(os.path.expanduser('~/.config/cd-archive-station/ui.port')).read().split()
+        s = json.loads(urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/api/state?token={tok}', headers={'X-Token': tok}), timeout=10).read())
+        if s['version'] == open('$APP/VERSION').read().strip():
+            break
+    except Exception:
+        pass
+    time.sleep(2)
 print(s['version']); assert s['version'] == open('$APP/VERSION').read().strip()"
 fi
 

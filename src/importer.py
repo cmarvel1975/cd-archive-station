@@ -110,8 +110,11 @@ def _check_download(folder, stem, image_files, log):
             else:
                 want, _, name = line.partition(" ")
                 name, algo = name.lstrip(" *"), "md5"
-            p = os.path.join(folder, name.strip())
-            if not os.path.exists(p):
+            try:
+                p = imageconv._in_folder(folder, name.strip())       # names in a list never reach outside the download
+            except ValueError:
+                continue
+            if not os.path.isfile(p):
                 continue
             log(f"Checking {name} against the download's hash list")
             checked += 1
@@ -270,8 +273,20 @@ def do_import(path, original_root, title=None, package=None, disc=None, log=prin
         shutil.rmtree(unpack, ignore_errors=True)
 
 
+def csv_safe(v):
+    """Text that a spreadsheet would run as a formula (=, +, @, -word) is stored with a leading apostrophe."""
+    v = "" if v is None else str(v)
+    return "'" + v if v[:1] in ("=", "+", "@", "\t", "\r") or re.match(r"-[^\d\s]", v) else v
+
+
 def add_inventory_row(inv_path, fields, r, check=None):
     """One INVENTORY.csv row for an imported disc (replaces an earlier row for the same disc)."""
+    import hostos
+    with hostos.file_lock(inv_path):
+        return _add_inventory_row(inv_path, fields, r, check)
+
+
+def _add_inventory_row(inv_path, fields, r, check=None):
     rows = []
     if os.path.exists(inv_path):
         with open(inv_path, encoding="utf-8-sig", newline="") as f:
@@ -291,14 +306,14 @@ def add_inventory_row(inv_path, fields, r, check=None):
                 h.update(b)
         sha = h.hexdigest()
     row = {k: "" for k in fields}
-    row.update(software_package=r["package"], title=r["title"], disc_number=r["disc"], disc_kind="CD",
+    row.update(software_package=r["package"], title=csv_safe(r["title"]), disc_number=r["disc"], disc_kind="CD",
                image_filename=img, image_format="BIN/CUE" if img.endswith(".cue") else "ISO",
                image_size_bytes=sum(os.path.getsize(os.path.join(r["dest"], f)) for f in data),
                sha256=sha, imaging_date=time.strftime("%Y-%m-%d %H:%M:%S"), verification_status=status,
-               redump=r.get("redump", ""), read_engine="import",
-               notes=r.get("notes") or f"imported from {r['source']}", copies="original")
+               redump=csv_safe(r.get("redump", "")), read_engine="import",
+               notes=csv_safe(r.get("notes") or f"imported from {r['source']}"), copies="original")
     rows.append(row)
-    tmp = inv_path + ".tmp"
+    tmp = f"{inv_path}.{os.getpid()}.tmp"
     with open(tmp, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fields, extrasaction="ignore")
         w.writeheader()

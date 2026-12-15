@@ -16,6 +16,7 @@ import subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hostos
 import redump
+import iso9660
 import salvage
 import cooked
 
@@ -35,7 +36,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.8.0"
+APP_VERSION = "0.8.1"
 
 
 def library_root(c):
@@ -602,6 +603,42 @@ def write_hash_manifest(ddir, base, files, title):
     return hs
 
 
+def write_submission(ddir, base, title, r, hs, status, vi):
+    """<base>.submission.json: what a redump.info submission asks for (drive, offset, per-track hashes,
+    CUE, PVD block and volume dates, copy protection), so the dump can be added to or checked against
+    the database later without the disc."""
+    iso = os.path.join(ddir, base + ".iso")
+    vol = None
+    if os.path.exists(iso):
+        try:
+            with iso9660.Image(iso) as img:
+                vol = iso9660.volume_facts(img)
+        except Exception as e:
+            applog(f"{base}: volume facts not read ({e})", "WARN")
+    dv = r.get("drive", {})
+    cue = next((n for n in hs if n.lower().endswith(".cue")), "")
+    tracks = [{"name": n, **{k: h[k] for k in ("size", "crc32", "md5", "sha1")}}
+              for n, h in hs.items() if n.lower().endswith(".bin")]
+    cue_text = ""
+    if cue and os.path.exists(os.path.join(ddir, cue)):
+        cue_text = open(os.path.join(ddir, cue), encoding="utf-8", errors="replace").read()
+    prot = r.get("protection") or {}
+    out = {"common": {"title": title, "system": "IBM PC compatible", "media": "CD-ROM",
+                      "volume_label": vi.get("label", ""), "volume_serial": vi.get("serial", ""),
+                      "redump_match": r.get("redump_game", "")},
+           "dumping": {"program": f"CD Archive Station {APP_VERSION}", "date": now(),
+                       "drive": f"{dv.get('vendor', '')} {dv.get('product', '')}".strip(),
+                       "firmware": dv.get("firmware", ""), "read_offset": r.get("read_offset_samples"),
+                       "c2_pointers": bool(dv.get("c2_pointers")), "error_count": r.get("bad_sectors", 0)},
+           "tracks": tracks, "cue": {"name": cue, "text": cue_text},
+           "volume": vol or {}, "copy_protection": prot.get("name", ""),
+           "copy_protection_physical": bool(prot.get("dpm")), "status": status}
+    path = os.path.join(ddir, base + ".submission.json")
+    with open(path, "w", encoding="utf-8") as fo:
+        json.dump(out, fo, indent=1)
+    return path
+
+
 def make_zip(zip_path, files):
     import zipfile
     with zipfile.ZipFile(zip_path, "x", zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as z:
@@ -883,6 +920,10 @@ def cmd_standard(a):
         notes.append(a.notes)
     with open(os.path.join(ddir, "standard_read.json"), "w", encoding="utf-8") as fo:
         json.dump({k: v for k, v in r.items() if k != "files"}, fo, indent=1)
+    try:
+        write_submission(ddir, base, a.title, r, hs, status, vi)
+    except Exception as e:
+        applog(f"{base}: submission file not written ({e})", "WARN")
     row = {k: "" for k in FIELDS}
     row.update({"software_package": pkg, "title": a.title, "disc_number": a.disc, "disc_kind": a.kind,
                 "volume_label": vi["label"], "volume_serial": vi["serial"], "drive_letter": DRIVE,
@@ -941,7 +982,8 @@ def write_read_report(ddir, base, title, r, imp, status, verdict):
     L += [f"| Drive | {dv.get('vendor', '')} {dv.get('product', '')} (firmware {dv.get('firmware', '')}) |",
           f"| C2 error pointers | {'yes' if dv.get('c2_pointers') else 'no'} |",
           f"| Tracks | {len([t for t in r['toc'] if t['n'] != 0xAA])} ({'data + music' if len(r['tracks']) > 1 else 'data only'}) |",
-          f"| Sectors | {r.get('capacity', 0):,} |", f"| Read plan | {r.get('plan')} |", f"| Time | {int(r.get('seconds', 0)) // 60} min {int(r.get('seconds', 0)) % 60} s |"]
+          f"| Sectors | {r.get('capacity', 0):,} |", f"| Read plan | {r.get('plan')} |",
+          *([f"| Volume made | {r['volume']['created']} |"] if r.get("volume", {}).get("created") else []), f"| Time | {int(r.get('seconds', 0)) // 60} min {int(r.get('seconds', 0)) % 60} s |"]
     t1 = r["tracks"][0]
     L += ["", "## Data track", "", f"- Sectors proven: **{t1['proven']:,} of {t1['sectors']:,}**",
           f"- Repaired and proven: **{t1['recovered']}**", f"- Not proven: **{t1['bad_count']}**",
@@ -976,6 +1018,10 @@ def write_read_report(ddir, base, title, r, imp, status, verdict):
         if "SecuROM" in p["name"]:
             L.append("- SecuROM marks discs in ways a BIN/CUE copy cannot hold (subchannel and physical position "
                      "checks): the data is preserved, the physical protection layout is not captured.")
+        if "StarForce" in p["name"]:
+            L.append("- StarForce measures where sectors physically sit on the pressed disc. The image keeps every "
+                     "byte, but that layout cannot be stored in a BIN/CUE: the game's own disc check will not accept "
+                     "a burned or mounted copy. The data itself is preserved.")
         if "LaserLock" in p["name"]:
             L.append("- LaserLock: check the disc for a physical ring; that mark cannot be captured in an image.")
     for t in r["tracks"][1:]:
@@ -1075,6 +1121,11 @@ def cmd_deep(a):
     per = r.get("redump_tracks") or []
     with open(os.path.join(ddir, "read_result.json"), "w", encoding="utf-8") as fo:
         json.dump({**{k: v for k, v in r.items() if k != "files"}, "impact": imp, "status": status, "verdict": verdict}, fo, indent=1, default=str)
+    try:
+        sub = write_submission(ddir, base, a.title, r, hs, status, vi)
+        r["volume"] = json.load(open(sub, encoding="utf-8")).get("volume") or {}
+    except Exception as e:
+        applog(f"{base}: submission file not written ({e})", "WARN")
     write_read_report(ddir, base, a.title, r, imp, status, verdict)
     real = [f for f in imp.get("files", []) if not f["path"].endswith("\\")]
     row = {k: "" for k in FIELDS}
@@ -1574,13 +1625,16 @@ def append_inventory(row):
     """One row per disc: a new attempt replaces the earlier row (attempt history stays in imaging.log / SESSION_LOG.md)."""
     if row.get("verification_status") != "FAILED":
         remember_disc(row.get("volume_label"), row.get("volume_serial"), row.get("title"), row.get("software_package"))
-    rs = [r for r in rows() if not (r["software_package"] == row["software_package"]
-                                     and str(r["disc_number"]) == str(row["disc_number"]))]
-    rs.append(row)
-    with open(INV, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, FIELDS, extrasaction="ignore")
-        w.writeheader()
-        w.writerows(rs)
+    with hostos.file_lock(INV):                        # the app may be filing a download at the same moment
+        rs = [r for r in rows() if not (r["software_package"] == row["software_package"]
+                                         and str(r["disc_number"]) == str(row["disc_number"]))]
+        rs.append(row)
+        tmp = f"{INV}.{os.getpid()}.tmp"
+        with open(tmp, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, FIELDS, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rs)
+        os.replace(tmp, INV)
 
 
 def rows():

@@ -65,6 +65,35 @@ def pvd(img):
     return None
 
 
+def _date(b):
+    """ISO 9660 dec-datetime (17 bytes: YYYYMMDDHHMMSScc + GMT offset) as 'YYYY-MM-DD HH:MM:SS', '' if unset."""
+    t = b[:14].decode("ascii", "replace")
+    if not t.isdigit() or t.strip("0") == "":
+        return ""
+    return f"{t[0:4]}-{t[4:6]}-{t[6:8]} {t[8:10]}:{t[10:12]}:{t[12:14]}"
+
+
+def volume_facts(img):
+    """The volume's own dates plus the 0x320-0x37F block of the PVD that redump.info entries show
+    (it holds the dates, so two pressings of the same game can be told apart)."""
+    for lba in range(16, 32):
+        d = img.sector(lba)
+        if d[1:6] != b"CD001" or d[0] == 255:
+            return None
+        if d[0] == 1:
+            rows = []
+            for off in range(0x320, 0x380, 16):
+                row = d[off:off + 16]
+                hx = " ".join(f"{c:02X}" for c in row[:8]) + "  " + " ".join(f"{c:02X}" for c in row[8:])
+                txt = "".join(chr(c) if 32 <= c < 127 else "." for c in row)
+                rows.append(f"{off:04X} : {hx}   {txt}")
+            return {"volume_id": d[40:72].decode("ascii", "replace").strip(),
+                    "created": _date(d[813:830]), "modified": _date(d[830:847]),
+                    "expires": _date(d[847:864]), "effective": _date(d[864:881]),
+                    "pvd_hex": "\n".join(rows)}
+    return None
+
+
 def _records(data):
     o = 0
     while o < len(data):
