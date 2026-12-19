@@ -20,6 +20,13 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 - **The two passes are compared sector by sector.** Before, a sector unreadable in only one pass made the whole track "passes DIFFER". Now only sectors that both passes read, with different bytes, count, and they are listed.
 - **Standard reads say what the damage touches**, like deep read: "none of them belong to a file or folder: installing and playing are not affected", or which files are hit.
 - **The mount test no longer leaves the ISO mounted.** On a slow disc, listing the files took longer than the 45-second limit; PowerShell was stopped before it dismounted the image, which then locked the game's folder (moving the disc failed with "Access is denied"). It now has 15 minutes and always dismounts.
+- Finishing a game that was just renamed or moved stops with "there is no game named ... in the library" instead of a traceback.
+
+### Added
+- **Disc images stored on a disc are checked too.** A burned CD that holds one file, such as `FLT-DS1.iso`, used to be reported only as "1 file damaged: FLT-DS1.ISO". Now every `.iso` on the disc is opened like a disc of its own:
+  - damage is traced to the image's own files (for example `\DSIEGE\RESOUR_1\OBJECT_1.DSR`)
+  - when a redump.org entry has a single data track of the image's size, the raw track is rebuilt from the image and its SHA-1 compared, so a burned copy can be proven an exact copy of the original disc (Dungeon Siege (USA) Disc 1, for example)
+  - the read report gets a "Disc images on this disc" section, after a deep read, a standard read and "Read damaged parts again"
 
 > [!NOTE]
 > Deep read itself still reads only one-data-track discs; other layouts use standard reads (two passes, redump.org check).

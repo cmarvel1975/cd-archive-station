@@ -931,6 +931,7 @@ def cmd_standard(a):
         except Exception as e:                   # noqa: BLE001  the verdict then says nothing about files
             imp = {"files": [], "outside": len(bad), "error": str(e)}
     r["impact"] = imp
+    r["nested"], r["nested_notes"] = nested_check(base, iso, bad)
     stage(base, "Mount test: comparing the ISO's files with the disc")
     mt = mount_test(iso) if iso else {"ok": True, "summary": "no data track"}
     mt_ok = mt["ok"] or "could not run" in mt["summary"]
@@ -944,7 +945,7 @@ def cmd_standard(a):
         verdict = _verdict({"bad_sectors": len(bad), "tracks": r["tracks"]}, imp)
         r["verdict"] = verdict
     rec = sum(t.get("recovered", 0) for t in r["tracks"])
-    notes = ([verdict] if verdict else []) + ([f"{rec} sector(s) unreadable in one pass were read in another and kept"] if rec else []) + ["drive cannot do raw/scrambled reads: imaged with standard reads; raw Mode 1 sectors rebuilt "
+    notes = ([verdict] if verdict else []) + r["nested_notes"] + ([f"{rec} sector(s) unreadable in one pass were read in another and kept"] if rec else []) + ["drive cannot do raw/scrambled reads: imaged with standard reads; raw Mode 1 sectors rebuilt "
              "(sync/header/EDC/ECC) and audio read as one stream",
              "; ".join(f"{t['n'] if isinstance(t['n'], str) else 'data track %02d' % t['n']}: " + ("first read proven exact by redump.org (second pass skipped)" if t.get("proven_by_redump")
                        else f"read {t.get('passes_read', 2)}x, " + ("passes identical" if t["passes_agree"] else f"passes DIFFER in {t.get('differ_count', '?')} sector(s)")) for t in r["tracks"]),
@@ -1022,6 +1023,7 @@ def cmd_refine(a):
     except OSError:
         pass
     deepread.LOG = os.path.join(ddir, "read_log.jsonl")
+    old_nn = set(res.get("nested_notes") or [])
     try:
         r, got = deepread.refine(DRIVE, ddir, base, res, progress=lambda m: stage(base, m), find_games=find_games,
                                  plan=a.plan, budget_min=a.budget)
@@ -1038,6 +1040,7 @@ def cmd_refine(a):
         imp = iso9660.impact(files[1], bad) if bad else {"files": [], "outside": 0}
     except Exception as e:
         imp = {"files": [], "outside": len(bad), "error": str(e)}
+    r["nested"], r["nested_notes"] = nested_check(base, iso, bad)
     mt = mount_test(iso) if os.path.exists(iso) else {"ok": True, "summary": "no data track"}
     r["mount_test"] = mt["summary"]
     mt_ok = mt["ok"] or "could not run" in mt["summary"]
@@ -1067,7 +1070,10 @@ def cmd_refine(a):
                     "sha256": hs[os.path.basename(iso)]["sha256"] if os.path.exists(iso) else old.get("sha256", ""),
                     "redump": (f"{r['redump_game']}: {sum(per)}/{len(per)} tracks" if r.get("redump_game") else old.get("redump", "")),
                     "notes": "; ".join([verdict, f"second try: {len(got)} of {len(todo)} damaged sector(s) came back"]
-                                       + [x for x in str(old.get("notes", "")).split("; ")[1:] if x][:6]),
+                                       + r.get("nested_notes", [])
+                                       + [x for x in str(old.get("notes", "")).split("; ")[1:]
+                                          if x and not x.startswith("second try:") and x not in old_nn
+                                          and x not in r.get("nested_notes", [])][:6]),
                     "impact": ("none" if not bad else f"{len(real)} file(s)" if real else "outside files")})
         append_inventory(row)
         update_pkg_md(pkg, old.get("title") or pkg)
@@ -1084,6 +1090,24 @@ def _protected_verdict(p):
             f"{p['unreadable'] + p['not_read']:,} sector(s) in its protection area are unreadable on purpose and are "
             "kept as blanks, so this copy will not match redump.org bit for bit. Installing from the image works; "
             "the game's own disc check may still ask for the original disc.")
+
+
+def nested_check(base, iso, bad):
+    """Disc images stored on the disc (a burned CD holding GAME.ISO): which of their files the damage hits, and
+    whether they are exact copies of a redump.org disc. Returns (items, sentences)."""
+    import nested
+    if not iso or not os.path.exists(iso):
+        return [], []
+
+    def fg(sizes):
+        g = redump.load()[0]
+        return [(c, g[c]) for c in redump.candidates(sizes)]
+    try:
+        items = nested.check(iso, bad, fg, progress=lambda m: stage(base, m))
+    except Exception as e:                       # noqa: BLE001  an odd image on the disc must not lose the read
+        applog(f"{base}: disc images on the disc not checked ({e!r})", "WARN")
+        return [], []
+    return items, nested.notes(items)
 
 
 def _verdict(r, imp):
@@ -1174,6 +1198,8 @@ def write_read_report(ddir, base, title, r, imp, status, verdict):
                      "pressing redump.org does not have yet.")
     else:
         L.append("- No redump.org entry has this track layout.")
+    if r.get("nested_notes"):
+        L += ["", "## Disc images on this disc", ""] + [f"- {n}" for n in r["nested_notes"]]
     if r.get("notes"):
         L += ["", "## Notes", ""] + [f"- {n}" for n in r["notes"]]
     L += ["", "Every step is in `read_log.jsonl`."]
@@ -1243,6 +1269,7 @@ def cmd_deep(a):
         imp = iso9660.impact(bin1, bad) if bad else {"files": [], "outside": 0}
     except Exception as e:
         imp = {"files": [], "outside": len(bad), "error": str(e)}
+    r["nested"], r["nested_notes"] = nested_check(base, iso, bad)
     stage(base, "Mount test: comparing the ISO's files with the disc")
     mt = mount_test(iso) if iso else {"ok": True, "summary": "no data track"}
     r["mount_test"] = mt["summary"]
@@ -1256,7 +1283,7 @@ def cmd_deep(a):
         status = "COMPLETED_WITH_ERRORS"
     verdict = _verdict(r, imp)
     rec = sum(t.get("recovered", 0) for t in r["tracks"])
-    notes = [verdict, mt["summary"]] + r.get("notes", []) + ([a.notes] if a.notes else [])
+    notes = [verdict] + r["nested_notes"] + [mt["summary"]] + r.get("notes", []) + ([a.notes] if a.notes else [])
     per = r.get("redump_tracks") or []
     with open(os.path.join(ddir, "read_result.json"), "w", encoding="utf-8") as fo:
         json.dump({**{k: v for k, v in r.items() if k != "files"}, "impact": imp, "status": status, "verdict": verdict}, fo, indent=1, default=str)

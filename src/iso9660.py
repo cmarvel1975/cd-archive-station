@@ -44,6 +44,35 @@ class Image:
         return bytes(out[:size])
 
 
+class SubImage:
+    """A disc image stored as a file inside another image (a burned CD holding GAME.ISO): the same sector
+    interface as Image, over the file's extent. Only plain 2048-byte images (.iso) are read this way."""
+
+    def __init__(self, outer, first_lba, count):
+        self.outer, self.first, self.count = outer, first_lba, count
+        self.raw, self.unit = False, 2048
+
+    def close(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        pass
+
+    def sector(self, lba):
+        if not 0 <= lba < self.count:
+            return bytes(2048)
+        return self.outer.sector(self.first + lba)
+
+    def read(self, lba, size):
+        out = bytearray()
+        for i in range((size + 2047) // 2048):
+            out += self.sector(lba + i)
+        return bytes(out[:size])
+
+
 def _both(b, o, n):
     return int.from_bytes(b[o:o + n], "little")
 
