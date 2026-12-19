@@ -301,11 +301,11 @@ def choose_title(known, redump_names, program, label):
     return strip_disc_suffix((label or "").replace("_", " ")).title(), "CD label"
 
 
-_DISC_SUFFIX = re.compile(r"[ _-]*\(?(?<![A-Za-z])(?:dis[ck]|cd)[ _-]?\d+\)?$", re.I)
+_DISC_SUFFIX = re.compile(r"[ _-]*\(?(?:(?<![A-Za-z])(?:dis[ck]|cd)[ _-]?|(?<=[A-Za-z]{3})d)\d+\)?$", re.I)
 
 
 def strip_disc_suffix(text):
-    """'Games Disk 3' -> 'Games': a CD label that only says which disc it is must not name its own game, or every
+    """'Games Disk 3' -> 'Games', 'dungeon seiged2' -> 'dungeon seige' (a burner's "d2"): a CD label that only says which disc it is must not name its own game, or every
     disc of a set lands in a game of its own (Games Disk 1, 2 and 3 came up as three games)."""
     t = (text or "").strip()
     return _DISC_SUFFIX.sub("", t).strip(" _-") or t
@@ -334,7 +334,30 @@ def tidy_title(t):
 
 
 def _label_stem(label):
-    return re.sub(r"[ _-]*(?:DIS[CK]|CD)[ _-]?\d+$", "", label or "", flags=re.I).strip(" _-").lower()
+    return strip_disc_suffix(label or "").strip(" _-").lower()
+
+
+def label_disc_number(label):
+    """Disc number a CD label gives: 'GAME_CD2', 'Disc 3', 'dungeon seiged2' (a burner's d2)."""
+    m = (re.search(r"(?:DIS[CK]|CD)[ _-]?(\d{1,2})\b", label or "", re.I)
+         or re.search(r"(?<=[A-Za-z]{3})d(\d{1,2})$", (label or "").strip(), re.I))
+    return int(m.group(1)) if m else None
+
+
+def images_on_disc(top):
+    """Disc images stored as files on the disc ('FLT-DS2.iso (646692864)' in the top-level listing): their
+    redump.org twins by size (one data track of the same length). Returns [(file, sectors, [names])]."""
+    out = []
+    for e in top:
+        m = re.fullmatch(r"(.+\.iso) \((\d+)\)", e, re.I)
+        if m and int(m.group(2)) % 2048 == 0:
+            n = int(m.group(2)) // 2048
+            try:
+                names = redump.candidates([n * 2352])
+            except Exception:
+                names = []
+            out.append((m.group(1), n, names))
+    return out
 
 
 def pick_package(sug, label, rs):
@@ -433,6 +456,11 @@ def cmd_inspect(a):
         by_size = redump.by_layout(*lay) if lay else []
     except Exception:
         by_size = []
+    nested_imgs = images_on_disc(top) if len(top) <= 4 else []
+    if nested_imgs and not by_size:
+        # a burned CD holding GAME.ISO: the image is the disc that counts; look it up by its own size
+        by_size = sorted({g for _, _, names in nested_imgs for g in names})
+        lay = (1, 1)
     if by_size and lay:
         evidence = [vi["label"]] + top + list(docs) + list(docs.values()) + ver.splitlines() + [os.path.basename(x) for x in exes]
         kept = plausible_by_size(by_size, lay[1], evidence)
@@ -446,7 +474,10 @@ def cmd_inspect(a):
     if sug != title0:
         source = "game already in the library"
     existing = [int(r["disc_number"]) for r in rows() if r["software_package"] == pkg and r["verification_status"] != "FAILED"]
-    m = re.search(r"(?:DISC|CD)[ _-]?(\d)", vi["label"], re.I)
+    hint = label_disc_number(vi["label"])
+    if hint is None and by_size:
+        nums = {int(x) for g in by_size for x in re.findall(r"\(Dis[ck]o? (\d+)\)", g)}
+        hint = nums.pop() if len(nums) == 1 else None
     try:
         words = [w for w in re.findall(r"[a-z0-9]+", sug.lower()) if len(w) > 2] or [sug.lower()]
         red = [g for g in redump.load()[0] if all(w in g.lower() for w in words)][:8]
@@ -455,7 +486,8 @@ def cmd_inspect(a):
     red = by_size[:4] + [g for g in red if g not in by_size]
     print(json.dumps({"suggested_title": sug, "suggested_package": pkg, "title_source": source, "partial": partial,
                       "redump_candidates": red[:8],
-                      "label_disc_hint": int(m.group(1)) if m else None,
+                      "label_disc_hint": hint,
+                      "disc_images": [{"file": f, "sectors": n, "redump": names[:6]} for f, n, names in nested_imgs],
                       "next_disc": (max(existing) + 1) if existing else 1,
                       "volume": vi, "top_level": top, "file_count": total_files,
                       "content_bytes": total_bytes, "exe_versioninfo": ver.splitlines(),

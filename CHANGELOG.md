@@ -28,6 +28,8 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 - **Disc images stored on a disc are checked too.** A burned CD that holds one file, such as `FLT-DS1.iso`, used to be reported only as "1 file damaged: FLT-DS1.ISO". Now every `.iso` on the disc is opened like a disc of its own:
   - damage is traced to the image's own files (for example `\DSIEGE\RESOUR_1\OBJECT_1.DSR`)
   - when a redump.org entry has a single data track of the image's size, the raw track is rebuilt from the image and its SHA-1 compared, so a burned copy can be proven an exact copy of the original disc (Dungeon Siege (USA) Disc 1, for example)
+  - Identify looks the image up by its size, so a burned "dungeon seiged2" CD holding FLT-DS2.iso is suggested as **Dungeon Siege**, disc 2, from redump.org instead of "Dungeon Seiged2"
+- A burner's disc number glued to the label ("dungeon seige**d2**") is read as disc 2, so both discs of a set go into one game.
   - the read report gets a "Disc images on this disc" section, after a deep read, a standard read and "Read damaged parts again"
 
 > [!NOTE]
