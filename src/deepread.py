@@ -204,6 +204,8 @@ PLANS = {
     "max": [(None, 6), (16, 6), (8, 8), (4, 10), (2, 12), (1, 20)],
 }
 
+FEW_LEFT = 64     # this many damaged sectors or fewer: every repair round runs, even after empty ones
+
 MAP_FILE = None
 LOG = None
 
@@ -1122,7 +1124,9 @@ class DataReader:
                          f"{j + 1} of {len(todo)}, {fixed} repaired this round")
             log("round_done", round=rnd, fixed=fixed, left=len(todo) - fixed, gave_up=len(gave_up))
             idle_rounds = idle_rounds + 1 if not fixed else 0
-            if idle_rounds >= 2 and rnd < len(self.plan):
+            # two empty rounds end the repair only when many sectors are left: a handful costs seconds per round,
+            # and the slow speeds still to come are the ones most likely to bring a marginal sector back
+            if idle_rounds >= 2 and rnd < len(self.plan) and len(todo) - fixed > FEW_LEFT:
                 self.notes.append(f"repair rounds stopped after round {rnd}: the last two rounds brought nothing back")
                 log("rounds_stopped_no_yield", round=rnd)
                 break

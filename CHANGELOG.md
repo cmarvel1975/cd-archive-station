@@ -22,6 +22,8 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 - **The mount test no longer leaves the ISO mounted.** On a slow disc, listing the files took longer than the 45-second limit; PowerShell was stopped before it dismounted the image, which then locked the game's folder (moving the disc failed with "Access is denied"). It now has 15 minutes and always dismounts.
 - Finishing a game that was just renamed or moved stops with "there is no game named ... in the library" instead of a traceback.
 
+- **"Read damaged parts again" with a few sectors left now tries every speed.** Two repair rounds that brought nothing back ended the repair, even with one sector left and the slow speeds (4x, 2x, 1x) still to come, which are the ones most likely to read a marginal burn. With 64 damaged sectors or fewer every round now runs; the early stop stays for big damaged areas.
+
 ### Added
 - **Disc images stored on a disc are checked too.** A burned CD that holds one file, such as `FLT-DS1.iso`, used to be reported only as "1 file damaged: FLT-DS1.ISO". Now every `.iso` on the disc is opened like a disc of its own:
   - damage is traced to the image's own files (for example `\DSIEGE\RESOUR_1\OBJECT_1.DSR`)
