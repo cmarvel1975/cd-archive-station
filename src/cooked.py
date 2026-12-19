@@ -170,44 +170,164 @@ def iso_length(f, track_len):
     return n if 0 < n <= track_len else track_len
 
 
-MARGIN = 12   # extra sectors read around the audio area so any drive read offset can be corrected
+MARGIN = 12   # extra sectors read around each run of audio tracks so any drive read offset can be corrected
+SESSION_GAP_FIRST = 11400   # lead-out of session 1 (6,750) + lead-in of session 2 (4,500) + pre-gap (150)
+SESSION_GAP_LATER = 6900    # lead-out of a later session (2,250) + lead-in (4,500) + pre-gap (150)
 
 
-def _twice(reader, start, count, unit, chunk, out_path, progress, label, passes):
-    res = []
-    for p in range(passes):
-        res.append(_pass(reader, start, count, unit, chunk, out_path if p == 0 else None,
-                         progress, f"{label}, pass {p + 1} of {passes}"))
-    bad = sorted(set(b for _, bb in res for b in bb))
-    return all(h == res[0][0] for h, _ in res), bad, [h for h, _ in res]
+class UnsupportedDisc(RuntimeError):
+    """A disc this imager cannot lay out; the message says why in plain words."""
 
 
-def image(drive, ddir, base, progress=None, passes=2, find_game=None):
-    """Image the disc with standard reads. Produces, in ddir:
-    <base>.iso                    the data track as a normal ISO (mountable)
-    <base> (Track NN).bin + .cue  a raw 2352-byte BIN/CUE set rebuilt redump-style: Mode 1 sectors are
-                                  regenerated from the data (sync, header, EDC, ECC) and the audio is
-                                  read as one stream and offset-corrected against redump.org when the
-                                  disc is in its database
+class _Io:
+    """The reads the imager needs, on the real drive. Tests hand image() an object with the same methods."""
+
+    def __init__(self, drive):
+        self.drive = drive
+        self.f = None
+        self.audio_h = None
+        self.scsi = None
+        self.scsi_failed = False
+
+    def toc(self):
+        return read_toc(self.drive)
+
+    def _d(self):
+        if self.scsi is None and not self.scsi_failed:
+            try:
+                import scsi
+                self.scsi = scsi.Drive(self.drive)
+            except Exception:
+                self.scsi_failed = True
+        return self.scsi
+
+    def sessions(self):
+        """(sessions, first track number of the last session)"""
+        d = self._d()
+        return d.last_session() if d else (1, 1)
+
+    def data_mode(self, lba):
+        """1 or 2 from the raw header of one sector, None when the drive will not give a raw sector."""
+        d = self._d()
+        if not d:
+            return None
+        try:
+            raw = d.read_cd(lba, 1, c2=False)[0][0]
+        except Exception:
+            return None
+        if raw[:12] != b"\x00" + b"\xff" * 10 + b"\x00":
+            return None
+        return raw[15] & 3 or None
+
+    def cooked(self, lba, n):
+        if self.f is None:
+            self.f = open("\\\\.\\" + self.drive.rstrip("\\") if _k32 is not None else self.drive, "rb", buffering=0)
+        return _read_data(self.f, lba, n)
+
+    def raw_data(self, lba, n):
+        d = self._d()
+        if not d:
+            raise OSError("raw reads not available")
+        return b"".join(r for r, _ in d.read_cd(lba, n, c2=False))
+
+    def audio(self, lba, n):
+        if self.audio_h is None:
+            self.audio_h = _open(self.drive) if _k32 is not None else _LinuxAudio(self.drive)
+        if _k32 is not None:
+            return _read_audio(self.audio_h, lba, n)
+        return self.audio_h.read(lba, n)
+
+    def close(self):
+        if self.f:
+            self.f.close()
+        if self.audio_h is not None:
+            self.audio_h.close() if _k32 is None else _k32.CloseHandle(self.audio_h)
+        if self.scsi:
+            self.scsi.close()
+        self.f = self.audio_h = self.scsi = None
+
+
+def plan_layout(toc, sessions=1, last_session_track=1, modes=None):
+    """Where each track file starts and ends, redump-style. Returns [{n, data, start, end, pregap, session}].
+
+    * a track whose type differs from the one before (data -> audio, audio -> data, Mode 1 -> Mode 2) owns
+      its 2-second pre-gap: the file starts 150 sectors before INDEX 01 (CUE: INDEX 00 at 00:00, INDEX 01 at 00:02)
+    * a track of the same type as the one before starts at its TOC address
+    * the first track of a second session starts at its TOC address; the session gap before it (lead-out,
+      lead-in, pre-gap) cannot be read and belongs to no file
+    modes: {track number: 1 or 2} for data tracks (Mode 1 when not given)"""
+    modes = modes or {}
+    kind = lambda t: modes.get(t["n"], 1) if t["data"] else 0
+    tr = [t for t in toc if t["n"] != 0xAA]
+    if not tr:
+        raise UnsupportedDisc("the disc has no tracks (blank or unreadable table of contents)")
+    leadout = next(t for t in toc if t["n"] == 0xAA)["lba"]
+    if sessions > 2:
+        raise UnsupportedDisc(f"the disc has {sessions} sessions; standard reads handle one or two sessions")
+    out = []
+    for i, t in enumerate(tr):
+        new_session = sessions == 2 and t["n"] == last_session_track and i > 0
+        pregap = 150 if (i > 0 and not new_session and kind(t) != kind(tr[i - 1])) else 0
+        out.append({"n": t["n"], "data": t["data"], "start": t["lba"] - pregap, "pregap": pregap,
+                    "session": 2 if (sessions == 2 and t["n"] >= last_session_track) else 1,
+                    "new_session": new_session, "mode": modes.get(t["n"], 1) if t["data"] else None})
+    if out[0]["start"] < 0:
+        out[0]["start"] = 0
+    for i, t in enumerate(out):
+        if i + 1 < len(out):
+            nxt = out[i + 1]
+            t["end"] = nxt["start"] - SESSION_GAP_FIRST if nxt["new_session"] else nxt["start"]
+        else:
+            t["end"] = leadout
+        if t["end"] <= t["start"]:
+            raise UnsupportedDisc(f"track {t['n']:02d} has no room on the disc (table of contents does not add up)")
+    return out
+
+
+def _cue_time(sectors):
+    return f"{sectors // 4500:02d}:{sectors // 75 % 60:02d}:{sectors % 75:02d}"
+
+
+def image(drive, ddir, base, progress=None, passes=2, find_game=None, io=None):
+    """Image the disc with standard reads. Any track layout of one or two sessions: data first or audio
+    first, one or several data tracks, music anywhere. Produces, in ddir:
+    <base> (Track NN).bin + .cue  a raw 2352-byte BIN/CUE set, redump-style: Mode 1 sectors are rebuilt from
+                                  their user data (sync, header, EDC, ECC), Mode 2 data tracks are read raw,
+                                  each run of music tracks is read as one stream and offset-corrected against
+                                  redump.org when the disc is in its database
+    <base>.iso                    the file system as a normal ISO, when the disc starts with a data track
     find_game(sizes) -> (game, [(file, size, crc, sha1)]) or None, to look the disc up in redump.org."""
     import zlib
     import rawgen
-    toc = read_toc(drive)
-    tr = [t for t in toc if t["n"] != 0xAA]
-    leadout = next(t for t in toc if t["n"] == 0xAA)["lba"]
-    if not tr[0]["data"] or any(t["data"] for t in tr[1:]):
-        raise RuntimeError("only discs with one data track first (plain data or mixed mode) are supported here")
-    dev = "\\\\.\\" + drive.rstrip("\\") if _k32 is not None else drive
-    res = {"toc": toc, "files": [], "tracks": [], "bad_sectors": 0, "mismatch": []}
-    # redump layout: track 1 ends where track 2's 2-second pre-gap starts; later tracks start at INDEX 00
-    starts = [0] + [t["lba"] - (150 if i == 1 else 0) for i, t in enumerate(tr) if i > 0] + [leadout]
-    sizes = [(starts[i + 1] - starts[i]) * RAW for i in range(len(tr))]
-    names = [f"{base} (Track {t['n']:02d}).bin" for t in tr]
-    # redump.org lookup first (the TOC gives every track size): an exact match proves a read is perfect,
-    # so the second read pass can be skipped for that part of the disc
+    own = io is None
+    io = io or _Io(drive)
+    try:
+        return _image(io, ddir, base, progress, passes, find_game, zlib, rawgen)
+    finally:
+        if own:
+            io.close()
+
+
+def _image(io, ddir, base, progress, passes, find_game, zlib, rawgen):
+    say = progress or (lambda m: None)
+    toc = io.toc()
+    nses, last_first = (1, 1)
+    if sum(1 for t in toc if t["n"] != 0xAA) > 1:
+        nses, last_first = io.sessions()
+    modes = {t["n"]: io.data_mode(t["lba"]) or 1 for t in toc if t["n"] != 0xAA and t["data"]}
+    lay = plan_layout(toc, nses, last_first, modes)
+    res = {"toc": toc, "files": [], "tracks": [], "bad_sectors": 0, "mismatch": [], "notes": [],
+           "sessions": nses, "layout": [{k: t[k] for k in ("n", "data", "start", "end", "pregap")} for t in lay]}
+    if nses == 2:
+        res["notes"].append(f"disc has 2 sessions (the second starts at track {last_first:02d}); "
+                            "the gap between them holds no data and is not part of the image")
+    names = [f"{base} (Track {t['n']:02d}).bin" for t in lay]
+    sizes = [(t["end"] - t["start"]) * RAW for t in lay]
     game = find_game(sizes) if find_game else None
     res["redump_game"] = game[0] if game else None
-    say = progress or (lambda m: None)
+    roms = game[1] if game else None
+    ndata = sum(1 for t in lay if t["data"])
+    gap_bad = []
 
     def sha1_file(p):
         h = hashlib.sha1()
@@ -216,141 +336,198 @@ def image(drive, ddir, base, progress=None, passes=2, find_game=None):
                 h.update(b)
         return h.hexdigest()
 
-    # 1. data track, cooked
-    data_count = starts[1] if len(tr) > 1 else leadout
-    tmp = os.path.join(ddir, base + ".track01.2048")
-    bin1 = os.path.join(ddir, names[0])
-    built = False
-    with open(dev, "rb", buffering=0) as f:
-        isolen = iso_length(f, data_count)
-        reader = lambda lba, n: _read_data(f, lba, n)
-        h1, bad1 = _pass(reader, 0, data_count, SECTOR, DATA_CHUNK, tmp, progress, f"Data track, pass 1 of {passes}")
+    def split_bad(t, bad):
+        """Unreadable sectors in a data track's pre-gap carry no data: listed, not counted as damage."""
+        g = [b for b in bad if b < t["start"] + t["pregap"]]
+        gap_bad.extend(g)
+        return [b for b in bad if b >= t["start"] + t["pregap"]]
+
+    # 1. data tracks
+    user = {}       # track index -> file of 2048-byte user data (for the ISO)
+    modes = {}
+    di = 0
+    for k, t in enumerate(lay):
+        if not t["data"]:
+            continue
+        di += 1
+        tag = "Data track" if ndata == 1 else f"Data track {t['n']:02d}"
+        count = t["end"] - t["start"]
+        mode = t["mode"]
+        modes[k] = mode
+        out = os.path.join(ddir, names[k])
+        tmp = os.path.join(ddir, f"{base}.track{t['n']:02d}.2048")
+        user[k] = tmp
+        if mode == 2:
+            reader, unit, chunk = io.raw_data, RAW, AUDIO_CHUNK
+            h1, bad1 = _pass(reader, t["start"], count, unit, chunk, out, progress, f"{tag} (Mode 2), pass 1 of {passes}")
+            with open(out, "rb") as fi, open(tmp, "xb") as fo:
+                for blob in iter(lambda: fi.read(RAW * 512), b""):
+                    fo.write(b"".join(blob[o + 24:o + 24 + SECTOR] for o in range(0, len(blob), RAW)))
+        else:
+            reader, unit, chunk = io.cooked, SECTOR, DATA_CHUNK
+            h1, bad1 = _pass(reader, t["start"], count, unit, chunk, tmp, progress, f"{tag}, pass 1 of {passes}")
+            say(f"Rebuilding raw Mode 1 sectors for track {t['n']:02d}")
+            rawgen.build_track(tmp, out, t["start"], count,
+                               progress=(lambda d, c, n=t["n"]: say(f"Rebuilding track {n:02d} {100 * d // c}%")) if progress else None)
         hashes, bad, proven = [h1], set(bad1), False
-        if game and not bad1:
-            say("Rebuilding raw Mode 1 sectors for track 01")
-            rawgen.build_track(tmp, bin1, 0, data_count,
-                               progress=(lambda d, c: say(f"Rebuilding track 01 {100 * d // c}%")) if progress else None)
-            built = True
-            proven = sha1_file(bin1) == game[1][0][3]
-            if proven:
-                say("Data track matches redump.org exactly: second pass not needed")
+        if roms and not bad1 and sha1_file(out) == roms[k][3]:
+            proven = True
+            say(f"Track {t['n']:02d} matches redump.org exactly: second pass not needed")
         if not proven:
             for p in range(1, passes):
-                hp, bp = _pass(reader, 0, data_count, SECTOR, DATA_CHUNK, None, progress, f"Data track, pass {p + 1} of {passes}")
+                hp, bp = _pass(reader, t["start"], count, unit, chunk, None, progress, f"{tag}, pass {p + 1} of {passes}")
                 hashes.append(hp)
                 bad |= set(bp)
-    bad = sorted(bad)
-    same = all(x == hashes[0] for x in hashes)
-    res["tracks"].append({"n": 1, "kind": "data", "sectors": data_count, "passes_agree": same,
-                          "passes_read": len(hashes), "proven_by_redump": proven,
-                          "bad_count": len(bad), "bad_lbas": bad[:200]})
-    res["bad_sectors"] += len(bad)
-    if not same:
-        res["mismatch"].append(1)
-    iso = os.path.join(ddir, base + ".iso")
-    with open(tmp, "rb") as fi, open(iso, "xb") as fo:
-        left = isolen * SECTOR
-        while left:
-            b = fi.read(min(left, 8 << 20))
-            fo.write(b)
-            left -= len(b)
-    res["iso"] = iso
-    # 2. audio area as one continuous stream (pre-gap of track 2 .. lead-out), with a margin each side
-    stream, shift, audio_proven = None, 0, False
-    roms = game[1] if game else None
-
-    def find_shift(stream):
-        """Drive read offset: shift the stream until an audio track's CRC matches redump.org."""
-        pad = MARGIN * RAW
-        def crc_at(k, s):
-            o = pad + (starts[k] - starts[1]) * RAW + 4 * s
-            seg = stream[max(o, 0):o + roms[k][1]]
-            if o < 0:
-                seg = bytes(-o) + seg
-            return zlib.crc32(seg.ljust(roms[k][1], b"\0"))
-        order = sorted(range(1, len(tr)), key=lambda k: roms[k][1])
-        probe = next((k for k in order if k not in (1, len(tr) - 1)), order[0])
-        lim = MARGIN * 588 - 1
-        for s in sorted(range(-lim, lim + 1), key=abs):
-            if crc_at(probe, s) == roms[probe][2]:
-                return s
-        return None
-
-    def track_bytes(k):
-        o = MARGIN * RAW + (starts[k] - starts[1]) * RAW + 4 * shift
-        seg = stream[max(o, 0):o + sizes[k]]
-        if o < 0:
-            seg = bytes(-o) + seg
-        return seg.ljust(sizes[k], b"\0")
-
-    if len(tr) > 1:
-        a0, a1 = starts[1] - MARGIN, leadout + MARGIN
-        raw = os.path.join(ddir, base + ".audio.raw")
-        h = _open(drive) if _k32 is not None else _LinuxAudio(drive)
-        try:
-            reader = (lambda lba, n: _read_audio(h, lba, n)) if _k32 is not None else h.read
-            h1, bad1 = _pass(reader, a0, a1 - a0, RAW, AUDIO_CHUNK, raw, progress, f"Audio tracks, pass 1 of {passes}")
-            with open(raw, "rb") as fi:
-                stream = fi.read()
-            os.remove(raw)
-            hashes, bad = [h1], set(bad1)
-            if game:
-                say("Finding the drive's read offset (redump.org)")
-                found = find_shift(stream)
-                if found is not None:
-                    shift = found
-                    res["read_offset_samples"] = shift
-                    audio_proven = all(hashlib.sha1(track_bytes(k)).hexdigest() == roms[k][3] for k in range(1, len(tr)))
-                    if audio_proven:
-                        say("All music tracks match redump.org exactly: second pass not needed")
-            if not audio_proven:
-                for p in range(1, passes):
-                    hp, bp = _pass(reader, a0, a1 - a0, RAW, AUDIO_CHUNK, None, progress, f"Audio tracks, pass {p + 1} of {passes}")
-                    hashes.append(hp)
-                    bad |= set(bp)
-        finally:
-            h.close() if _k32 is None else _k32.CloseHandle(h)
+        bad = split_bad(t, sorted(bad))
         same = all(x == hashes[0] for x in hashes)
-        inside = sorted(b for b in bad if starts[1] <= b < leadout)
-        res["tracks"].append({"n": "audio", "kind": "audio", "sectors": leadout - starts[1], "passes_agree": same,
-                              "passes_read": len(hashes), "proven_by_redump": audio_proven,
+        res["tracks"].append({"n": t["n"], "kind": "data", "mode": mode, "sectors": count, "passes_agree": same,
+                              "passes_read": len(hashes), "proven_by_redump": proven,
+                              "bad_count": len(bad), "bad_lbas": bad[:200]})
+        res["bad_sectors"] += len(bad)
+        if not same:
+            res["mismatch"].append(t["n"])
+
+    # 2. music: each run of neighbouring audio tracks in one session is read as one stream
+    runs = []
+    for k, t in enumerate(lay):
+        if t["data"]:
+            continue
+        if runs and runs[-1][-1] == k - 1 and not t["new_session"]:
+            runs[-1].append(k)
+        else:
+            runs.append([k])
+    streams = {}
+    shift, shift_found = 0, False
+    audio_proven = {}
+    nruns = len(runs)
+    for ri, run in enumerate(runs):
+        a0 = max(lay[run[0]]["start"] - MARGIN, 0)
+        a1 = lay[run[-1]]["end"] + MARGIN
+        label = "Audio tracks" if nruns == 1 else f"Audio tracks {lay[run[0]]['n']:02d}-{lay[run[-1]]['n']:02d}"
+        raw = os.path.join(ddir, f"{base}.audio{ri}.raw")
+        h1, bad1 = _pass(io.audio, a0, a1 - a0, RAW, AUDIO_CHUNK, raw, progress, f"{label}, pass 1 of {passes}")
+        with open(raw, "rb") as fi:
+            streams[ri] = (a0, fi.read())
+        os.remove(raw)
+        hashes, bad = [h1], set(bad1)
+        if roms and not shift_found:
+            say("Finding the drive's read offset (redump.org)")
+            found = _find_shift(streams[ri], lay, run, roms, zlib)
+            if found is not None:
+                shift, shift_found = found, True
+                res["read_offset_samples"] = shift
+        ok = shift_found and all(hashlib.sha1(_track_bytes(streams[ri], lay[k], shift)).hexdigest() == roms[k][3] for k in run)
+        if ok:
+            say("These music tracks match redump.org exactly: second pass not needed")
+        else:
+            for p in range(1, passes):
+                hp, bp = _pass(io.audio, a0, a1 - a0, RAW, AUDIO_CHUNK, None, progress, f"{label}, pass {p + 1} of {passes}")
+                hashes.append(hp)
+                bad |= set(bp)
+        for k in run:
+            audio_proven[k] = ok
+        same = all(x == hashes[0] for x in hashes)
+        lo, hi = lay[run[0]]["start"], lay[run[-1]]["end"]
+        inside = sorted(b for b in bad if lo <= b < hi)
+        res["tracks"].append({"n": "audio" if nruns == 1 else f"audio {lay[run[0]]['n']:02d}-{lay[run[-1]]['n']:02d}",
+                              "kind": "audio", "sectors": hi - lo, "passes_agree": same,
+                              "passes_read": len(hashes), "proven_by_redump": ok,
                               "bad_count": len(inside), "bad_lbas": inside[:200],
-                              "note": "unreadable sectors outside the tracks (lead-out margin) are expected"})
+                              "note": "unreadable sectors outside the tracks (margins) are expected"})
         res["bad_sectors"] += len(inside)
         if not same:
             res["mismatch"].append("audio")
-    # 4. write redump-style BIN/CUE
-    if not built:
-        say("Rebuilding raw Mode 1 sectors for track 01")
-        rawgen.build_track(tmp, bin1, 0, data_count,
-                           progress=(lambda d, c: say(f"Rebuilding track 01 {100 * d // c}%")) if progress else None)
-    os.remove(tmp)
-    for k in range(1, len(tr)):
-        with open(os.path.join(ddir, names[k]), "xb") as fo:
-            fo.write(track_bytes(k))
+    if runs and not roms:
+        res["notes"].append("music tracks are not offset-corrected (disc not in redump.org)")
+    for ri, run in enumerate(runs):
+        for k in run:
+            with open(os.path.join(ddir, names[k]), "xb") as fo:
+                fo.write(_track_bytes(streams[ri], lay[k], shift))
+    if gap_bad:
+        res["gap_sectors_unreadable"] = len(gap_bad)
+        res["notes"].append(f"{len(gap_bad)} sector(s) in the pre-gap before a data track could not be read; "
+                            "pre-gaps hold no data, so they are zero-filled and not counted as damage")
+
+    # 3. ISO: the file system of a disc that starts with data (it can span several data tracks)
+    iso = None
+    if lay[0]["data"]:
+        chain = [0]
+        while chain[-1] + 1 < len(lay) and lay[chain[-1] + 1]["data"] and not lay[chain[-1] + 1]["new_session"]:
+            chain.append(chain[-1] + 1)
+        avail = lay[chain[-1]]["end"] - lay[0]["start"]
+        isolen = avail
+        with open(user[0], "rb") as fi:
+            fi.seek(16 * SECTOR)
+            pvd = fi.read(SECTOR)
+        if pvd[1:6] == b"CD001":
+            n = struct.unpack("<I", pvd[80:84])[0]
+            if 0 < n <= avail:
+                isolen = n
+        iso = os.path.join(ddir, base + ".iso")
+        left = isolen * SECTOR
+        with open(iso, "xb") as fo:
+            for k in chain:
+                with open(user[k], "rb") as fi:
+                    while left:
+                        b = fi.read(min(left, 8 << 20))
+                        if not b:
+                            break
+                        fo.write(b)
+                        left -= len(b)
+        res["iso"] = iso
+        res["iso_sectors"] = isolen
+        if len(chain) > 1 and isolen > lay[0]["end"] - lay[0]["start"]:
+            res["notes"].append(f"the file system spans data tracks {', '.join(str(lay[k]['n']) for k in chain)}; "
+                                "the ISO holds all of them")
+    elif ndata:
+        res["notes"].append("the disc starts with music, so no separate ISO is made: mount the CUE instead")
+    for p in user.values():
+        os.remove(p)
+
+    # 4. CUE
     cue = os.path.join(ddir, base + ".cue")
     with open(cue, "x", encoding="utf-8", newline="\r\n") as fo:
-        for k, t in enumerate(tr):
-            fo.write(f'FILE "{names[k]}" BINARY\n  TRACK {t["n"]:02d} {"MODE1/2352" if t["data"] else "AUDIO"}\n')
-            if k == 1:
-                fo.write("    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n")
+        if nses == 2:
+            fo.write("REM SESSION 01\n")
+        for k, t in enumerate(lay):
+            if t["new_session"]:
+                fo.write("REM LEAD-OUT 01:30:00\nREM SESSION 02\nREM LEAD-IN 01:00:00\nREM PREGAP 00:02:00\n")
+            kind = "AUDIO" if not t["data"] else f"MODE{modes.get(k, 1)}/2352"
+            fo.write(f'FILE "{names[k]}" BINARY\n  TRACK {t["n"]:02d} {kind}\n')
+            if t["pregap"]:
+                fo.write(f"    INDEX 00 00:00:00\n    INDEX 01 {_cue_time(t['pregap'])}\n")
             else:
                 fo.write("    INDEX 01 00:00:00\n")
-    res["files"] = [cue] + [os.path.join(ddir, n) for n in names] + [iso]
+    res["files"] = [cue] + [os.path.join(ddir, n) for n in names] + ([iso] if iso else [])
+
     # 5. per-track redump comparison
-    if game:
-        per = []
-        for k, n in enumerate(names):
-            p = os.path.join(ddir, n)
-            hsh = hashlib.sha1()
-            with open(p, "rb") as fi:
-                for b in iter(lambda: fi.read(8 << 20), b""):
-                    hsh.update(b)
-            per.append(hsh.hexdigest() == game[1][k][3])
-        res["redump_tracks"] = per
+    if roms:
+        res["redump_tracks"] = [sha1_file(os.path.join(ddir, n)) == roms[k][3] for k, n in enumerate(names)]
     proven_all = bool(res.get("redump_tracks")) and all(res["redump_tracks"])
     res["verified"] = res["bad_sectors"] == 0 and not res["mismatch"] and (passes >= 2 or proven_all)
     return res
+
+
+def _track_bytes(stream, t, shift):
+    a0, data = stream
+    size = (t["end"] - t["start"]) * RAW
+    o = (t["start"] - a0) * RAW + 4 * shift
+    seg = data[max(o, 0):o + size]
+    if o < 0:
+        seg = bytes(-o) + seg
+    return seg.ljust(size, b"\0")
+
+
+def _find_shift(stream, lay, run, roms, zlib):
+    """Drive read offset: shift the stream until a music track's CRC matches redump.org. A track in the middle
+    of the run is tried first (its neighbours give real samples on both sides)."""
+    order = sorted(run, key=lambda k: roms[k][1])
+    probe = next((k for k in order if k not in (run[0], run[-1])), order[0])
+    lim = MARGIN * 588 - 1
+    for s in sorted(range(-lim, lim + 1), key=abs):
+        if zlib.crc32(_track_bytes(stream, lay[probe], s)) == roms[probe][2]:
+            return s
+    return None
 
 
 def _wav(raw_path, wav_path):

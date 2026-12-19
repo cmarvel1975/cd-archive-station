@@ -36,7 +36,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.8.5"
+APP_VERSION = "0.8.6"
 
 
 def library_root(c):
@@ -904,7 +904,16 @@ def cmd_standard(a):
             return None
         return c[0], redump.load()[0][c[0]]
     cooked.MAP_FILE = os.path.join(LIB, ".readmap.json")
-    r = cooked.image(DRIVE, ddir, base, progress=lambda m: stage(base, m), passes=2, find_game=find_game)
+    try:
+        r = cooked.image(DRIVE, ddir, base, progress=lambda m: stage(base, m), passes=2, find_game=find_game)
+    except Exception as e:
+        import traceback
+        applog(f"{base}: standard read failed: {e!r}\n{traceback.format_exc()}", "ERROR")
+        msg = str(e) if isinstance(e, cooked.UnsupportedDisc) else f"standard read failed: {e}"
+        log_session(f"FAILED standard-read imaging {pkg} disc {nn}: {msg}")
+        stage(base, f"Stopped: {msg}")
+        print(f"ERROR {msg}", flush=True)
+        sys.exit(6)
     stage(base, "Hashing and checking the image")
     hs = write_hash_manifest(ddir, base, r["files"], a.title)
     iso = r.get("iso")
@@ -916,7 +925,7 @@ def cmd_standard(a):
     ntr = len([t for t in r["toc"] if t["n"] != 0xAA])
     notes = ["drive cannot do raw/scrambled reads: imaged with standard reads; raw Mode 1 sectors rebuilt "
              "(sync/header/EDC/ECC) and audio read as one stream",
-             "; ".join(f"{'data' if t['n'] == 1 else 'audio'}: " + ("first read proven exact by redump.org (second pass skipped)" if t.get("proven_by_redump")
+             "; ".join(f"{t['n'] if isinstance(t['n'], str) else 'data track %02d' % t['n']}: " + ("first read proven exact by redump.org (second pass skipped)" if t.get("proven_by_redump")
                        else f"read {t.get('passes_read', 2)}x, " + ("passes identical" if t["passes_agree"] else "passes DIFFER")) for t in r["tracks"]),
              mt["summary"]]
     if r.get("redump_game"):
@@ -926,6 +935,7 @@ def cmd_standard(a):
         notes.append("not in the redump.org database (no exact-copy proof possible; two-pass check only)")
     if r["bad_sectors"]:
         notes.append(f"{r['bad_sectors']} unreadable sector(s) zero-filled")
+    notes += r.get("notes", [])
     if a.notes:
         notes.append(a.notes)
     with open(os.path.join(ddir, "standard_read.json"), "w", encoding="utf-8") as fo:
@@ -937,7 +947,7 @@ def cmd_standard(a):
     row = {k: "" for k in FIELDS}
     row.update({"software_package": pkg, "title": a.title, "disc_number": a.disc, "disc_kind": a.kind,
                 "volume_label": vi["label"], "volume_serial": vi["serial"], "drive_letter": DRIVE,
-                "image_filename": os.path.basename(r["files"][0]), "image_format": "BIN/CUE (rebuilt) + ISO",
+                "image_filename": os.path.basename(r["files"][0]), "image_format": "BIN/CUE (rebuilt)" + (" + ISO" if iso else ""),
                 "image_size_bytes": sum(os.path.getsize(f) for f in r["files"]),
                 "sha256": hs[os.path.basename(iso)]["sha256"] if iso else "", "imaging_date": now(),
                 "verification_status": status, "read_errors": r["bad_sectors"], "retry_limit": cooked.TRIES,
@@ -1185,15 +1195,19 @@ def cmd_deep(a):
         if got < (8 << 20):
             # The drive (or Windows) refused direct reads before any real data came in: use standard reads instead,
             # so a tester's PC with an unusual drive still gets an image.
+            layout = isinstance(e, deepread.LayoutNotSupported)
             applog(f"{base}: falling back to standard reads ({got} bytes from the deep read)", "WARN")
-            stage(base, "This drive refused direct raw reads: switching to standard reads")
+            stage(base, "Deep read does not handle this disc's track layout: switching to standard reads" if layout
+                  else "This drive refused direct raw reads: switching to standard reads")
             for f in os.listdir(ddir):
                 if f.startswith(base):
                     os.remove(os.path.join(ddir, f))
             if os.path.exists(deepread.LOG):
                 os.replace(deepread.LOG, os.path.join(ddir, "deep_read_attempt.jsonl"))
             a.format, a.deep, a.force = "auto", False, False
-            a.notes = ((a.notes + "; ") if a.notes else "") + f"deep read not possible on this drive ({e}); standard reads used"
+            why = (f"deep read does not handle this track layout ({e})" if layout
+                   else f"deep read not possible on this drive ({e})")
+            a.notes = ((a.notes + "; ") if a.notes else "") + why + "; standard reads used"
             return cmd_standard(a)
         log_session(f"FAILED deep read {pkg} disc {nn}: {e}")
         stage(base, f"Stopped: {e}")

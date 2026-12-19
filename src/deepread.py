@@ -1237,8 +1237,8 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
         if not tr:
             raise RuntimeError("the disc has no tracks")
         if not tr[0]["data"] or any(t["data"] for t in tr[1:]):
-            raise RuntimeError("this layout (audio first, or several data tracks) is not supported by deep read yet; "
-                               "use raw mode with redumper")
+            raise LayoutNotSupported("deep read handles discs with one data track first (plain data or mixed mode); "
+                                     "this disc starts with music or has several data tracks")
         starts = [0] + [t["lba"] - (150 if i == 1 else 0) for i, t in enumerate(tr) if i > 0] + [leadout]
         sizes = [(starts[i + 1] - starts[i]) * RAW for i in range(len(tr))]
         names = [f"{base} (Track {t['n']:02d}).bin" for t in tr]
@@ -1427,6 +1427,10 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
     audio_ok = all(t["passes_agree"] and not t["bad_count"] and not t.get("c2_left") for t in res["tracks"] if t["kind"] == "audio") or audio_proven
     res["verified"] = bool(res.get("redump_exact")) or (data_ok and audio_ok and not res["mismatch"] and not prot_left)
     return res
+
+
+class LayoutNotSupported(RuntimeError):
+    """The disc's track layout is one deep read does not handle; standard reads do."""
 
 
 class NotTheSameDisc(Exception):

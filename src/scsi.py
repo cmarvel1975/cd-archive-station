@@ -364,6 +364,14 @@ class Drive:
         except ScsiError:
             return 1
 
+    def last_session(self):
+        """(number of sessions, first track number of the last session); (1, 1) when the drive will not say."""
+        try:
+            d = self.cmd([0x43, 0, 1, 0, 0, 0, 0, 0, 12, 0], 12)
+            return max(1, d[3]), d[6] or 1
+        except ScsiError:
+            return 1, 1
+
     def caps(self):
         """Capabilities page (MODE SENSE 2A): C2 pointers, accurate audio, max/current read speed."""
         try:

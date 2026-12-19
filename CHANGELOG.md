@@ -5,6 +5,21 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.8.6] - 2026-12-19
+
+### Fixed
+- **Discs with several data tracks, or music first, can now be imaged.** The DreamWorks Monsters vs. Aliens install disc has a small first data track (512 sectors) and a second data track after it. Deep read stopped on it with a traceback, and the fallback to standard reads stopped too. Standard reads now handle any layout of one or two sessions:
+  - several data tracks (each gets its own `.bin`; the ISO holds the file system even when it spans tracks)
+  - Mode 1 and Mode 2 data tracks (Mode 2 tracks are read raw, Mode 1 sectors are rebuilt as before)
+  - music first, then data (no ISO then: mount the CUE)
+  - CD-Extra (music in session 1, data in session 2); the gap between sessions is skipped, not read as damage
+- Deep read hands such discs to standard reads with a clear note ("deep read does not handle this track layout") instead of "this drive refused direct raw reads".
+- Standard reads failed on every disc since 0.8.0 after the first pass (a helper that rebuilds raw sectors had been removed). It is back.
+- A disc standard reads cannot handle (three or more sessions) now stops with a plain message instead of a traceback.
+
+> [!NOTE]
+> Deep read itself still reads only one-data-track discs; other layouts use standard reads (two passes, redump.org check).
+
 ## [0.8.5] - 2026-12-19
 
 ### Fixed
