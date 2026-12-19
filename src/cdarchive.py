@@ -36,7 +36,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.8.4"
+APP_VERSION = "0.8.5"
 
 
 def library_root(c):
@@ -298,7 +298,17 @@ def choose_title(known, redump_names, program, label):
         return names.pop(), "redump.org"
     if program:
         return tidy_title(program), "game program"
-    return (label or "").replace("_", " ").title(), "CD label"
+    return strip_disc_suffix((label or "").replace("_", " ")).title(), "CD label"
+
+
+_DISC_SUFFIX = re.compile(r"[ _-]*\(?(?<![A-Za-z])(?:dis[ck]|cd)[ _-]?\d+\)?$", re.I)
+
+
+def strip_disc_suffix(text):
+    """'Games Disk 3' -> 'Games': a CD label that only says which disc it is must not name its own game, or every
+    disc of a set lands in a game of its own (Games Disk 1, 2 and 3 came up as three games)."""
+    t = (text or "").strip()
+    return _DISC_SUFFIX.sub("", t).strip(" _-") or t
 
 
 def disc_layout():
@@ -336,10 +346,10 @@ def pick_package(sug, label, rs):
         for r in good:
             if (r.get("volume_label") or "").lower() != (label or "").lower() and _label_stem(r.get("volume_label")) == stem:
                 return r["title"] or r["software_package"], r["software_package"]
-    title = tidy_title(sug)
+    title = tidy_title(strip_disc_suffix(sug))
     pkg = norm(title)
     for r in good:
-        if r["software_package"].lower() == pkg.lower():
+        if r["software_package"].lower() == pkg.lower() or norm(strip_disc_suffix(r["software_package"])).lower() == pkg.lower():
             return r["title"] or r["software_package"], r["software_package"]
     return title, pkg
 

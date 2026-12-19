@@ -5,6 +5,11 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.8.5] - 2026-12-19
+
+### Fixed
+- **Discs of one game stay together, whichever disc is read first.** A disc whose CD label only says which disc it is ("Games Disk 3") named its own game "Games Disk 3", so Games Disk 1, 2 and 3 ended up in three separate games like Mafia's discs once did. The disc number is now dropped from a label-based title, and a game folder already named after one disc ("Games_Disk_3") is joined by the other discs. A game already split can be joined with the library's move-disc button.
+
 ## [0.8.4] - 2026-12-15
 
 ### Improved
