@@ -57,12 +57,23 @@ class FakeIo:
     def _user(self, lba):
         return self.iso.get(lba, user(lba))
 
+    flaky = {}       # lba -> failed attempts before it reads
+    wobbly = set()   # lbas that read different bytes each time
+
     def cooked(self, lba, n):
         self.reads["cooked"] += n
         out = []
         for x in range(lba, lba + n):
             if self.kind(x) not in ("m1", "m2"):
                 raise OSError("not a data sector")
+            if self.flaky.get(x, 0) > 0:
+                self.flaky[x] -= 1
+                raise OSError("flaky sector")
+            if x in self.wobbly:
+                self.reads.setdefault("wobble", 0)
+                self.reads["wobble"] += 1
+                out.append(bytes([self.reads["wobble"] % 256]) * 2048)
+                continue
             out.append(self._user(x))
         return b"".join(out)
 
@@ -216,6 +227,34 @@ class LayoutTests(unittest.TestCase):
         r = self.run_image(io, find_game=lambda sizes: game if sizes == [300 * RAW, 500 * RAW] else None)
         self.assertEqual(r["redump_tracks"], [True, True])
         self.assertEqual(io.reads["cooked"], n)       # one pass only
+
+    def test_sector_unreadable_in_one_pass_is_kept_from_the_other(self):
+        io = FakeIo(toc((True, 0), (True, 300), leadout=800), lambda lba: "m1" if lba < 800 else "gap")
+        io.flaky = {500: 1 + cooked.TRIES}       # the whole first pass fails on it, the second reads it
+        r = self.run_image(io)
+        t2 = r["tracks"][1]
+        self.assertEqual(t2["bad_count"], 0)
+        self.assertEqual(t2["recovered"], 1)
+        self.assertTrue(t2["passes_agree"])
+        self.assertTrue(r["verified"], r)
+        b = self.read("Disc (Track 02).bin")
+        self.assertEqual(b[200 * RAW:201 * RAW], rawgen.sectors(500, user(500)))
+        self.assertEqual(self.read("Disc.iso")[500 * 2048:501 * 2048], user(500))
+
+    def test_sectors_unreadable_in_different_passes_do_not_make_the_passes_differ(self):
+        io = FakeIo(toc((True, 0), leadout=400), lambda lba: "m1" if lba < 400 else "gap")
+        io.flaky = {100: 1 + cooked.TRIES, 101: 1 + cooked.TRIES}
+        r = self.run_image(io)
+        self.assertTrue(r["tracks"][0]["passes_agree"])
+        self.assertEqual(r["tracks"][0]["recovered"], 2)
+
+    def test_sector_with_two_answers_is_reported(self):
+        io = FakeIo(toc((True, 0), leadout=400), lambda lba: "m1" if lba < 400 else "gap")
+        io.wobbly = {123}
+        r = self.run_image(io)
+        self.assertFalse(r["tracks"][0]["passes_agree"])
+        self.assertEqual(r["tracks"][0]["differ_lbas"], [123])
+        self.assertFalse(r["verified"])
 
     def test_three_sessions_stop_with_a_plain_message(self):
         io = FakeIo(toc((True, 0), (True, 20000), (True, 40000), leadout=50000), lambda lba: "m1", sessions=(3, 3))

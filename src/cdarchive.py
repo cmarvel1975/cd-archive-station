@@ -715,15 +715,19 @@ def mount_test(iso):
     if not hostos.WINDOWS:
         return mount_test_linux(iso)
     script = (
-        f"$i='{iso}'; $m=Mount-DiskImage -ImagePath $i -PassThru -EA Stop; Start-Sleep 2; "
-        "$l=($m | Get-Volume).DriveLetter; "
+        f"$i='{iso}'; try {{ $m=Mount-DiskImage -ImagePath $i -PassThru -EA Stop; Start-Sleep 2; "
+        "$l=($m | Get-Volume).DriveLetter; if (-not $l) { throw 'the mounted image got no drive letter' }; "
         f"function T($r){{ Get-ChildItem \"$r\" -Recurse -Force -File -EA 0 | % {{ $_.FullName.Substring($r.Length).ToUpper() + '|' + $_.Length }} | Sort-Object }}; "
-        f"$a=T '{DRIVE}\\'; $b=T ($l + ':\\'); Dismount-DiskImage -ImagePath $i | Out-Null; "
-        "$d=Compare-Object $a $b; \"FILES=$($a.Count) IMAGE=$($b.Count) DIFF=$(@($d).Count)\"; $d | select -First 5 | % { $_.SideIndicator + $_.InputObject }")
-    out = ps(script)
+        f"$a=T '{DRIVE}\\'; $b=T ($l + ':\\'); "
+        "$d=Compare-Object $a $b; \"FILES=$($a.Count) IMAGE=$($b.Count) DIFF=$(@($d).Count)\"; $d | select -First 5 | % { $_.SideIndicator + $_.InputObject } "
+        "} catch { 'ERROR ' + $_.Exception.Message } finally { Dismount-DiskImage -ImagePath $i -EA 0 | Out-Null }")
+    # listing every file of a slow or scratched disc can take minutes; a killed PowerShell would leave the
+    # image mounted (and its folder locked), so dismount it again here whatever happened
+    out = ps(script, timeout=900)
+    ps(f"Dismount-DiskImage -ImagePath '{iso}' -EA 0 | Out-Null", timeout=60)
     m = re.search(r"FILES=(\d+) IMAGE=(\d+) DIFF=(\d+)", out)
     if not m:
-        return {"ok": False, "summary": "mount test could not run: " + out[:200]}
+        return {"ok": False, "summary": "mount test could not run: " + (out.strip()[:200] or "no output from PowerShell")}
     files, img, diff = (int(x) for x in m.groups())
     ok = diff == 0 and files == img and files > 0
     return {"ok": ok, "summary": (f"mount test passed: all {files} files present with identical sizes" if ok
@@ -917,16 +921,33 @@ def cmd_standard(a):
     stage(base, "Hashing and checking the image")
     hs = write_hash_manifest(ddir, base, r["files"], a.title)
     iso = r.get("iso")
+    import iso9660
+    bad = sorted({b for t in r["tracks"] if t["kind"] == "data" for b in t.get("bad_lbas", [])}
+                 | {b for t in r["tracks"] if t["kind"] == "data" for b in t.get("differ_lbas", [])})
+    imp = {"files": [], "outside": 0}
+    if bad and iso:
+        try:
+            imp = iso9660.impact(iso, bad)
+        except Exception as e:                   # noqa: BLE001  the verdict then says nothing about files
+            imp = {"files": [], "outside": len(bad), "error": str(e)}
+    r["impact"] = imp
+    stage(base, "Mount test: comparing the ISO's files with the disc")
     mt = mount_test(iso) if iso else {"ok": True, "summary": "no data track"}
+    mt_ok = mt["ok"] or "could not run" in mt["summary"]
     per = r.get("redump_tracks") or []
     exact = bool(per) and all(per)
-    clean = r["verified"] and mt["ok"]
+    clean = r["verified"] and mt_ok
     status = "VERIFIED" if (clean or exact) else "COMPLETED_WITH_ERRORS"
     ntr = len([t for t in r["toc"] if t["n"] != 0xAA])
-    notes = ["drive cannot do raw/scrambled reads: imaged with standard reads; raw Mode 1 sectors rebuilt "
+    verdict = ""
+    if bad and iso and "error" not in imp:
+        verdict = _verdict({"bad_sectors": len(bad), "tracks": r["tracks"]}, imp)
+        r["verdict"] = verdict
+    rec = sum(t.get("recovered", 0) for t in r["tracks"])
+    notes = ([verdict] if verdict else []) + ([f"{rec} sector(s) unreadable in one pass were read in another and kept"] if rec else []) + ["drive cannot do raw/scrambled reads: imaged with standard reads; raw Mode 1 sectors rebuilt "
              "(sync/header/EDC/ECC) and audio read as one stream",
              "; ".join(f"{t['n'] if isinstance(t['n'], str) else 'data track %02d' % t['n']}: " + ("first read proven exact by redump.org (second pass skipped)" if t.get("proven_by_redump")
-                       else f"read {t.get('passes_read', 2)}x, " + ("passes identical" if t["passes_agree"] else "passes DIFFER")) for t in r["tracks"]),
+                       else f"read {t.get('passes_read', 2)}x, " + ("passes identical" if t["passes_agree"] else f"passes DIFFER in {t.get('differ_count', '?')} sector(s)")) for t in r["tracks"]),
              mt["summary"]]
     if r.get("redump_game"):
         notes.append(f"redump.org '{r['redump_game']}': {sum(per)}/{len(per)} tracks match exactly"
@@ -1825,6 +1846,10 @@ def close_if_complete(pkg, expected):
 def cmd_finish(a):
     pkg = norm(a.package)
     rs = [r for r in rows() if r["software_package"] == pkg]
+    if not rs and not os.path.isdir(os.path.join(ROOT, pkg)):
+        applog(f"finish refused: no game {pkg} in the library", "WARN")
+        print(f"ERROR there is no game named {pkg} in the library (was it renamed or moved?)", flush=True)
+        sys.exit(6)
     nums = sorted({int(r["disc_number"]) for r in rs})
     missing = [n for n in range(1, (a.expected or max(nums or [0])) + 1) if n not in nums]
     title = rs[0]["title"] if rs else a.package

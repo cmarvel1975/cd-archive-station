@@ -16,6 +16,10 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 - Deep read hands such discs to standard reads with a clear note ("deep read does not handle this track layout") instead of "this drive refused direct raw reads".
 - Standard reads failed on every disc since 0.8.0 after the first pass (a helper that rebuilds raw sectors had been removed). It is back.
 - A disc standard reads cannot handle (three or more sessions) now stops with a plain message instead of a traceback.
+- **Standard reads keep every sector that reads in any pass.** A sector the drive refused in one pass but read in the other used to stay zero-filled and counted as damage. It is now written into the image and listed as recovered.
+- **The two passes are compared sector by sector.** Before, a sector unreadable in only one pass made the whole track "passes DIFFER". Now only sectors that both passes read, with different bytes, count, and they are listed.
+- **Standard reads say what the damage touches**, like deep read: "none of them belong to a file or folder: installing and playing are not affected", or which files are hit.
+- **The mount test no longer leaves the ISO mounted.** On a slow disc, listing the files took longer than the 45-second limit; PowerShell was stopped before it dismounted the image, which then locked the game's folder (moving the disc failed with "Access is denied"). It now has 15 minutes and always dismounts.
 
 > [!NOTE]
 > Deep read itself still reads only one-data-track discs; other layouts use standard reads (two passes, redump.org check).

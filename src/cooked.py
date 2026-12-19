@@ -121,8 +121,9 @@ def _write_map(label, start, count, done, bad, t0, unit):
         pass
 
 
-def _pass(reader, start, count, unit, chunk, out_path, progress, label):
-    """Read count sectors from start into out_path (None = hash only). Returns (sha256, bad_lbas)."""
+def _pass(reader, start, count, unit, chunk, out_path, progress, label, sink=None):
+    """Read count sectors from start into out_path (None = hash only). Returns (sha256, bad_lbas).
+    sink(first_lba, data, bad_lbas_of_this_chunk) sees every chunk as it is read."""
     h = hashlib.sha256()
     bad = []
     fo = open(out_path, "xb") if out_path else None
@@ -148,6 +149,8 @@ def _pass(reader, start, count, unit, chunk, out_path, progress, label):
             h.update(b)
             if fo:
                 fo.write(b)
+            if sink:
+                sink(start + done, b, [x for x in bad[-n:] if x >= start + done])
             done += n
             if MAP_FILE and (done == count or done % (chunk * 5) == 0):
                 _write_map(label, start, count, done, bad, t0, unit)
@@ -168,6 +171,36 @@ def iso_length(f, track_len):
         return track_len
     n = struct.unpack("<I", pvd[80:84])[0]
     return n if 0 < n <= track_len else track_len
+
+
+def _again(reader, start, count, unit, chunk, path, bad_before, progress, label, file_start=None):
+    """Read the range again and compare it with the copy in path, sector by sector.
+    * a sector unreadable before that reads now is written into the copy (it was zero-filled)
+    * a sector read both times but with different bytes is reported (the drive gave two answers)
+    Returns (fixed, still_bad, differ): sorted LBA lists. still_bad = unreadable in every pass so far."""
+    base = start if file_start is None else file_start
+    before = set(bad_before)
+    fixed, now_bad, differ = [], set(), []
+    with open(path, "r+b") as f:
+        def sink(lba0, data, chunk_bad):
+            cb = set(chunk_bad)
+            now_bad.update(cb)
+            n = len(data) // unit
+            f.seek((lba0 - base) * unit)
+            old = f.read(n * unit)
+            for i in range(n):
+                lba = lba0 + i
+                if lba in cb:
+                    continue
+                new = data[i * unit:(i + 1) * unit]
+                if lba in before:
+                    f.seek((lba - base) * unit)
+                    f.write(new)
+                    fixed.append(lba)
+                elif old[i * unit:(i + 1) * unit] != new:
+                    differ.append(lba)
+        _pass(reader, start, count, unit, chunk, None, progress, label, sink=sink)
+    return fixed, sorted(before & now_bad), differ
 
 
 MARGIN = 12   # extra sectors read around each run of audio tracks so any drive read offset can be corrected
@@ -358,33 +391,48 @@ def _image(io, ddir, base, progress, passes, find_game, zlib, rawgen):
         tmp = os.path.join(ddir, f"{base}.track{t['n']:02d}.2048")
         user[k] = tmp
         if mode == 2:
-            reader, unit, chunk = io.raw_data, RAW, AUDIO_CHUNK
-            h1, bad1 = _pass(reader, t["start"], count, unit, chunk, out, progress, f"{tag} (Mode 2), pass 1 of {passes}")
-            with open(out, "rb") as fi, open(tmp, "xb") as fo:
-                for blob in iter(lambda: fi.read(RAW * 512), b""):
-                    fo.write(b"".join(blob[o + 24:o + 24 + SECTOR] for o in range(0, len(blob), RAW)))
+            reader, unit, chunk, copy = io.raw_data, RAW, AUDIO_CHUNK, out
+            tag += " (Mode 2)"
         else:
-            reader, unit, chunk = io.cooked, SECTOR, DATA_CHUNK
-            h1, bad1 = _pass(reader, t["start"], count, unit, chunk, tmp, progress, f"{tag}, pass 1 of {passes}")
-            say(f"Rebuilding raw Mode 1 sectors for track {t['n']:02d}")
-            rawgen.build_track(tmp, out, t["start"], count,
-                               progress=(lambda d, c, n=t["n"]: say(f"Rebuilding track {n:02d} {100 * d // c}%")) if progress else None)
-        hashes, bad, proven = [h1], set(bad1), False
+            reader, unit, chunk, copy = io.cooked, SECTOR, DATA_CHUNK, tmp
+        _, bad1 = _pass(reader, t["start"], count, unit, chunk, copy, progress, f"{tag}, pass 1 of {passes}")
+
+        def finish_copy():
+            if mode == 2:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+                with open(out, "rb") as fi, open(tmp, "xb") as fo:
+                    for blob in iter(lambda: fi.read(RAW * 512), b""):
+                        fo.write(b"".join(blob[o + 24:o + 24 + SECTOR] for o in range(0, len(blob), RAW)))
+            else:
+                if os.path.exists(out):
+                    os.remove(out)
+                say(f"Rebuilding raw Mode 1 sectors for track {t['n']:02d}")
+                rawgen.build_track(tmp, out, t["start"], count,
+                                   progress=(lambda d, c, n=t["n"]: say(f"Rebuilding track {n:02d} {100 * d // c}%")) if progress else None)
+        finish_copy()
+        bad, proven, read, fixed_all, differ_all = sorted(bad1), False, 1, [], []
         if roms and not bad1 and sha1_file(out) == roms[k][3]:
             proven = True
             say(f"Track {t['n']:02d} matches redump.org exactly: second pass not needed")
         if not proven:
             for p in range(1, passes):
-                hp, bp = _pass(reader, t["start"], count, unit, chunk, None, progress, f"{tag}, pass {p + 1} of {passes}")
-                hashes.append(hp)
-                bad |= set(bp)
-        bad = split_bad(t, sorted(bad))
-        same = all(x == hashes[0] for x in hashes)
-        res["tracks"].append({"n": t["n"], "kind": "data", "mode": mode, "sectors": count, "passes_agree": same,
-                              "passes_read": len(hashes), "proven_by_redump": proven,
-                              "bad_count": len(bad), "bad_lbas": bad[:200]})
+                fixed, bad, differ = _again(reader, t["start"], count, unit, chunk, copy, bad, progress,
+                                            f"{tag}, pass {p + 1} of {passes}")
+                read += 1
+                fixed_all += fixed
+                differ_all += differ
+            if fixed_all:
+                say(f"Track {t['n']:02d}: {len(fixed_all)} sector(s) unreadable in one pass were read in another")
+                finish_copy()
+        bad = split_bad(t, bad)
+        res["tracks"].append({"n": t["n"], "kind": "data", "mode": mode, "sectors": count,
+                              "passes_agree": not differ_all, "passes_read": read, "proven_by_redump": proven,
+                              "bad_count": len(bad), "bad_lbas": bad[:200],
+                              "recovered": len(fixed_all), "recovered_lbas": sorted(fixed_all)[:200],
+                              "differ_count": len(differ_all), "differ_lbas": sorted(differ_all)[:200]})
         res["bad_sectors"] += len(bad)
-        if not same:
+        if differ_all:
             res["mismatch"].append(t["n"])
 
     # 2. music: each run of neighbouring audio tracks in one session is read as one stream
@@ -405,11 +453,10 @@ def _image(io, ddir, base, progress, passes, find_game, zlib, rawgen):
         a1 = lay[run[-1]]["end"] + MARGIN
         label = "Audio tracks" if nruns == 1 else f"Audio tracks {lay[run[0]]['n']:02d}-{lay[run[-1]]['n']:02d}"
         raw = os.path.join(ddir, f"{base}.audio{ri}.raw")
-        h1, bad1 = _pass(io.audio, a0, a1 - a0, RAW, AUDIO_CHUNK, raw, progress, f"{label}, pass 1 of {passes}")
+        _, bad1 = _pass(io.audio, a0, a1 - a0, RAW, AUDIO_CHUNK, raw, progress, f"{label}, pass 1 of {passes}")
         with open(raw, "rb") as fi:
             streams[ri] = (a0, fi.read())
-        os.remove(raw)
-        hashes, bad = [h1], set(bad1)
+        bad, read, fixed_all, differ_all = sorted(bad1), 1, [], []
         if roms and not shift_found:
             say("Finding the drive's read offset (redump.org)")
             found = _find_shift(streams[ri], lay, run, roms, zlib)
@@ -421,18 +468,27 @@ def _image(io, ddir, base, progress, passes, find_game, zlib, rawgen):
             say("These music tracks match redump.org exactly: second pass not needed")
         else:
             for p in range(1, passes):
-                hp, bp = _pass(io.audio, a0, a1 - a0, RAW, AUDIO_CHUNK, None, progress, f"{label}, pass {p + 1} of {passes}")
-                hashes.append(hp)
-                bad |= set(bp)
+                fixed, bad, differ = _again(io.audio, a0, a1 - a0, RAW, AUDIO_CHUNK, raw, bad, progress,
+                                            f"{label}, pass {p + 1} of {passes}")
+                read += 1
+                fixed_all += fixed
+                differ_all += differ
+            if fixed_all:
+                with open(raw, "rb") as fi:
+                    streams[ri] = (a0, fi.read())
+        os.remove(raw)
         for k in run:
             audio_proven[k] = ok
-        same = all(x == hashes[0] for x in hashes)
         lo, hi = lay[run[0]]["start"], lay[run[-1]]["end"]
         inside = sorted(b for b in bad if lo <= b < hi)
+        differ_in = sorted(b for b in differ_all if lo <= b < hi)
+        same = not differ_in
         res["tracks"].append({"n": "audio" if nruns == 1 else f"audio {lay[run[0]]['n']:02d}-{lay[run[-1]]['n']:02d}",
                               "kind": "audio", "sectors": hi - lo, "passes_agree": same,
-                              "passes_read": len(hashes), "proven_by_redump": ok,
+                              "passes_read": read, "proven_by_redump": ok,
                               "bad_count": len(inside), "bad_lbas": inside[:200],
+                              "recovered": len([b for b in fixed_all if lo <= b < hi]),
+                              "differ_count": len(differ_in), "differ_lbas": differ_in[:200],
                               "note": "unreadable sectors outside the tracks (margins) are expected"})
         res["bad_sectors"] += len(inside)
         if not same:
