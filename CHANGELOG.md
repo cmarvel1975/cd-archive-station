@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.11.2] - 2026-12-20
+
+### Changed
+- **Branded Windows tray icon.** The tray controller now loads the shipped `cdarchive.ico` instead of the generic Windows application icon. The same icon is used by the main Windows window, installer, Start menu, and desktop shortcuts.
+
+
 All notable changes to **CD Archive Station**. Versions follow [Semantic Versioning](https://semver.org/).
 
 > [!NOTE]
