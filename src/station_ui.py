@@ -2683,6 +2683,486 @@ def other_copy_process():
         return False
 
 
+def recover_stale_copy():
+    """Remove an orphaned station UI process, but never interrupt an active disc/movie worker.
+
+    A closed Edge window can leave station_ui.py running in the background. If its HTTP
+    health endpoint is gone, its named mutex otherwise blocks every future launch forever.
+    """
+    if hostos.LINUX or os.name != "nt":
+        return False
+
+    # Release our handles to the existing mutex before its owner exits; otherwise the
+    # mutex object remains alive and the retry below will still see ERROR_ALREADY_EXISTS.
+    global _MUTEX
+    for handle in (_MUTEX or []):
+        try:
+            ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(ctypes.c_void_p(handle))
+        except Exception:
+            pass
+    _MUTEX = []
+
+    command = (
+        "$all = @(Get-CimInstance Win32_Process); "
+        "$workers = @($all | Where-Object { "
+        "$_.Name -match '^(python|pythonw)\\.exe
+    """The owner's rule: a second launch does not load. Say so, then point at the open window."""
+    if hostos.LINUX:
+        hostos.error_box("CD Archive Station is already running",
+                         "CD Archive Station is already running on this computer.\n\nOnly one copy can run at a time, "
+                         "so this one will not start. Use the window that is already open.")
+        return
+    try:
+        ctypes.WinDLL("user32").MessageBoxW(
+            None, "CD Archive Station is already running on this PC.\n\nOnly one copy can run at a time, "
+                  "so this one will not start. Use the window that is already open (it is brought to the front "
+                  "when you press OK).", "CD Archive Station is already running", 0x10 | 0x10000)   # MB_ICONERROR | MB_SETFOREGROUND
+    except Exception:                                    # noqa: BLE001
+        pass
+
+
+def find_app_window():
+    """The open CD Archive Station window (an Edge app window titled like the page), or None."""
+    if os.name != "nt":
+        return None
+    from ctypes import wintypes
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+    found = []
+    proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def visit(hwnd, _):
+        if u32.IsWindowVisible(hwnd):
+            n = u32.GetWindowTextLengthW(hwnd)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                u32.GetWindowTextW(hwnd, buf, n + 1)
+                cls = ctypes.create_unicode_buffer(64)
+                u32.GetClassNameW(hwnd, cls, 64)
+                if buf.value.startswith("CD Archive Station") and cls.value.startswith("Chrome_WidgetWin"):
+                    found.append(hwnd)
+                    return False
+        return True
+    u32.EnumWindows(proto(visit), 0)
+    return found[0] if found else None
+
+
+def show_existing(url):
+    """Second launch: bring the open window to the front, or open one if it was closed (the first copy
+    keeps serving for a minute after the window closes, and while a job or a share runs)."""
+    if hostos.LINUX:
+        return
+    hwnd = find_app_window()
+    if not hwnd:
+        if url:
+            open_window(url)
+        return
+    u32 = ctypes.WinDLL("user32")
+    if u32.IsIconic(hwnd):
+        u32.ShowWindow(hwnd, 9)          # SW_RESTORE
+    u32.SetForegroundWindow(hwnd)
+
+
+def refresh_redump():
+    """Keep the redump list current (new discs are added every day): download it again when it is more
+    than a week old. Quietly keeps the old list when offline."""
+    try:
+        import redump
+        if not redump.needs_update():
+            return
+        name = redump.update()
+        msg, lvl = f"redump list updated: {name}", "INFO"
+    except Exception as e:      # noqa: BLE001  offline or the site is down: the old list still works
+        msg, lvl = f"redump list not updated: {e}", "WARN"
+    try:
+        import cdarchive
+        cdarchive.applog(msg, lvl)
+    except Exception:           # noqa: BLE001
+        pass
+
+
+def main():
+    if "--play" in sys.argv and hostos.LINUX:            # app-menu entry of a Wine game: no window, no server
+        i = sys.argv.index("--play")
+        args = sys.argv[i + 1:i + 3]
+        if len(args) == 2 and args[1].isdigit() and not any(ch in args[0] for ch in "/\\") and not args[0].startswith("."):
+            sys.exit(play_from_menu(args[0], args[1]))
+        sys.exit(2)
+    no_window = "--no-window" in sys.argv
+    url = None
+    if not first_copy():
+        # Reuse a healthy server. If its UI process is orphaned and no disc/movie worker
+        # is active, stop that stale process and reclaim the mutex before starting.
+        url = already_running()
+        if url:
+            if not no_window:
+                open_already = window_open_elsewhere() if hostos.LINUX else bool(find_app_window())
+                if not open_already:
+                    open_window(url)
+                else:
+                    refuse_second_copy()
+                    show_existing("")
+            print(url)
+            return
+        if not recover_stale_copy():
+            if not no_window:
+                refuse_second_copy()
+                show_existing("")
+            return
+    try:
+        os.makedirs(movies_root(), exist_ok=True)      # the library's movies folder (Movies page)
+    except OSError:
+        pass
+    global SERVER
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    SERVER = srv
+    port = srv.server_address[1]
+    with open(PORT_FILE, "w") as f:
+        f.write(f"{port} {TOKEN}")
+    url = f"http://127.0.0.1:{port}/?t={TOKEN}"
+    DRIVE.start()
+    threading.Thread(target=command_watch, daemon=True).start()
+    threading.Thread(target=refresh_redump, daemon=True).start()
+    threading.Thread(target=update_watch, daemon=True, name="update-watch").start()
+    if os.path.exists(os.path.join(STATE, "network.json")):
+        threading.Thread(target=_network, daemon=True).start()
+    tray_started = start_tray() if not no_window else False
+    if not no_window and not tray_started:
+        def reaper():
+            while not SHUTDOWN.is_set():
+                time.sleep(10)
+                if time.time() - LAST_PING[0] > 60 and not JOB.running() and not movie_busy() and not (SHARE and SHARE.active) \
+                        and not network_busy():
+                    SHUTDOWN.set()
+                    srv.shutdown()
+                    return
+        threading.Thread(target=reaper, daemon=True).start()
+    if not no_window:
+        open_fresh_window(url)
+    print(url, flush=True)
+    try:
+        srv.serve_forever()
+    finally:
+        SHUTDOWN.set()
+        try:
+            srv.server_close()
+        finally:
+            try:
+                os.remove(PORT_FILE)
+            except OSError:
+                pass
+
+
+if __name__ == "__main__":
+    main()
+ -and "
+        "$_.CommandLine -match '(?i)(cdarchive|movies)\\.py' }); "
+        "if ($workers.Count) { exit 3 }; "
+        f"$targets = @($all | Where-Object {{ $_.ProcessId -ne {os.getpid()} -and ("
+        "($_.Name -match '^(python|pythonw)\\.exe
+    """The owner's rule: a second launch does not load. Say so, then point at the open window."""
+    if hostos.LINUX:
+        hostos.error_box("CD Archive Station is already running",
+                         "CD Archive Station is already running on this computer.\n\nOnly one copy can run at a time, "
+                         "so this one will not start. Use the window that is already open.")
+        return
+    try:
+        ctypes.WinDLL("user32").MessageBoxW(
+            None, "CD Archive Station is already running on this PC.\n\nOnly one copy can run at a time, "
+                  "so this one will not start. Use the window that is already open (it is brought to the front "
+                  "when you press OK).", "CD Archive Station is already running", 0x10 | 0x10000)   # MB_ICONERROR | MB_SETFOREGROUND
+    except Exception:                                    # noqa: BLE001
+        pass
+
+
+def find_app_window():
+    """The open CD Archive Station window (an Edge app window titled like the page), or None."""
+    if os.name != "nt":
+        return None
+    from ctypes import wintypes
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+    found = []
+    proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def visit(hwnd, _):
+        if u32.IsWindowVisible(hwnd):
+            n = u32.GetWindowTextLengthW(hwnd)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                u32.GetWindowTextW(hwnd, buf, n + 1)
+                cls = ctypes.create_unicode_buffer(64)
+                u32.GetClassNameW(hwnd, cls, 64)
+                if buf.value.startswith("CD Archive Station") and cls.value.startswith("Chrome_WidgetWin"):
+                    found.append(hwnd)
+                    return False
+        return True
+    u32.EnumWindows(proto(visit), 0)
+    return found[0] if found else None
+
+
+def show_existing(url):
+    """Second launch: bring the open window to the front, or open one if it was closed (the first copy
+    keeps serving for a minute after the window closes, and while a job or a share runs)."""
+    if hostos.LINUX:
+        return
+    hwnd = find_app_window()
+    if not hwnd:
+        if url:
+            open_window(url)
+        return
+    u32 = ctypes.WinDLL("user32")
+    if u32.IsIconic(hwnd):
+        u32.ShowWindow(hwnd, 9)          # SW_RESTORE
+    u32.SetForegroundWindow(hwnd)
+
+
+def refresh_redump():
+    """Keep the redump list current (new discs are added every day): download it again when it is more
+    than a week old. Quietly keeps the old list when offline."""
+    try:
+        import redump
+        if not redump.needs_update():
+            return
+        name = redump.update()
+        msg, lvl = f"redump list updated: {name}", "INFO"
+    except Exception as e:      # noqa: BLE001  offline or the site is down: the old list still works
+        msg, lvl = f"redump list not updated: {e}", "WARN"
+    try:
+        import cdarchive
+        cdarchive.applog(msg, lvl)
+    except Exception:           # noqa: BLE001
+        pass
+
+
+def main():
+    if "--play" in sys.argv and hostos.LINUX:            # app-menu entry of a Wine game: no window, no server
+        i = sys.argv.index("--play")
+        args = sys.argv[i + 1:i + 3]
+        if len(args) == 2 and args[1].isdigit() and not any(ch in args[0] for ch in "/\\") and not args[0].startswith("."):
+            sys.exit(play_from_menu(args[0], args[1]))
+        sys.exit(2)
+    no_window = "--no-window" in sys.argv
+    url = None
+    if not first_copy():
+        # Never start a second copy. If the running copy's window was closed (it keeps serving for a
+        # minute, or while a job or a share runs), reopening its window is not a second copy.
+        url = already_running()
+        if not no_window:
+            open_already = window_open_elsewhere() if hostos.LINUX else bool(find_app_window())
+            if url and not open_already:
+                open_window(url)
+            else:
+                refuse_second_copy()
+                show_existing("")
+        if url:
+            print(url)
+        return
+    try:
+        os.makedirs(movies_root(), exist_ok=True)      # the library's movies folder (Movies page)
+    except OSError:
+        pass
+    global SERVER
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    SERVER = srv
+    port = srv.server_address[1]
+    with open(PORT_FILE, "w") as f:
+        f.write(f"{port} {TOKEN}")
+    url = f"http://127.0.0.1:{port}/?t={TOKEN}"
+    DRIVE.start()
+    threading.Thread(target=command_watch, daemon=True).start()
+    threading.Thread(target=refresh_redump, daemon=True).start()
+    threading.Thread(target=update_watch, daemon=True, name="update-watch").start()
+    if os.path.exists(os.path.join(STATE, "network.json")):
+        threading.Thread(target=_network, daemon=True).start()
+    tray_started = start_tray() if not no_window else False
+    if not no_window and not tray_started:
+        def reaper():
+            while not SHUTDOWN.is_set():
+                time.sleep(10)
+                if time.time() - LAST_PING[0] > 60 and not JOB.running() and not movie_busy() and not (SHARE and SHARE.active) \
+                        and not network_busy():
+                    SHUTDOWN.set()
+                    srv.shutdown()
+                    return
+        threading.Thread(target=reaper, daemon=True).start()
+    if not no_window:
+        open_fresh_window(url)
+    print(url, flush=True)
+    try:
+        srv.serve_forever()
+    finally:
+        SHUTDOWN.set()
+        try:
+            srv.server_close()
+        finally:
+            try:
+                os.remove(PORT_FILE)
+            except OSError:
+                pass
+
+
+if __name__ == "__main__":
+    main()
+ -and $_.CommandLine -match '(?i)station_ui\\.py') -or "
+        "($_.Name -match '^powershell(\\.exe)?
+    """The owner's rule: a second launch does not load. Say so, then point at the open window."""
+    if hostos.LINUX:
+        hostos.error_box("CD Archive Station is already running",
+                         "CD Archive Station is already running on this computer.\n\nOnly one copy can run at a time, "
+                         "so this one will not start. Use the window that is already open.")
+        return
+    try:
+        ctypes.WinDLL("user32").MessageBoxW(
+            None, "CD Archive Station is already running on this PC.\n\nOnly one copy can run at a time, "
+                  "so this one will not start. Use the window that is already open (it is brought to the front "
+                  "when you press OK).", "CD Archive Station is already running", 0x10 | 0x10000)   # MB_ICONERROR | MB_SETFOREGROUND
+    except Exception:                                    # noqa: BLE001
+        pass
+
+
+def find_app_window():
+    """The open CD Archive Station window (an Edge app window titled like the page), or None."""
+    if os.name != "nt":
+        return None
+    from ctypes import wintypes
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+    found = []
+    proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def visit(hwnd, _):
+        if u32.IsWindowVisible(hwnd):
+            n = u32.GetWindowTextLengthW(hwnd)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                u32.GetWindowTextW(hwnd, buf, n + 1)
+                cls = ctypes.create_unicode_buffer(64)
+                u32.GetClassNameW(hwnd, cls, 64)
+                if buf.value.startswith("CD Archive Station") and cls.value.startswith("Chrome_WidgetWin"):
+                    found.append(hwnd)
+                    return False
+        return True
+    u32.EnumWindows(proto(visit), 0)
+    return found[0] if found else None
+
+
+def show_existing(url):
+    """Second launch: bring the open window to the front, or open one if it was closed (the first copy
+    keeps serving for a minute after the window closes, and while a job or a share runs)."""
+    if hostos.LINUX:
+        return
+    hwnd = find_app_window()
+    if not hwnd:
+        if url:
+            open_window(url)
+        return
+    u32 = ctypes.WinDLL("user32")
+    if u32.IsIconic(hwnd):
+        u32.ShowWindow(hwnd, 9)          # SW_RESTORE
+    u32.SetForegroundWindow(hwnd)
+
+
+def refresh_redump():
+    """Keep the redump list current (new discs are added every day): download it again when it is more
+    than a week old. Quietly keeps the old list when offline."""
+    try:
+        import redump
+        if not redump.needs_update():
+            return
+        name = redump.update()
+        msg, lvl = f"redump list updated: {name}", "INFO"
+    except Exception as e:      # noqa: BLE001  offline or the site is down: the old list still works
+        msg, lvl = f"redump list not updated: {e}", "WARN"
+    try:
+        import cdarchive
+        cdarchive.applog(msg, lvl)
+    except Exception:           # noqa: BLE001
+        pass
+
+
+def main():
+    if "--play" in sys.argv and hostos.LINUX:            # app-menu entry of a Wine game: no window, no server
+        i = sys.argv.index("--play")
+        args = sys.argv[i + 1:i + 3]
+        if len(args) == 2 and args[1].isdigit() and not any(ch in args[0] for ch in "/\\") and not args[0].startswith("."):
+            sys.exit(play_from_menu(args[0], args[1]))
+        sys.exit(2)
+    no_window = "--no-window" in sys.argv
+    url = None
+    if not first_copy():
+        # Never start a second copy. If the running copy's window was closed (it keeps serving for a
+        # minute, or while a job or a share runs), reopening its window is not a second copy.
+        url = already_running()
+        if not no_window:
+            open_already = window_open_elsewhere() if hostos.LINUX else bool(find_app_window())
+            if url and not open_already:
+                open_window(url)
+            else:
+                refuse_second_copy()
+                show_existing("")
+        if url:
+            print(url)
+        return
+    try:
+        os.makedirs(movies_root(), exist_ok=True)      # the library's movies folder (Movies page)
+    except OSError:
+        pass
+    global SERVER
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    SERVER = srv
+    port = srv.server_address[1]
+    with open(PORT_FILE, "w") as f:
+        f.write(f"{port} {TOKEN}")
+    url = f"http://127.0.0.1:{port}/?t={TOKEN}"
+    DRIVE.start()
+    threading.Thread(target=command_watch, daemon=True).start()
+    threading.Thread(target=refresh_redump, daemon=True).start()
+    threading.Thread(target=update_watch, daemon=True, name="update-watch").start()
+    if os.path.exists(os.path.join(STATE, "network.json")):
+        threading.Thread(target=_network, daemon=True).start()
+    tray_started = start_tray() if not no_window else False
+    if not no_window and not tray_started:
+        def reaper():
+            while not SHUTDOWN.is_set():
+                time.sleep(10)
+                if time.time() - LAST_PING[0] > 60 and not JOB.running() and not movie_busy() and not (SHARE and SHARE.active) \
+                        and not network_busy():
+                    SHUTDOWN.set()
+                    srv.shutdown()
+                    return
+        threading.Thread(target=reaper, daemon=True).start()
+    if not no_window:
+        open_fresh_window(url)
+    print(url, flush=True)
+    try:
+        srv.serve_forever()
+    finally:
+        SHUTDOWN.set()
+        try:
+            srv.server_close()
+        finally:
+            try:
+                os.remove(PORT_FILE)
+            except OSError:
+                pass
+
+
+if __name__ == "__main__":
+    main()
+ -and $_.CommandLine -match '(?i)CDArchiveStation\\.ps1')"
+        ") }); "
+        "if (-not $targets.Count) { exit 2 }; "
+        "foreach ($p in $targets) { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop }; "
+        "Start-Sleep -Milliseconds 500; exit 0"
+    )
+    try:
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+                                capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
+        if result.returncode != 0:
+            return False
+        return first_copy()
+    except Exception:
+        return False
+
+
 def refuse_second_copy():
     """The owner's rule: a second launch does not load. Say so, then point at the open window."""
     if hostos.LINUX:
