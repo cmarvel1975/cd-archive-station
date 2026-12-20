@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.11.0"
+APP_VERSION = "0.11.1"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -2683,6 +2683,33 @@ def other_copy_process():
         return False
 
 
+def recover_stale_copy():
+    """Recover an orphaned station process without interrupting active disc/movie workers."""
+    if hostos.LINUX or os.name != "nt":
+        return False
+    global _MUTEX
+    for handle in (_MUTEX or []):
+        try:
+            ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(ctypes.c_void_p(handle))
+        except Exception:
+            pass
+    _MUTEX = []
+    command = ("$all = @(Get-CimInstance Win32_Process); "
+        "$workers = @($all | Where-Object { $_.Name -match '^(python|pythonw)\\.exe$' -and $_.CommandLine -match '(?i)(cdarchive|movies)\\.py' }); "
+        "if ($workers.Count) { exit 3 }; "
+        f"$targets = @($all | Where-Object {{ $_.ProcessId -ne {os.getpid()} -and ("
+        "($_.Name -match '^(python|pythonw)\\.exe$' -and $_.CommandLine -match '(?i)station_ui\\.py') -or "
+        "($_.Name -match '^powershell(\\.exe)?$' -and $_.CommandLine -match '(?i)CDArchiveStation\\.ps1')) }); "
+        "if (-not $targets.Count) { exit 2 }; "
+        "foreach ($p in $targets) { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop }; exit 0")
+    try:
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+            capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
+        return result.returncode == 0 and first_copy()
+    except Exception:
+        return False
+
+
 def refuse_second_copy():
     """The owner's rule: a second launch does not load. Say so, then point at the open window."""
     if hostos.LINUX:
@@ -2768,19 +2795,23 @@ def main():
     no_window = "--no-window" in sys.argv
     url = None
     if not first_copy():
-        # Never start a second copy. If the running copy's window was closed (it keeps serving for a
-        # minute, or while a job or a share runs), reopening its window is not a second copy.
+        # Reuse a healthy server; recover only an orphaned UI process with no active workers.
         url = already_running()
-        if not no_window:
-            open_already = window_open_elsewhere() if hostos.LINUX else bool(find_app_window())
-            if url and not open_already:
-                open_window(url)
-            else:
+        if url:
+            if not no_window:
+                open_already = window_open_elsewhere() if hostos.LINUX else bool(find_app_window())
+                if not open_already:
+                    open_window(url)
+                else:
+                    refuse_second_copy()
+                    show_existing("")
+            print(url)
+            return
+        if not recover_stale_copy():
+            if not no_window:
                 refuse_second_copy()
                 show_existing("")
-        if url:
-            print(url)
-        return
+            return
     try:
         os.makedirs(movies_root(), exist_ok=True)      # the library's movies folder (Movies page)
     except OSError:
