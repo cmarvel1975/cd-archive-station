@@ -45,6 +45,7 @@ function Add-Item([string]$Text,[scriptblock]$Click) {
     } catch {}
     if ($busy -and [Windows.Forms.MessageBox]::Show('A CD Archive Station task may be active. Unmounting could interrupt it. Continue?','Unmount disc images','YesNo','Warning') -ne 'Yes') { return }
     foreach ($image in $images) { try { Dismount-DiskImage -ImagePath $image.ImagePath -ErrorAction Stop } catch {} }
+    Send-AppCommand 'unmount'
 })
 [void](Add-Item 'Open Mounted Disc' {
     try {
