@@ -1,7 +1,7 @@
 # Publishes a GitHub Release whenever VERSION on main names a version that has no release yet.
 # Runs only on a self-hosted Linux runner (owner rule: local runners only, no GitHub-hosted jobs).
-# The runner needs python3, sudo, gh, wixl (msitools) and rpm (for rpmbuild) installed once:
-#   sudo apt-get install -y python3-pip wixl gh rpm
+# The runner needs python3, curl, gh and wixl (msitools); rpmbuild is optional.
+# Python build dependencies are bootstrapped into RUNNER_TEMP (no system-wide install or sudo).
 # The release carries the MSI (tools/build_msi.py), the one-file PowerShell installer and the Linux packages
 # (tools/build_linux.py: .deb for Ubuntu/Debian, .rpm for Fedora); the in-app updater reads them.
 name: Release
@@ -43,14 +43,16 @@ jobs:
       - name: Build MSI and fallback installer
         if: steps.exists.outputs.found == 'false'
         run: |
-          for t in python3 sudo gh wixl; do
+          for t in python3 curl gh wixl; do
             command -v "$t" >/dev/null || { echo "::error::$t is missing on this runner"; exit 1; }
           done
-          # This self-hosted runner's system Python has no pip module.
-          sudo apt-get update
-          sudo apt-get install -y python3-pip
+          # Bootstrap pip and pytest into this job's temporary workspace; no root access required.
+          mkdir -p "$RUNNER_TEMP/cdarchive-pip" "$RUNNER_TEMP/cdarchive-deps"
+          curl --fail --silent --show-error --location https://bootstrap.pypa.io/get-pip.py --output "$RUNNER_TEMP/get-pip.py"
+          python3 "$RUNNER_TEMP/get-pip.py" --target "$RUNNER_TEMP/cdarchive-pip"
+          PYTHONPATH="$RUNNER_TEMP/cdarchive-pip" python3 -m pip install --disable-pip-version-check --target "$RUNNER_TEMP/cdarchive-deps" pytest
+          export PYTHONPATH="$RUNNER_TEMP/cdarchive-deps:$RUNNER_TEMP/cdarchive-pip${PYTHONPATH:+:$PYTHONPATH}"
           python3 -m pip --version
-          python3 -m pip install pytest
           python3 -m py_compile src/*.py
           python3 -m unittest discover -s tests -v
           python3 tools/build_msi.py
@@ -59,7 +61,7 @@ jobs:
           if command -v rpmbuild >/dev/null; then
             python3 tools/build_linux.py rpm
           else
-            echo "::warning::rpmbuild is missing on this runner (install once: sudo apt-get install -y rpm); this release has no Fedora .rpm"
+            echo "::warning::rpmbuild is missing on this runner (install rpm on the runner); this release has no Fedora .rpm"
           fi
           python3 tools/release_notes.py "${{ steps.v.outputs.version }}" > dist/notes.md
           sha256sum dist/*.msi dist/*.ps1 dist/*.deb dist/*.rpm 2>/dev/null || true
