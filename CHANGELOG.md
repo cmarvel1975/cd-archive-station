@@ -5,6 +5,11 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.10.2] - 2026-12-20
+
+### Fixed
+- **Nested disc-image reporting no longer crashes when redump.org has no size-matched entries.** Empty candidate lists are now handled safely, and regression tests cover both a missing redump result and an explicitly empty candidate list.
+
 ## [Unreleased]
 
 ### Added
