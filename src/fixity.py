@@ -90,9 +90,17 @@ def check(roots, progress=None, quick=False):
         # an archive (.zip) whose members are listed counts as present when the zip is there
         rows = [r for r in rows if not (r["state"] == "missing" and _in_zip(d))]
         discs.append({"dir": os.path.relpath(d, os.path.dirname(root)), "manifest": os.path.basename(m),
-                      "ok": all(r["state"] == "ok" for r in rows), "files": rows})
+                      "ok": all(r["state"] == "ok" for r in rows), "files": rows, "recovery": _has_par2(d)})
     counts["missing"] = sum(1 for x in discs for r in x["files"] if r["state"] == "missing")
     return {"discs": discs, "counts": counts, "bytes": total}
+
+
+def _has_par2(d):
+    """True when the folder has PAR2 recovery files (recovery.py) that can repair it."""
+    try:
+        return any(f.lower().endswith(".par2") for f in os.listdir(d))
+    except OSError:
+        return False
 
 
 def _in_zip(d):
@@ -127,11 +135,14 @@ def save(lib, res, now=None):
     if bad:
         L += ["", "## Damaged discs", ""]
         for x in bad:
-            L.append(f"### `{x['dir']}`")
+            L.append(f"### `{x['dir']}`" + (" (recovery files: can be repaired)" if x.get("recovery") else ""))
             L += [f"- `{r['name']}`: {r['state']}" for r in x["files"] if r["state"] != "ok"]
             L.append("")
-        L += ["## What to do", "",
-              "1. **Restore the folder from your backup** (a second drive or cloud copy), then run the check again.",
+        L += ["## What to do", ""]
+        if any(x.get("recovery") for x in bad):
+            L += ["**First:** discs marked *recovery files* can be repaired right here: **Library → 🛠️ Repair from recovery "
+                  "files** (or `cdarchive.py health --repair`). Each repaired file must match its SHA-256 again.", ""]
+        L += ["1. **Restore the folder from your backup** (a second drive or cloud copy), then run the check again.",
               "2. No backup? **Read the disc again** into a new copy (Library: delete the damaged copy first), or use "
               "**Repair** for a disc redump.org knows.",
               "3. Keep two copies on two different drives from now on (the 3-2-1 rule: 3 copies, 2 kinds of storage, "
@@ -154,5 +165,6 @@ def last(lib, now=None):
     except (KeyError, ValueError):
         age = DUE_DAYS
     return {"date": js.get("date"), "checked": js.get("checked", 0), "damaged": js.get("damaged", 0),
+            "repairable": sum(1 for x in js.get("discs", []) if not x.get("ok") and x.get("recovery")),
             "bad": [x["dir"] for x in js.get("discs", []) if not x.get("ok")][:50], "age_days": age,
             "due": age >= DUE_DAYS}

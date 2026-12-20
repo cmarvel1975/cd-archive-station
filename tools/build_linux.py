@@ -77,6 +77,7 @@ def metainfo(version):
   <name>CD Archive Station</name>
   <summary>{SUMMARY}</summary>
   <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
   <description><p>{' '.join(DESCRIPTION.split())}</p></description>
   <launchable type="desktop-id">{NAME}.desktop</launchable>
   <url type="homepage">{HOMEPAGE}</url>
@@ -138,10 +139,12 @@ def stage(dest):
         f.write("sg\n")
     doc = dest + f"/usr/share/doc/{NAME}"
     os.makedirs(doc)
-    shutil.copy2(os.path.join(ROOT, "CHANGELOG.md"), os.path.join(doc, "CHANGELOG.md"))
+    for f in ("CHANGELOG.md", "LICENSE", "THIRD_PARTY_NOTICES.md"):
+        shutil.copy2(os.path.join(ROOT, f), os.path.join(doc, f))
     with open(os.path.join(doc, "copyright"), "w") as f:
         f.write(f"Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\nUpstream-Name: {NAME}\n"
-                f"Source: {HOMEPAGE}\n")
+                f"Source: {HOMEPAGE}\n\nFiles: *\nCopyright: 2026 Shawn (cmarvel1975) and CD Archive Station contributors\n"
+                "License: MIT\n See /usr/share/doc/" + NAME + "/LICENSE\n")
     for dp, dns, fs in os.walk(dest):            # predictable modes: 755 folders/launcher, 644 everything else
         for d in dns:
             os.chmod(os.path.join(dp, d), 0o755)
@@ -236,7 +239,7 @@ def build_rpm(dist, tree):
 Version: {v}
 Release: 1
 Summary: {SUMMARY}
-License: Proprietary
+License: MIT
 URL: {HOMEPAGE}
 BuildArch: noarch
 Requires: {', '.join(RPM_REQUIRES)}

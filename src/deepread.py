@@ -1243,7 +1243,28 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
         if not tr[0]["data"] or any(t["data"] for t in tr[1:]):
             raise LayoutNotSupported("deep read handles discs with one data track first (plain data or mixed mode); "
                                      "this disc starts with music or has several data tracks")
-        starts = [0] + [t["lba"] - (150 if i == 1 else 0) for i, t in enumerate(tr) if i > 0] + [leadout]
+        # pauses before music tracks 3, 4, ... (INDEX 00) from the Q subchannel, so files are cut where
+        # redump.org cuts them; track 2 (first music after the data track) always owns a 2-second pre-gap
+        import subq
+        gaps, q_answered = {}, None
+        if len(tr) > 2 and getattr(d, "read_q", None):
+            gaps, q_answered = subq.measure_gaps(d.read_q, [{**t, "new_session": False} for t in tr], say)
+        pg = [0] * len(tr)
+        for i in range(1, len(tr)):
+            pg[i] = 150 if i == 1 else max(0, min(gaps.get(tr[i]["n"], 0), tr[i]["lba"] - tr[i - 1]["lba"] - 1))
+        res["gaps"] = {str(k): v for k, v in gaps.items()}
+        if any(pg[2:]):
+            res["notes"].append("pauses before music tracks measured from the subchannel (each belongs to its "
+                                "track's file, as redump.org stores them): " +
+                                ", ".join(f"track {tr[i]['n']:02d} {pg[i] / 75:.2f} s" for i in range(2, len(tr)) if pg[i]))
+        elif q_answered is False:
+            res["notes"].append("the drive gave no subchannel Q, so pauses between music tracks were not measured")
+        pre = [t["n"] for t in tr if not t["data"] and t.get("ctrl", 0) & 1]
+        if pre:
+            res["preemphasis_tracks"] = pre
+            res["notes"].append("pre-emphasis flag set on music track(s) " + ", ".join(f"{n:02d}" for n in pre) +
+                                " (FLAGS PRE in the CUE)")
+        starts = [0] + [t["lba"] - pg[i] for i, t in enumerate(tr) if i > 0] + [leadout]
         sizes = [(starts[i + 1] - starts[i]) * RAW for i in range(len(tr))]
         names = [f"{base} (Track {t['n']:02d}).bin" for t in tr]
         cands = find_games(sizes) if find_games else []
@@ -1398,7 +1419,14 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
             for k, t in enumerate(tr):
                 mode = "MODE2/2352" if (k == 0 and r.mode == 2) else ("MODE1/2352" if t["data"] else "AUDIO")
                 fo.write(f'FILE "{names[k]}" BINARY\n  TRACK {t["n"]:02d} {mode}\n')
-                fo.write("    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n" if k == 1 else "    INDEX 01 00:00:00\n")
+                fl = subq.cue_flags(t.get("ctrl", 0)) if not t["data"] else []
+                if fl:
+                    fo.write(f"    FLAGS {' '.join(fl)}\n")
+                if pg[k]:
+                    g = pg[k]
+                    fo.write(f"    INDEX 00 00:00:00\n    INDEX 01 {g // 4500:02d}:{g // 75 % 60:02d}:{g % 75:02d}\n")
+                else:
+                    fo.write("    INDEX 01 00:00:00\n")
         res["files"] = [cue] + [os.path.join(ddir, n) for n in names] + [iso]
         try:
             d.set_speed(None)

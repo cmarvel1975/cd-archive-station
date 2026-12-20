@@ -126,16 +126,16 @@ roadmap. 🗺️
 
 | Layout | Example | Pitfall | Status |
 |---|---|---|:---:|
-| **Mixed mode** (data track 1, music after) | Most 1990s PC games with CD music | Needs BIN/CUE, not ISO; music needs offset correction | ✅ |
+| **Mixed mode** (data track 1, music after) | Most 1990s PC games with CD music | Needs BIN/CUE, not ISO; music needs offset correction; the pause before each song (INDEX 00) belongs to that song's file | ✅ 🆕 0.10 pauses measured from the Q subchannel |
 | **Music first, data later / several data tracks** | Some PC games (Monsters vs. Aliens) | Imagers that assume data on track 1 fail | 🗺️ (in progress separately) |
 | **CD-Extra / Enhanced CD** (music, then data in a 2nd session) | Music CDs with a video or website | The music ends 11,400 sectors before the data starts; a plain ISO copy misses the music, an audio rip misses the data | 🆕 detected and reported; AccurateRip/CTDB IDs handle the session gap |
 | **Multisession data discs** | Home-burned CD-Rs added to over time | Only the last session's file system is shown; earlier sessions' files hide | 🆕 session count recorded and flagged |
 | **Mode 2 / XA** | PlayStation, Video CD, Photo CD | 2336/2352-byte sectors; ISO tools throw data away | ✅ (deep read) |
 | **Hybrid Mac/PC** | Many 1990s CD-ROMs | Windows shows the ISO side only; HFS files are invisible | ✅ the image keeps both; a file copy does not |
-| **Hidden track before track 1 (HTOA)** | Some music CDs | Audio in track 1's pregap; most drives can't reach it | ⚠️ |
+| **Hidden track before track 1 (HTOA)** | Some music CDs | Audio in track 1's pregap; most drives can't reach it | ✅ 🆕 0.10: kept at the start of track 1's file (INDEX 00), when the drive reads it |
 | **Long file names** | Joliet / Rock Ridge discs | 8.3 names only in naive readers | ✅ |
 | **Catalog number, ISRC, CD-Text** | Most pressed music CDs | A BIN/CUE drops them unless asked | 🆕 read from the drive, written into the CUE (CATALOG, ISRC) and the report |
-| **Pre-emphasis** | Some 1980s music CDs | A flag in the subchannel; players apply a filter | ⚠️ needs subchannel reads |
+| **Pre-emphasis** | Some 1980s music CDs | A flag in the subchannel; players apply a filter | ✅ 🆕 0.10: from the TOC flags, written as `FLAGS PRE` in the CUE |
 | **Subchannel data** (CD+G karaoke, LibCrypt, SafeDisc 2.9+) | Karaoke discs, PAL PS1 games | Lost in plain BIN/CUE | ⚠️ needs raw-reading drive + redumper |
 | **GD-ROM, UMD, Wii/GameCube** | Dreamcast, PSP, Nintendo | Proprietary formats | ⚠️ special drives/consoles |
 
@@ -203,7 +203,7 @@ flowchart LR
 | Losing the original disc | Store discs upright in jewel cases, 20-50 % humidity, under 23 °C, away from light | 🛠️ |
 | Formats going obsolete | BIN/CUE + ISO are open and documented; CHD is a lossless compressed option | ✅ |
 | Repairing a damaged archive file | Repair from redump-proven sources or a second copy | ✅ |
-| Recovery data (PAR2 / dvdisaster-style) | Extra parity files that repair a damaged image without a second copy | 🗺️ |
+| Recovery data (PAR2 / dvdisaster-style) | Extra parity files that repair a damaged image without a second copy | ✅ 🆕 0.10: PAR2 recovery files per disc; Library health check repairs from them |
 
 <details>
 <summary><b>How long discs last</b> (Canadian Conservation Institute, temperature and humidity only)</summary>
@@ -237,7 +237,7 @@ archive, and why the image needs its own checks.
 | **CUETools** | CTDB verify **and repair** of audio rips | Windows | Verify built in; CTDB parity repair 🗺️ |
 | **IsoBuster** | Browsing every session/file system, salvage | Windows | Salvage + session detection built in |
 | **ddrescue** | Map-file recovery of damaged media | Linux | Same idea as the app's map file and turn-by-turn reads |
-| **dvdisaster** | Error-correction data for discs/images | Linux/Win | Recovery data 🗺️ |
+| **dvdisaster** | Error-correction data for discs/images | Linux/Win | Same idea; the app uses PAR2 (par2cmdline-turbo) 🆕 |
 | **chdman** | Lossless compressed CHD images | All | Used for importing CHDs |
 
 ---
@@ -255,7 +255,7 @@ archive, and why the image needs its own checks.
 - [x] **🩺 Library health check**: finds saved files that changed or went missing on disk, with a report and history.
 - [x] **Disc facts kept**: catalog number (barcode), ISRC per music track, CD-Text, number of sessions. Written into
       the CUE (CATALOG / ISRC), the read report and the proof file; a multisession disc gets a warning.
-- [ ] Recovery data (PAR2) for each saved image
+- [x] Recovery data (PAR2) for each saved image (0.10.0)
 - [ ] CTDB parity repair of damaged music tracks
 - [ ] Merge reads from two drives
 

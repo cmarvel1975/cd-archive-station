@@ -354,7 +354,7 @@ class Drive:
         out = []
         for o in range(4, min(ln, len(d)), 8):
             e = d[o:o + 8]
-            out.append({"n": e[2], "data": bool(e[1] & 0x04), "lba": struct.unpack(">i", e[4:8])[0]})
+            out.append({"n": e[2], "data": bool(e[1] & 0x04), "lba": struct.unpack(">i", e[4:8])[0], "ctrl": e[1] & 0x0F})
         return out
 
     def sessions(self):
@@ -449,6 +449,17 @@ class Drive:
         if len(d) < count * per:
             raise ScsiError("short read")
         return [(d[i * per:i * per + RAW], d[i * per + RAW:(i + 1) * per] if c2 else None) for i in range(count)]
+
+    def read_q(self, lba, count):
+        """READ CD with the formatted Q sub-channel (selection 010b): 16 bytes of Q for each of count sectors
+        (track, index, times, flags; see subq.py). Any sector type; raises ScsiError if the drive refuses."""
+        per = RAW + 16
+        cdb = [0xBE, 0, (lba >> 24) & 255, (lba >> 16) & 255, (lba >> 8) & 255, lba & 255,
+               (count >> 16) & 255, (count >> 8) & 255, count & 255, 0xF8, 0x02, 0]
+        d = self.cmd(cdb, count * per, timeout=30)
+        if len(d) < count * per:
+            raise ScsiError("short read")
+        return [d[i * per + RAW:(i + 1) * per] for i in range(count)]
 
     def read_user(self, lba, count, timeout=60):
         """READ(10): 2048-byte user data sectors (any data sector, also past the file system)."""

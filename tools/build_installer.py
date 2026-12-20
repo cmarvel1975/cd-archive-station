@@ -3,7 +3,7 @@ import base64, hashlib, io, os, re, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP_FILES = ["cdarchive.py", "nested.py", "salvage.py", "redump.py", "cooked.py", "rawgen.py", "station_ui.py", "ui_call.py",
-             "cdsector.py", "scsi.py", "deepread.py", "iso9660.py", "isowrite.py", "repair.py", "tools.py", "mountplay.py", "share.py", "network.py", "direct.py", "drivecard.py", "beacon.py", "winerun.py", "wineextras.py", "importer.py", "imageconv.py", "movies.py", "artwork.py", "libmove.py", "safety.py", "hostos.py", "audioverify.py", "fixity.py", "discset.py",
+             "cdsector.py", "scsi.py", "deepread.py", "iso9660.py", "isowrite.py", "repair.py", "tools.py", "mountplay.py", "share.py", "network.py", "direct.py", "drivecard.py", "beacon.py", "winerun.py", "wineextras.py", "importer.py", "imageconv.py", "movies.py", "artwork.py", "libmove.py", "safety.py", "hostos.py", "audioverify.py", "fixity.py", "discset.py", "protscan.py", "recovery.py", "subq.py",
              "CDArchiveStation.ps1", "ui/index.html"]
 REDUMPER_TAG = "b779"
 
@@ -21,6 +21,8 @@ def main():
             z.write(os.path.join(ROOT, "src", f), f)
         z.write(os.path.join(ROOT, "installer", "cdarchive.ico"), "cdarchive.ico")
         z.writestr("VERSION", version + "\n")
+        for f in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+            z.write(os.path.join(ROOT, f), f)
     data = buf.getvalue()
     tpl = open(os.path.join(ROOT, "installer", "Install-CDArchiveStation.template.ps1"), encoding="utf-8").read()
     out = (tpl.replace("__VERSION__", version).replace("__REDUMPER_TAG__", REDUMPER_TAG)

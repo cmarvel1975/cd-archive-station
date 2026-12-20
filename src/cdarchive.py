@@ -39,7 +39,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.9.1"
+APP_VERSION = "0.10.0"
 
 
 def library_root(c):
@@ -678,6 +678,12 @@ def write_submission(ddir, base, title, r, hs, status, vi):
            "tracks": tracks, "cue": {"name": cue, "text": cue_text},
            "volume": vol or {}, "copy_protection": prot.get("name", ""),
            "copy_protection_physical": bool(prot.get("dpm")), "status": status}
+    ps = r.get("protection_scan") or {}
+    if ps.get("scanned"):
+        out["copy_protection_scan"] = {"program": "BinaryObjectScanner", "protections": ps.get("protections", []),
+                                       "other": ps.get("other", []), "files": ps.get("files", {})}
+        if ps.get("protections") and not out["copy_protection"]:
+            out["copy_protection"] = ", ".join(ps["protections"])
     dm = r.get("disc_meta") or {}
     if dm:
         out["common"]["barcode_mcn"] = dm.get("mcn", "")
@@ -693,6 +699,47 @@ def write_submission(ddir, base, title, r, hs, status, vi):
     with open(path, "w", encoding="utf-8") as fo:
         json.dump(out, fo, indent=1)
     return path
+
+
+def protection_scan(ddir, base, iso, r):
+    """Copy-protection scan of the saved ISO with BinaryObjectScanner (protscan.py). Never fails a read."""
+    if not _cfg.get("protection_scan", True) or not iso or not os.path.exists(iso):
+        return None
+    import protscan
+    import tools
+    stage(base, "Looking for copy protection in the saved image (BinaryObjectScanner)")
+    try:
+        exe = tools.protectionscan()
+    except Exception as e:                       # noqa: BLE001  offline, no download for this computer, ...
+        res = {"scanned": False, "note": f"copy-protection scan not run: {e}"}
+    else:
+        res = protscan.scan(iso, exe, progress=lambda m: stage(base, m))
+    try:
+        with open(os.path.join(ddir, "protection_scan.json"), "w", encoding="utf-8") as fo:
+            json.dump({**res, "date": now()}, fo, indent=1)
+    except OSError:
+        pass
+    r["protection_scan"] = res
+    applog(f"{base}: {res['note']}")
+    return res
+
+
+def make_recovery(ddir, base, r=None):
+    """PAR2 recovery files for the files in the disc's .hashes.txt (recovery.py). Never fails a read."""
+    import recovery
+    import tools
+    pct = int(_cfg.get("recovery_percent", recovery.DEFAULT_PERCENT))
+    if pct <= 0:
+        return None
+    stage(base, f"Making recovery files ({pct} %) so damage on disk can be repaired later")
+    try:
+        res = recovery.create(ddir, base, tools.par2(), pct)
+    except Exception as e:                       # noqa: BLE001
+        res = {"made": False, "note": f"recovery files not made: {e}"}
+    if r is not None:
+        r["recovery"] = res
+    applog(f"{base}: {res['note']}", "INFO" if res.get("made") else "WARN")
+    return res
 
 
 def make_zip(zip_path, files):
@@ -1038,18 +1085,70 @@ def music_check(ddir, base, r, align):
 
 
 def cmd_health(a):
-    """Library health check: every saved file against the checksums written when it was read (fixity.py)."""
+    """Library health check: every saved file against the checksums written when it was read (fixity.py).
+    --repair: damaged discs that have recovery files (recovery.py) are repaired, then the library is checked again."""
     import fixity
     roots = [ROOT, FIXED_ROOT, PATCHED_ROOT]
     res = fixity.check(roots, progress=lambda m: stage("library", m), quick=a.quick)
+    repaired, unrepaired = [], []
+    if getattr(a, "repair", False) and any(not x["ok"] for x in res["discs"]):
+        import recovery
+        import tools
+        try:
+            exe = tools.par2()
+        except Exception as e:                   # noqa: BLE001
+            exe = None
+            applog(f"repair from recovery files not possible: {e}", "WARN")
+        for x in [x for x in res["discs"] if not x["ok"]]:
+            d = os.path.join(LIB, x["dir"])
+            if not exe or not recovery.has(d):
+                unrepaired.append(x["dir"])
+                continue
+            stage("library", f"Repairing {x['dir']} from its recovery files")
+            rr = recovery.repair(d, exe)
+            log_session(f"RECOVERY REPAIR {x['dir']}: {rr['note']}")
+            (repaired if rr["state"] in ("repaired", "ok") else unrepaired).append(x["dir"])
+        if repaired:
+            res = fixity.check(roots, progress=lambda m: stage("library", m), quick=a.quick)
     res = fixity.save(LIB, res)
     c = res["counts"]
     txt = (f"{res['checked']} disc folder(s) checked: " + ("every file unchanged" if not res["damaged"] else
            f"{res['damaged']} damaged ({c['changed']} changed, {c['size']} different size, {c['missing']} missing): see LIBRARY_HEALTH.md"))
+    if repaired:
+        txt += f"; repaired from recovery files: {', '.join(repaired)}"
     log_session("HEALTH " + txt)
     applog(txt, "WARN" if res["damaged"] else "INFO")
     stage("library", txt)
-    print("RESULT", json.dumps({"summary": txt, "damaged": res["damaged"], "checked": res["checked"]}), flush=True)
+    print("RESULT", json.dumps({"summary": txt, "damaged": res["damaged"], "checked": res["checked"],
+                                "repaired": repaired, "not_repaired": unrepaired}), flush=True)
+
+
+def cmd_recovery(a):
+    """Make recovery files for discs saved before 0.10 (or again, after a change): one disc, or --all discs that
+    have none yet."""
+    import recovery
+    if a.all:
+        dirs = sorted(os.path.dirname(m) for root in (ROOT, FIXED_ROOT, PATCHED_ROOT) if os.path.isdir(root)
+                      for m in __import__("fixity").manifests(root))
+        dirs = [d for d in dirs if not recovery.has(d)]
+    else:
+        if not a.package or not a.disc:
+            print("ERROR give --package and --disc, or --all")
+            sys.exit(2)
+        dirs = [os.path.join(ROOT, norm(a.package), f"Disc_{a.disc:02d}")]
+    made = 0
+    for d in dirs:
+        man = sorted(f for f in os.listdir(d) if f.endswith(".hashes.txt")) if os.path.isdir(d) else []
+        if not man:
+            print(f"skipped {d}: no checksum list")
+            continue
+        base = man[0][:-len(".hashes.txt")]
+        rv = make_recovery(d, base)
+        made += bool(rv and rv.get("made"))
+        print(f"{os.path.relpath(d, LIB)}: {rv['note'] if rv else 'recovery files are turned off in Settings'}", flush=True)
+    txt = f"recovery files made for {made} of {len(dirs)} disc folder(s)"
+    stage("library", txt)
+    print("RESULT", json.dumps({"summary": txt, "made": made, "folders": len(dirs)}), flush=True)
 
 
 def cmd_musiccheck(a):
@@ -1160,6 +1259,12 @@ def cmd_standard(a):
     notes += r.get("notes", [])
     if a.notes:
         notes.append(a.notes)
+    ps = protection_scan(ddir, base, iso, r)
+    if ps:
+        notes.append(ps["note"])
+    rv = make_recovery(ddir, base, r)
+    if rv:
+        notes.append(rv["note"])
     with open(os.path.join(ddir, "standard_read.json"), "w", encoding="utf-8") as fo:
         json.dump({k: v for k, v in r.items() if k != "files"}, fo, indent=1)
     try:
@@ -1259,6 +1364,7 @@ def cmd_refine(a):
         write_submission(ddir, base, old.get("title") or pkg, r, hs, status, vi)
     except Exception as e:
         applog(f"{base}: submission file not written ({e})", "WARN")
+    make_recovery(ddir, base, r)
     write_read_report(ddir, base, old.get("title") or pkg, r, imp, status, verdict)
     if old:
         per = r.get("redump_tracks") or []
@@ -1417,6 +1523,24 @@ def write_read_report(ddir, base, title, r, imp, status, verdict):
     if r.get("notes"):
         L += ["", "## Notes", ""] + [f"- {n}" for n in r["notes"]]
     L += ["", "Every step is in `read_log.jsonl`."]
+    ps = r.get("protection_scan")
+    if ps:
+        L += ["", "## Copy-protection scan (BinaryObjectScanner)", ""]
+        if not ps.get("scanned"):
+            L.append(f"- Not scanned: {ps.get('note', '')}")
+        else:
+            L.append("- Protection: " + (", ".join(f"**{x}**" for x in ps["protections"]) if ps.get("protections") else "none found"))
+            if ps.get("other"):
+                L.append("- Installers and packers (not protection): " + ", ".join(ps["other"]))
+            hits = [(f, n) for f, n in sorted(ps.get("files", {}).items())][:40]
+            if hits:
+                L += ["", "| File | Found |", "|---|---|"] + [f"| `{f}` | {', '.join(n)} |" for f, n in hits]
+    rv = r.get("recovery")
+    if rv:
+        L += ["", "## Recovery files", "", f"- {rv.get('note', '')}"]
+        if rv.get("made"):
+            L.append("- If the library health check ever finds this disc's files damaged on disk, "
+                     "**Repair from recovery files** rebuilds them (the files must then match their SHA-256 again).")
     open(os.path.join(ddir, "READ_REPORT.md"), "w", encoding="utf-8").write("\n".join(L) + "\n")
 
 
@@ -1503,6 +1627,9 @@ def cmd_deep(a):
     verdict = _verdict(r, imp)
     rec = sum(t.get("recovered", 0) for t in r["tracks"])
     notes = [verdict] + r["nested_notes"] + [mt["summary"]] + r.get("notes", []) + ([mc["summary"]] if mc else []) + ([a.notes] if a.notes else [])
+    for extra in (protection_scan(ddir, base, iso, r), make_recovery(ddir, base, r)):
+        if extra:
+            notes.append(extra["note"])
     per = r.get("redump_tracks") or []
     with open(os.path.join(ddir, "read_result.json"), "w", encoding="utf-8") as fo:
         json.dump({**{k: v for k, v in r.items() if k != "files"}, "impact": imp, "status": status, "verdict": verdict}, fo, indent=1, default=str)
@@ -1938,6 +2065,11 @@ def finalize(a, pkg, base, ddir, work, stamp, vi, rc, text, t0):
             notes.append(mt["summary"])
             if not mt["ok"] and status == "VERIFIED" and "could not run" not in mt["summary"]:
                 status = "COMPLETED_WITH_ERRORS"
+        if want != "zip":
+            isop = os.path.join(ddir, base + ".iso")
+            for extra in (protection_scan(ddir, base, isop, {}), make_recovery(ddir, base)):
+                if extra:
+                    notes.append(extra["note"])
         if want == "zip" and fmt == "BIN/CUE":
             stage(base, "Packing ZIP and testing every member CRC")
             members = [os.path.join(ddir, f) for f in [base + ".cue"] + bins]
@@ -2353,6 +2485,9 @@ def main():
     mv.add_argument("--disc", type=int); mv.add_argument("--to-disc", type=int); mv.add_argument("--title", default="")
     hc = sp.add_parser("health", help="check every saved file against its checksums (bit rot)")
     hc.add_argument("--quick", action="store_true", help="compare file sizes only")
+    hc.add_argument("--repair", action="store_true", help="repair damaged discs from their recovery files")
+    rc_ = sp.add_parser("recovery", help="make PAR2 recovery files for a saved disc (or --all that have none)")
+    rc_.add_argument("--package"); rc_.add_argument("--disc", type=int); rc_.add_argument("--all", action="store_true")
     mc_ = sp.add_parser("musiccheck", help="check a saved disc's music tracks against AccurateRip and CTDB")
     mc_.add_argument("--package", required=True); mc_.add_argument("--disc", type=int, required=True)
     for p_ in (i, sv, st, dp):
@@ -2369,7 +2504,7 @@ def main():
     fn = {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
      "finish": cmd_finish, "set": cmd_set, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill,
      "deep": cmd_deep, "refine": cmd_refine, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
-     "musiccheck": cmd_musiccheck, "health": cmd_health, "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
+     "musiccheck": cmd_musiccheck, "health": cmd_health, "recovery": cmd_recovery, "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
     code = 0
     if a.c in AWAKE_COMMANDS:
         keep_awake()

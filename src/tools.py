@@ -4,6 +4,10 @@
 * DOSBox Staging    runs DOS games and their installers with the CD image mounted (music tracks included)
 * cloudflared       Cloudflare's tunnel program: gives library sharing a private https link without
                     port forwarding (a "quick tunnel": no Cloudflare account, nothing stored on a server)
+* ProtectionScan    BinaryObjectScanner's copy-protection scanner (MIT licence): names the protection on a saved
+                    disc image after a read (protscan.py)
+* par2              par2cmdline-turbo (GPL-2, run as its own program): recovery files that repair a saved image
+                    damaged on disk (recovery.py). Linux: the distribution's par2 package
 * Game helpers      need admin, so they are installed together behind ONE Windows permission prompt:
   - WinCDEmu        virtual drive for BIN/CUE images with music tracks in Windows itself (signed driver)
   - DirectX 9       Microsoft's June 2010 runtime (d3dx9, xinput, xaudio): many 1998-2010 games need it
@@ -38,7 +42,7 @@ NO_WINDOW = hostos.NO_WINDOW
 # Linux: the distribution's own packages (signed by Ubuntu / Fedora) instead of downloads.
 LINUX_PACKAGES = {"7z": ("7zip", "7zip"), "dosbox": ("dosbox", "dosbox-staging"), "ffmpeg": ("ffmpeg", "ffmpeg-free"),
                   "wine": ("wine", "wine"), "clamscan": ("clamav", "clamav clamav-freshclam"),
-                  "chdman": ("mame-tools", "mame-tools")}
+                  "chdman": ("mame-tools", "mame-tools"), "par2": ("par2", "par2cmdline")}
 
 
 def system_tool(*names):
@@ -89,6 +93,10 @@ REDUMPER = {"tag": "b779", "repo": "superg/redumper",          # same build the 
 MAME = {"tag": "mame0289", "repo": "mamedev/mame",                  # chdman.exe comes out of MAME's own release
         "x64": ("mame0289b_x64.exe", "a1aa7912168c9d1b05e611906bc21b8b9be3935822aead36d12a1da363150b7d"),
         "arm64": ("mame0289b_arm64.exe", "f4cb463256c34b6772aee5bc553e770aca8204c31f1f947e849d8f8495bc6346")}
+
+
+PROTECTIONSCAN_REPO = "SabreTools/BinaryObjectScanner"
+PAR2_REPO = "animetosho/par2cmdline-turbo"
 
 
 PROGRESS = None          # optional hook (bytes_so_far, total_or_0): the app shows a progress bar with it
@@ -584,6 +592,90 @@ def install_helpers(items=None, log=print):
 
 def install_wincdemu():
     return install_helpers(["wincdemu"])
+
+
+def _rid(machine=None):
+    """.NET-style runtime id of this computer: win-x64, win-arm64, linux-x64, linux-arm64."""
+    m = (machine or platform.machine()).lower()
+    arm = m in ("aarch64", "arm64")
+    return ("linux-" if hostos.LINUX else "win-") + ("arm64" if arm else "x64")
+
+
+def pick_protectionscan_asset(assets, rid):
+    """The newest-.NET Release build of ProtectionScan for this computer from a release's assets
+    (named ProtectionScan_<version>_<framework>_<rid>_release.zip), or None."""
+    best = None
+    for a in assets:
+        m = re.match(r"^ProtectionScan.*_net(\d+)\.(\d+)_" + re.escape(rid) + r"_release\.zip$", a.get("name", ""))
+        if m:
+            key = (int(m.group(1)), int(m.group(2)))
+            if not best or key > best[0]:
+                best = (key, a)
+    return best[1] if best else None
+
+
+def pick_par2_asset(assets, machine=None):
+    """par2cmdline-turbo's Windows zip for this computer from a release's assets, or None."""
+    m = (machine or platform.machine()).lower()
+    arch = "arm64" if m in ("aarch64", "arm64") else "x64"
+    for a in assets:
+        n = a.get("name", "").lower()
+        if n.endswith(".zip") and "win" in n and arch in n:
+            return a
+    return None
+
+
+def _github_zip_tool(name, repo, pick, exe_names):
+    """Download the newest release asset chosen by pick(assets) into TOOLS/<name>, checked against GitHub's
+    published SHA-256 (no checksum = not installed), and return the path of the first of exe_names in it."""
+    import io
+    root = os.path.join(TOOLS, name)
+    for dp, _, fs in os.walk(root):
+        for f in fs:
+            if f in exe_names:
+                return os.path.join(dp, f)
+    rel = json.loads(_get(f"https://api.github.com/repos/{repo}/releases/latest", 30))
+    asset = pick(rel.get("assets", []))
+    if not asset:
+        raise RuntimeError(f"no download for this computer in the newest {name} release")
+    want = str(asset.get("digest") or "").replace("sha256:", "")
+    if not want:
+        raise RuntimeError(f"GitHub published no checksum for {name}; not installing an unchecked download")
+    data = _get(asset["browser_download_url"], 600)
+    _check(data, want, name)
+    tmp = root + ".download"
+    shutil.rmtree(tmp, ignore_errors=True)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for m in z.infolist():                       # refuse paths that would land outside the folder
+            dest = os.path.realpath(os.path.join(tmp, m.filename))
+            if not dest.startswith(os.path.realpath(tmp) + os.sep):
+                raise RuntimeError(f"{name} download has an unsafe path; not installing it")
+        z.extractall(tmp)
+    exe = next((os.path.join(dp, f) for dp, _, fs in os.walk(tmp) for f in fs if f in exe_names), None)
+    if not exe:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise RuntimeError(f"{name} was not found in the download")
+    if hostos.LINUX:
+        os.chmod(exe, 0o755)
+    with open(os.path.join(tmp, "VERSION.txt"), "w") as f:
+        f.write(rel.get("tag_name", ""))
+    shutil.rmtree(root, ignore_errors=True)
+    os.replace(tmp, root)
+    return _github_zip_tool(name, repo, pick, exe_names)
+
+
+def protectionscan():
+    """Path to ProtectionScan (BinaryObjectScanner), downloading the newest official release on first use."""
+    rid = _rid()
+    return _github_zip_tool("protectionscan", PROTECTIONSCAN_REPO, lambda a: pick_protectionscan_asset(a, rid),
+                            ("ProtectionScan.exe", "ProtectionScan"))
+
+
+def par2():
+    """Path to par2 (par2cmdline-turbo on Windows, downloaded on first use; the distribution's par2 on Linux)."""
+    if hostos.LINUX:
+        return _need("par2")
+    return _github_zip_tool("par2", PAR2_REPO, pick_par2_asset, ("par2.exe",))
 
 
 def status():

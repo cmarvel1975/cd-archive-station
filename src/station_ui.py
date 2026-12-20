@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.9.1"
+APP_VERSION = "0.10.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -354,7 +354,8 @@ class DriveWatch(threading.Thread):
 
 
 DONE_TITLES = {"image": "Disc read", "refine": "Second try at damaged sectors", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
-               "extract": "File copy", "musiccheck": "Music track check", "health": "Library health check"}
+               "extract": "File copy", "musiccheck": "Music track check", "health": "Library health check",
+               "recovery": "Recovery files"}
 
 
 def done_message(action, code, stopped, meta):
@@ -659,7 +660,14 @@ def run_action(d):
             args.append("--eject")
         return JOB.start("refine", args, meta)
     if a == "health":
-        return JOB.start("health", ["health"] + (["--quick"] if d.get("quick") else []), {"title": "Library"})
+        return JOB.start("health", ["health"] + (["--quick"] if d.get("quick") else []) + (["--repair"] if d.get("repair") else []),
+                         {"title": "Library"})
+    if a == "recovery":
+        if d.get("all"):
+            return JOB.start("recovery", ["recovery", "--all"], {"title": "Library"})
+        if not (pkg and disc.isdigit()):
+            return False, "Choose a disc first."
+        return JOB.start("recovery", ["recovery", "--package", pkg, "--disc", disc], meta)
     if a == "musiccheck":
         if not (pkg and disc.isdigit()):
             return False, "Choose a disc first."
@@ -909,6 +917,8 @@ def state():
                                                "read_plan": c.get("read_plan", "deep"),
                                                "reread_minutes": c.get("reread_minutes", 90),
                                                "eject_after": c.get("eject_after", True),
+                                               "protection_scan": c.get("protection_scan", True),
+                                               "recovery_percent": c.get("recovery_percent", 5),
                                                "github_token_set": bool(c.get("github_token_dpapi") or c.get("github_token")),
                                                "virustotal_key_set": has_secret(c, "virustotal_key"),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
@@ -2369,6 +2379,10 @@ class H(BaseHTTPRequestHandler):
                 c["reread_minutes"] = max(5, min(1440, int(d["reread_minutes"])))
             if "eject_after" in d:
                 c["eject_after"] = bool(d["eject_after"])
+            if "protection_scan" in d:
+                c["protection_scan"] = bool(d["protection_scan"])
+            if str(d.get("recovery_percent", "")).isdigit():
+                c["recovery_percent"] = max(0, min(30, int(d["recovery_percent"])))
             if clean_drive(d.get("drive")):
                 c["drive"] = clean_drive(d.get("drive"))
             if d.get("read_mode") in ("deep", "raw", "standard"):

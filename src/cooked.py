@@ -84,7 +84,7 @@ def read_toc(drive):
     for i in range(last - first + 2):
         e = raw[4 + 8 * i: 12 + 8 * i]
         ctrl, num, m, s, f = e[1] & 0x0F, e[2], e[5], e[6], e[7]   # CONTROL is the low nibble (ADR high)
-        tracks.append({"n": num, "data": bool(ctrl & 4), "lba": (m * 60 + s) * 75 + f - 150})
+        tracks.append({"n": num, "data": bool(ctrl & 4), "lba": (m * 60 + s) * 75 + f - 150, "ctrl": ctrl})
     return tracks
 
 
@@ -252,6 +252,13 @@ class _Io:
             return None
         return raw[15] & 3 or None
 
+    def read_q(self, lba, n):
+        """16 bytes of formatted Q subchannel per sector (subq.py); raises when the drive will not give it."""
+        d = self._d()
+        if not d:
+            raise OSError("subchannel reads not available")
+        return d.read_q(lba, n)
+
     def cooked(self, lba, n):
         if self.f is None:
             self.f = open("\\\\.\\" + self.drive.rstrip("\\") if _k32 is not None else self.drive, "rb", buffering=0)
@@ -280,7 +287,7 @@ class _Io:
         self.f = self.audio_h = self.scsi = None
 
 
-def plan_layout(toc, sessions=1, last_session_track=1, modes=None):
+def plan_layout(toc, sessions=1, last_session_track=1, modes=None, gaps=None):
     """Where each track file starts and ends, redump-style. Returns [{n, data, start, end, pregap, session}].
 
     * a track whose type differs from the one before (data -> audio, audio -> data, Mode 1 -> Mode 2) owns
@@ -288,7 +295,12 @@ def plan_layout(toc, sessions=1, last_session_track=1, modes=None):
     * a track of the same type as the one before starts at its TOC address
     * the first track of a second session starts at its TOC address; the session gap before it (lead-out,
       lead-in, pre-gap) cannot be read and belongs to no file
+    * a music track that follows another music track owns the pause before it (INDEX 00) when its length was
+      measured from the Q subchannel (gaps: {track number: sectors}, subq.py); unmeasured, it starts at INDEX 01
+    * music track 1 starting after sector 0 owns everything before it (a hidden track or a pause): its file
+      starts at sector 0, INDEX 01 inside it, as redump.org stores it
     modes: {track number: 1 or 2} for data tracks (Mode 1 when not given)"""
+    gaps = gaps or {}
     modes = modes or {}
     kind = lambda t: modes.get(t["n"], 1) if t["data"] else 0
     tr = [t for t in toc if t["n"] != 0xAA]
@@ -301,6 +313,10 @@ def plan_layout(toc, sessions=1, last_session_track=1, modes=None):
     for i, t in enumerate(tr):
         new_session = sessions == 2 and t["n"] == last_session_track and i > 0
         pregap = 150 if (i > 0 and not new_session and kind(t) != kind(tr[i - 1])) else 0
+        if i > 0 and not new_session and kind(t) == 0 and kind(tr[i - 1]) == 0 and t["n"] in gaps:
+            pregap = max(0, min(int(gaps[t["n"]]), t["lba"] - tr[i - 1]["lba"] - 1))
+        if i == 0 and not t["data"] and t["lba"] > 0:
+            pregap = t["lba"]                     # hidden track / pause before track 1 (HTOA)
         out.append({"n": t["n"], "data": t["data"], "start": t["lba"] - pregap, "pregap": pregap,
                     "session": 2 if (sessions == 2 and t["n"] >= last_session_track) else 1,
                     "new_session": new_session, "mode": modes.get(t["n"], 1) if t["data"] else None})
@@ -348,9 +364,33 @@ def _image(io, ddir, base, progress, passes, find_game, zlib, rawgen):
     if sum(1 for t in toc if t["n"] != 0xAA) > 1:
         nses, last_first = io.sessions()
     modes = {t["n"]: io.data_mode(t["lba"]) or 1 for t in toc if t["n"] != 0xAA and t["data"]}
-    lay = plan_layout(toc, nses, last_first, modes)
+    tr_list = [t for t in toc if t["n"] != 0xAA]
+    gaps, q_answered = {}, None
+    if sum(1 for t in tr_list if not t["data"]) > 1 and hasattr(io, "read_q"):
+        import subq
+        ltoc = [{**t, "new_session": nses == 2 and t["n"] == last_first and i > 0} for i, t in enumerate(tr_list)]
+        gaps, q_answered = subq.measure_gaps(io.read_q, ltoc, say)
+    lay = plan_layout(toc, nses, last_first, modes, gaps)
     res = {"toc": toc, "files": [], "tracks": [], "bad_sectors": 0, "mismatch": [], "notes": [],
            "sessions": nses, "layout": [{k: t[k] for k in ("n", "data", "start", "end", "pregap")} for t in lay]}
+    res["gaps"] = {str(k): v for k, v in gaps.items()}
+    if gaps and any(gaps.values()):
+        res["notes"].append("pauses before music tracks measured from the subchannel (each belongs to its track's file, "
+                            "as redump.org stores them): " + ", ".join(f"track {k:02d} {v / 75:.2f} s"
+                                                                     for k, v in sorted(gaps.items()) if v))
+    elif q_answered is False:
+        res["notes"].append("the drive gave no subchannel Q, so pauses between music tracks were not measured: each "
+                            "music file starts at its INDEX 01 (all audio is kept; only where files are cut may differ "
+                            "from redump.org)")
+    if lay[0]["pregap"] and not lay[0]["data"]:
+        res["htoa_sectors"] = lay[0]["pregap"]
+        res["notes"].append(f"track 1 starts {lay[0]['pregap'] / 75:.2f} s into the disc: the audio before it (a pause "
+                            "or a hidden track) is kept at the start of track 1's file (INDEX 00)")
+    pre = [t["n"] for t in tr_list if not t["data"] and t.get("ctrl", 0) & 1]
+    if pre:
+        res["preemphasis_tracks"] = pre
+        res["notes"].append("pre-emphasis flag set on music track(s) " + ", ".join(f"{n:02d}" for n in pre) +
+                            " (FLAGS PRE in the CUE: players apply the de-emphasis filter; the audio is stored as on the disc)")
     if nses == 2:
         res["notes"].append(f"disc has 2 sessions (the second starts at track {last_first:02d}); "
                             "the gap between them holds no data and is not part of the image")
@@ -541,6 +581,8 @@ def _image(io, ddir, base, progress, passes, find_game, zlib, rawgen):
         os.remove(p)
 
     # 4. CUE
+    import subq
+    ctrl_of = {t["n"]: t.get("ctrl", 0) for t in tr_list}
     cue = os.path.join(ddir, base + ".cue")
     with open(cue, "x", encoding="utf-8", newline="\r\n") as fo:
         if nses == 2:
@@ -550,6 +592,9 @@ def _image(io, ddir, base, progress, passes, find_game, zlib, rawgen):
                 fo.write("REM LEAD-OUT 01:30:00\nREM SESSION 02\nREM LEAD-IN 01:00:00\nREM PREGAP 00:02:00\n")
             kind = "AUDIO" if not t["data"] else f"MODE{modes.get(k, 1)}/2352"
             fo.write(f'FILE "{names[k]}" BINARY\n  TRACK {t["n"]:02d} {kind}\n')
+            fl = subq.cue_flags(ctrl_of.get(t["n"], 0)) if not t["data"] else []
+            if fl:
+                fo.write(f"    FLAGS {' '.join(fl)}\n")
             if t["pregap"]:
                 fo.write(f"    INDEX 00 00:00:00\n    INDEX 01 {_cue_time(t['pregap'])}\n")
             else:

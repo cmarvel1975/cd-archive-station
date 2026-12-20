@@ -5,6 +5,39 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.10.0] - 2026-12-20
+
+> [!NOTE]
+> This release also carries 0.8.6 (several data tracks / music first), 0.9.0 (AccurateRip + CTDB proof, library
+> health check) and 0.9.1 (guided disc sets), which were never released on their own.
+
+### Added
+- **Copy-protection scan with BinaryObjectScanner.** After every read the saved ISO is scanned by
+  [ProtectionScan](https://github.com/SabreTools/BinaryObjectScanner) (MIT), the scanner redump.org's own front-end
+  MPF uses. It checks program *contents* for 150+ protections (SafeDisc with its version, SecuROM, StarForce,
+  LaserLock, CD-Cops, TAGES, Cactus Data Shield...), where the app's own check only knew a few marker file names.
+  Results go into the read report (per file), `protection_scan.json` and the redump submission file; installers and
+  packers are listed apart. The scan works on a staged copy of the image's files, never on the drive, and never fails a
+  read. Downloaded on first use from the official release (GitHub's SHA-256 checked). Settings: on by default.
+- **Recovery files (PAR2).** Every read now saves PAR2 recovery data next to the image (5 % of its size by default,
+  about 35 MB for a full CD; Settings: 0-30 %, 0 = off). When the library health check finds a file damaged on disk,
+  **🛠️ Repair from recovery files** rebuilds it; a repaired file only counts when it matches its SHA-256 again, and the
+  damaged copy is kept if it doesn't. **🧩 Add recovery files to older discs** covers discs saved before 0.10.
+  Command line: `cdarchive.py recovery --package P --disc N` / `--all`, `cdarchive.py health --repair`.
+  Uses par2cmdline-turbo on Windows (downloaded on first use) and the `par2` package on Linux.
+- **Subchannel track map (Q subchannel).** Standard reads and deep reads now ask the drive for each sector's Q
+  subchannel around every music track to find where the pause before a song (INDEX 00) really starts:
+  - the pause now belongs to that song's file, as on redump.org, so per-track SHA-1s and the CUE match the reference
+    (before, the pause was left at the end of the previous song; all audio was kept either way)
+  - music track 1 that starts after sector 0 keeps the audio before it (a pause or a hidden track, "HTOA") at the
+    start of its file (INDEX 00)
+  - CUE `FLAGS DCP` / `PRE` / `4CH` from the track flags; pre-emphasis is named in the notes
+  - a drive that gives no Q is reported as such and reads exactly as before
+- **LICENSE (MIT)** and **THIRD_PARTY_NOTICES.md** (every helper program the app downloads, with its licence and
+  source); both ship with the installers and the Linux packages.
+- **docs/CD-CLONING-RESEARCH-2026-12.md**: the December 2026 survey of dumping tools, formats, reusable code and
+  licences, with the ranked feature list this release starts on.
+
 ## [0.9.1] - 2026-12-20
 
 ### Added
