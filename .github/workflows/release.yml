@@ -1,7 +1,7 @@
 # Publishes a GitHub Release whenever VERSION on main names a version that has no release yet.
 # Runs only on a self-hosted Linux runner (owner rule: local runners only, no GitHub-hosted jobs).
-# The runner needs python3, pip, pytest, gh, wixl (msitools) and rpm (for rpmbuild) installed once:
-#   sudo apt-get install -y python3-pip wixl gh rpm && python3 -m pip install pytest || { echo "::error::pytest installation failed; install python3-pip and pytest on the self-hosted runner"; exit 1; }
+# The runner needs python3, sudo, gh, wixl (msitools) and rpm (for rpmbuild) installed once:
+#   sudo apt-get install -y python3-pip wixl gh rpm
 # The release carries the MSI (tools/build_msi.py), the one-file PowerShell installer and the Linux packages
 # (tools/build_linux.py: .deb for Ubuntu/Debian, .rpm for Fedora); the in-app updater reads them.
 name: Release
@@ -43,9 +43,14 @@ jobs:
       - name: Build MSI and fallback installer
         if: steps.exists.outputs.found == 'false'
         run: |
-          for t in python3 gh wixl; do
-            command -v "$t" >/dev/null || { echo "::error::$t is missing on this runner (install once: sudo apt-get install -y python3-pip wixl gh)"; exit 1; }
+          for t in python3 sudo gh wixl; do
+            command -v "$t" >/dev/null || { echo "::error::$t is missing on this runner"; exit 1; }
           done
+          # This self-hosted runner's system Python has no pip module. Install the distro package
+          # explicitly rather than assuming that a pip executable or ensurepip is present.
+          sudo apt-get update
+          sudo apt-get install -y python3-pip
+          python3 -m pip --version
           python3 -m pip install pytest
           python3 -m py_compile src/*.py
           python3 -m unittest discover -s tests -v
@@ -66,6 +71,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="${{ steps.v.outputs.version }}"
-          linux=$(ls dist/cd-archive-station_"$v"_all.deb dist/cd-archive-station-"$v"-1.noarch.rpm 2>/dev/null)
+          linux=$(ls dist/cd-archive-station_ "$v"_all.deb dist/cd-archive-station-"$v"-1.noarch.rpm 2>/dev/null)
           gh release create "v$v" "dist/CDArchiveStation-$v.msi" "dist/Install-CDArchiveStation-$v.ps1" $linux \
             --target "$GITHUB_SHA" --title "CD Archive Station $v" --notes-file dist/notes.md --latest
