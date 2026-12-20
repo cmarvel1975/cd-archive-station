@@ -373,8 +373,11 @@ def mount(image, music=False):
             return m["letter"]
     exe = tools.wincdemu_batchmnt()
     if not exe:
-        if target.lower().endswith(".cue"):
+        ext = os.path.splitext(target)[1].lower()
+        if ext == ".cue":
             raise RuntimeError("Mounting with music tracks needs WinCDEmu (Mount & Play -> Install the missing ones).")
+        if ext not in (".iso", ".img"):
+            raise RuntimeError(f"Mounting {ext.upper()} images needs WinCDEmu. Install it from Mount & Play -> Install the missing ones.")
         return mount_iso(target)
     letter = free_letter()
     r = subprocess.run([exe, target, letter, "/wait"], capture_output=True, text=True,
@@ -561,6 +564,7 @@ def image_for(disc_dir, base):
         (os.path.join(disc_dir, base + ".mds"), "mds"),
         (os.path.join(disc_dir, base + ".nrg"), "nrg"),
         (os.path.join(disc_dir, base + ".iso"), "iso"),
+      (os.path.join(disc_dir, base + ".img"), "img"),
     ]
     for path, kind in candidates:
         if not os.path.isfile(path):
