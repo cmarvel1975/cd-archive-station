@@ -20,7 +20,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.8.6"
+APP_VERSION = "0.9.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -347,7 +347,7 @@ class DriveWatch(threading.Thread):
 
 
 DONE_TITLES = {"image": "Disc read", "refine": "Second try at damaged sectors", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
-               "extract": "File copy"}
+               "extract": "File copy", "musiccheck": "Music track check", "health": "Library health check"}
 
 
 def done_message(action, code, stopped, meta):
@@ -569,6 +569,12 @@ def run_action(d):
         if c.get("eject_after", True):
             args.append("--eject")
         return JOB.start("refine", args, meta)
+    if a == "health":
+        return JOB.start("health", ["health"] + (["--quick"] if d.get("quick") else []), {"title": "Library"})
+    if a == "musiccheck":
+        if not (pkg and disc.isdigit()):
+            return False, "Choose a disc first."
+        return JOB.start("musiccheck", ["musiccheck", "--package", pkg, "--disc", disc], meta)
     if a == "patch":
         if not (pkg and disc.isdigit() and str(d.get("patch", "")).strip()):
             return False, "Choose the patch file or folder."
@@ -693,6 +699,16 @@ def disc_info(pkg, disc):
                                 and (r.get("tracks") or [{}])[0].get("bad_count"))
         out["redump"] = {"game": r.get("redump_game"), "tracks": r.get("redump_tracks"), "exact": r.get("redump_exact")}
         out["seconds"] = r.get("seconds")
+    except (OSError, ValueError):
+        pass
+    od = os.path.join(copy_root("original"), pkg, f"Disc_{nn}")
+    try:
+        out["has_music"] = "AUDIO" in open(os.path.join(od, base + ".cue"), encoding="utf-8", errors="replace").read().upper()
+    except OSError:
+        out["has_music"] = False
+    try:
+        mc = json.load(open(os.path.join(od, "music_check.json"), encoding="utf-8"))
+        out["music"] = {"summary": mc.get("summary"), "all_matched": mc.get("all_matched"), "date": mc.get("date")}
     except (OSError, ValueError):
         pass
     return out
@@ -2090,6 +2106,9 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, state())
         if u.path == "/api/library":
             return self._send(200, library())
+        if u.path == "/api/health":
+            import fixity
+            return self._send(200, fixity.last(library_root()))
         if u.path == "/api/tree":
             a, fr = roots()
             pkg = q.get("package", [""])[0]

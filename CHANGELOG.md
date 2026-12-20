@@ -5,6 +5,18 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.9.0] - 2026-12-19
+
+### Added
+- **Music tracks proven without redump.org: AccurateRip and the CUETools database (CTDB).** After every read of a disc with music tracks, the app looks the disc up in both databases (the ones EAC, dBpoweramp, CUERipper and whipper use) and checks every music track (AccurateRip v1 and v2 checksums, CTDB CRC32). When every music track matches and the data track was read twice the same, the disc is **VERIFIED** even though redump.org doesn't list it; a plain drive like the LG GT50N is enough. The read report gets a per-track table, the proof file the checksums, and `music_check.json` the whole answer.
+- **🎵 Check music online** (Library, discs with music): the same check for a disc saved earlier. The saved files are not changed; the result says at which read offset they would match.
+- **🩺 Library health check** (Library page): re-reads every saved file and compares it with the SHA-256 written when it was read, so a file damaged on disk (bit rot, a failing drive, a sync tool) is found while the disc or a backup can still replace it. `LIBRARY_HEALTH.md` in the library folder lists damaged and missing files and keeps a history; the Library page reminds you after 6 months.
+- **Disc facts kept with the image:** the disc's catalog number (the barcode, MCN), each music track's ISRC, CD-Text titles and the number of sessions, read with standard drive commands. Catalog number and ISRCs go into the CUE (redump-style CATALOG and ISRC lines); everything goes into the read report and the proof file. A multisession / CD-Extra disc gets a warning in the notes.
+- **docs/ARCHIVING-ISSUES-AND-FIXES.md**: every known archiving problem (drives, damage, layouts, copy protection, proof, long-term storage), what causes it and what fixes it, with what the app does about each.
+
+### Fixed
+- **Music on discs redump.org doesn't know was saved without correcting the drive's read offset** (the drive report card said it was corrected). The offset now comes from AccurateRip's offset-finding checksums (this drive and this pressing), or from the drive's entry in AccurateRip's drive list, and the music files are corrected before their hashes are written.
+
 ## [0.8.6] - 2026-12-19
 
 ### Fixed

@@ -36,7 +36,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.8.6"
+APP_VERSION = "0.9.0"
 
 
 def library_root(c):
@@ -675,6 +675,17 @@ def write_submission(ddir, base, title, r, hs, status, vi):
            "tracks": tracks, "cue": {"name": cue, "text": cue_text},
            "volume": vol or {}, "copy_protection": prot.get("name", ""),
            "copy_protection_physical": bool(prot.get("dpm")), "status": status}
+    dm = r.get("disc_meta") or {}
+    if dm:
+        out["common"]["barcode_mcn"] = dm.get("mcn", "")
+        out["common"]["isrc"] = dm.get("isrc", {})
+        out["common"]["sessions"] = dm.get("sessions", 1)
+        if dm.get("cd_text"):
+            out["common"]["cd_text"] = dm["cd_text"]
+    if r.get("music_check"):
+        mc = r["music_check"]
+        out["dumping"]["accuraterip"] = {"result": mc.get("summary"), "url": mc.get("accuraterip_url"),
+                                         "tracks": [{k: t.get(k) for k in ("n", "ar_v1", "ar_v2", "ctdb")} for t in mc.get("tracks", [])]}
     path = os.path.join(ddir, base + ".submission.json")
     with open(path, "w", encoding="utf-8") as fo:
         json.dump(out, fo, indent=1)
@@ -917,6 +928,153 @@ def clear_interrupted(ddir, base, pkg, disc):
     return sorted(mine)
 
 
+def drive_read_offset():
+    """This drive's read offset from AccurateRip's list (cached by the app's drive report card), or None."""
+    try:
+        import drivecard
+        import scsi
+        table = drivecard.load_offsets(hostos.STATE)
+        with scsi.Drive(DRIVE) as d:
+            inq = d.inquiry()
+        hit = drivecard.lookup_offset(table, inq.get("vendor", ""), inq.get("product", ""))
+        return hit[0] if hit else None
+    except Exception as e:                       # noqa: BLE001  no table yet or the drive won't say: no offset
+        applog(f"drive read offset not known ({e!r})", "INFO")
+        return None
+
+
+def disc_meta(r):
+    """Facts only the drive can tell, kept with the image because a BIN/CUE cannot hold them: the Media Catalog
+    Number (barcode), each music track's ISRC, CD-Text titles, and how many sessions the disc has. Plain
+    MMC commands, so any drive answers them; a drive that refuses just leaves them out."""
+    import scsi
+    meta = {}
+    try:
+        with scsi.Drive(DRIVE) as d:
+            meta["sessions"] = d.sessions()
+            mcn = d.mcn()
+            if mcn:
+                meta["mcn"] = mcn
+            isrc = {}
+            for t in r.get("toc") or []:
+                if t["n"] != 0xAA and not t["data"]:
+                    v = d.isrc(t["n"])
+                    if v:
+                        isrc[str(t["n"])] = v
+            if isrc:
+                meta["isrc"] = isrc
+            txt = scsi.parse_cd_text(d.cd_text())
+            if txt["album"] or txt["tracks"]:
+                meta["cd_text"] = txt
+    except Exception as e:                       # noqa: BLE001
+        applog(f"disc facts (catalog number, ISRC, CD-Text) not read: {e!r}", "INFO")
+    if meta:
+        r["disc_meta"] = meta
+        if meta.get("sessions", 1) > 1:
+            r.setdefault("notes", []).append(
+                f"the disc has {meta['sessions']} sessions (multisession / CD-Extra): check the image holds every "
+                "session's tracks; a later session's files may be missing from a copy made by a drive that hides them")
+    return meta
+
+
+def write_disc_meta_cue(ddir, base, meta):
+    """Put the catalog number and ISRCs into the CUE the way redump.org's CUEs carry them (CATALOG, ISRC lines), so
+    burners and players see them. Only adds lines; the tracks and indexes stay exactly as written. CD-Text stays in
+    the report and the proof file."""
+    cue = os.path.join(ddir, base + ".cue")
+    if not meta or not os.path.exists(cue):
+        return
+    lines = open(cue, encoding="utf-8").read().splitlines()
+    out = []
+    if meta.get("mcn"):
+        out.append(f"CATALOG {meta['mcn']}")
+    for ln in lines:
+        out.append(ln)
+        m = re.match(r"\s*TRACK\s+(\d+)\s+", ln)
+        if m:
+            n = int(m.group(1))
+            if (meta.get("isrc") or {}).get(str(n)):
+                out.append(f"    ISRC {meta['isrc'][str(n)]}")
+    if out != lines:
+        with open(cue, "w", encoding="utf-8", newline="\r\n") as fo:
+            fo.write("\n".join(out) + "\n")
+
+
+def music_check(ddir, base, r, align):
+    """AccurateRip + CUETools database proof for the music tracks of a read (audioverify.py). On a fresh read
+    (align=True) whose music redump.org didn't offset-correct, the read offset is found from AccurateRip, or the
+    drive's known offset is used, and the music files are corrected before they are hashed. Never fails a read."""
+    import audioverify
+    import tools
+    toc = r.get("toc") or []
+    if not any(not t["data"] for t in toc if t["n"] != 0xAA):
+        return None
+    if "read_offset_samples" in r:               # redump.org already found and applied the offset
+        align = False
+    try:
+        parts = audioverify.parts_from_cue(os.path.join(ddir, base + ".cue"), toc)
+        off = drive_read_offset() if align else None
+        mc = audioverify.check(toc, parts, lambda u: tools._get(u, 30), drive_offset=off, align=align,
+                               progress=lambda m: stage(base, m))
+    except Exception as e:                       # noqa: BLE001
+        applog(f"{base}: music track check failed: {e!r}", "WARN")
+        return None
+    try:
+        with open(os.path.join(ddir, "music_check.json"), "w", encoding="utf-8") as fo:
+            json.dump({**mc, "date": now()}, fo, indent=1)
+    except OSError:
+        pass
+    if mc.get("realigned"):
+        r["read_offset_samples"] = mc["realigned"]
+        r["read_offset_source"] = mc["offset_source"]
+        r["notes"] = [n for n in r.get("notes", []) if not n.startswith("music tracks are not offset-corrected")]
+        r.pop("track_sha1", None)                # the music files changed; the hash list is written after this
+    r["music_check"] = mc
+    applog(f"{base}: {mc.get('summary')}")
+    return mc
+
+
+def cmd_health(a):
+    """Library health check: every saved file against the checksums written when it was read (fixity.py)."""
+    import fixity
+    roots = [ROOT, FIXED_ROOT, PATCHED_ROOT]
+    res = fixity.check(roots, progress=lambda m: stage("library", m), quick=a.quick)
+    res = fixity.save(LIB, res)
+    c = res["counts"]
+    txt = (f"{res['checked']} disc folder(s) checked: " + ("every file unchanged" if not res["damaged"] else
+           f"{res['damaged']} damaged ({c['changed']} changed, {c['size']} different size, {c['missing']} missing): see LIBRARY_HEALTH.md"))
+    log_session("HEALTH " + txt)
+    applog(txt, "WARN" if res["damaged"] else "INFO")
+    stage("library", txt)
+    print("RESULT", json.dumps({"summary": txt, "damaged": res["damaged"], "checked": res["checked"]}), flush=True)
+
+
+def cmd_musiccheck(a):
+    """Check the music tracks of a saved disc against AccurateRip and the CUETools database. The saved files are
+    not changed (they are the original); the result says at which read offset they would match."""
+    pkg = norm(a.package)
+    nn = f"{a.disc:02d}"
+    base = f"{pkg}_Disc_{nn}"
+    ddir = os.path.join(ROOT, pkg, f"Disc_{nn}")
+    r = None
+    for name in ("read_result.json", "standard_read.json"):
+        try:
+            r = json.load(open(os.path.join(ddir, name), encoding="utf-8"))
+            break
+        except (OSError, ValueError):
+            continue
+    if not r or not r.get("toc"):
+        print("ERROR this disc has no saved track list (read it with version 0.6 or later)")
+        sys.exit(6)
+    mc = music_check(ddir, base, r, align=False)
+    if not mc:
+        print("ERROR this disc has no music tracks to check")
+        sys.exit(6)
+    log_session(f"MUSIC CHECK {pkg} disc {nn}: {mc['summary']}")
+    stage(base, mc["summary"])
+    print("RESULT", json.dumps(mc), flush=True)
+
+
 def cmd_standard(a):
     """Image with standard reads (ISO + WAV tracks + CUE) for drives that cannot do raw reads."""
     pkg = norm(a.package)
@@ -950,6 +1108,8 @@ def cmd_standard(a):
         stage(base, f"Stopped: {msg}")
         print(f"ERROR {msg}", flush=True)
         sys.exit(6)
+    mc = music_check(ddir, base, r, align=True)
+    write_disc_meta_cue(ddir, base, disc_meta(r))
     stage(base, "Hashing and checking the image")
     hs = write_hash_manifest(ddir, base, r["files"], a.title)
     iso = r.get("iso")
@@ -970,6 +1130,9 @@ def cmd_standard(a):
     per = r.get("redump_tracks") or []
     exact = bool(per) and all(per)
     clean = r["verified"] and mt_ok
+    data_ok = all(not t["bad_count"] and t["passes_agree"] for t in r["tracks"] if t["kind"] == "data")
+    if not (clean or exact) and mc and mc.get("all_matched") and data_ok and mt_ok:
+        clean = True                             # music proven bit-exact by AccurateRip/CTDB, data read twice the same
     status = "VERIFIED" if (clean or exact) else "COMPLETED_WITH_ERRORS"
     ntr = len([t for t in r["toc"] if t["n"] != 0xAA])
     verdict = ""
@@ -987,6 +1150,8 @@ def cmd_standard(a):
                      + (f" (drive read offset {r.get('read_offset_samples', 0):+d} samples)" if ntr > 1 else ""))
     else:
         notes.append("not in the redump.org database (no exact-copy proof possible; two-pass check only)")
+    if mc:
+        notes.append(mc["summary"])
     if r["bad_sectors"]:
         notes.append(f"{r['bad_sectors']} unreadable sector(s) zero-filled")
     notes += r.get("notes", [])
@@ -1220,7 +1385,21 @@ def write_read_report(ddir, base, title, r, imp, status, verdict):
               f"- Proven by redump.org: {'yes' if t.get('proven_by_redump') else 'no'}",
               f"- Unreadable sectors: {t['bad_count']}, still flagged by C2: {t.get('c2_left', 0)}"]
         if "read_offset_samples" in r:
-            L.append(f"- Drive read offset corrected: {r['read_offset_samples']:+d} samples")
+            L.append(f"- Drive read offset corrected: {r['read_offset_samples']:+d} samples"
+                     + (f" (from {r['read_offset_source']})" if r.get("read_offset_source") else ""))
+    if r.get("music_check"):
+        import audioverify
+        L += ["", "## AccurateRip and CUETools database", ""] + audioverify.report_lines(r["music_check"])
+    dm = r.get("disc_meta") or {}
+    if dm.get("mcn") or dm.get("isrc") or dm.get("cd_text") or dm.get("sessions", 1) > 1:
+        L += ["", "## Disc facts", "", f"- Sessions: {dm.get('sessions', 1)}"]
+        if dm.get("mcn"):
+            L.append(f"- Catalog number (barcode): {dm['mcn']}")
+        if dm.get("isrc"):
+            L.append("- ISRC: " + ", ".join(f"track {k}: {v}" for k, v in dm["isrc"].items()))
+        al = (dm.get("cd_text") or {}).get("album") or {}
+        if al:
+            L.append(f"- CD-Text: {al.get('performer', '')} - {al.get('title', '')}".rstrip(" -"))
     L += ["", "## redump.org", ""]
     if r.get("redump_game"):
         per = r.get("redump_tracks", [])
@@ -1292,6 +1471,8 @@ def cmd_deep(a):
         stage(base, f"Stopped: {e}")
         print(f"ERROR {e}", flush=True)
         sys.exit(6)
+    mc = music_check(ddir, base, r, align=True)
+    write_disc_meta_cue(ddir, base, disc_meta(r))
     stage(base, "Hashing and checking the image")
     hs = write_hash_manifest(ddir, base, r["files"], a.title)
     iso = r.get("iso")
@@ -1313,9 +1494,12 @@ def cmd_deep(a):
         status = "PROTECTED"      # every file proven; only the protection area's made-unreadable sectors are blank
     else:
         status = "COMPLETED_WITH_ERRORS"
+    if (status == "COMPLETED_WITH_ERRORS" and mc and mc.get("all_matched") and mt_ok and not r["tracks"][0]["bad_count"]
+            and r["tracks"][0]["proven"] == r["tracks"][0]["sectors"]):
+        status = "VERIFIED"                      # data proven sector by sector, music proven by AccurateRip/CTDB
     verdict = _verdict(r, imp)
     rec = sum(t.get("recovered", 0) for t in r["tracks"])
-    notes = [verdict] + r["nested_notes"] + [mt["summary"]] + r.get("notes", []) + ([a.notes] if a.notes else [])
+    notes = [verdict] + r["nested_notes"] + [mt["summary"]] + r.get("notes", []) + ([mc["summary"]] if mc else []) + ([a.notes] if a.notes else [])
     per = r.get("redump_tracks") or []
     with open(os.path.join(ddir, "read_result.json"), "w", encoding="utf-8") as fo:
         json.dump({**{k: v for k, v in r.items() if k != "files"}, "impact": imp, "status": status, "verdict": verdict}, fo, indent=1, default=str)
@@ -2089,6 +2273,10 @@ def main():
     mv = sp.add_parser("move", help="rename a game (no --disc) or move a disc into another game")
     mv.add_argument("--package", required=True); mv.add_argument("--to", required=True)
     mv.add_argument("--disc", type=int); mv.add_argument("--to-disc", type=int); mv.add_argument("--title", default="")
+    hc = sp.add_parser("health", help="check every saved file against its checksums (bit rot)")
+    hc.add_argument("--quick", action="store_true", help="compare file sizes only")
+    mc_ = sp.add_parser("musiccheck", help="check a saved disc's music tracks against AccurateRip and CTDB")
+    mc_.add_argument("--package", required=True); mc_.add_argument("--disc", type=int, required=True)
     for p_ in (i, sv, st, dp):
         p_.add_argument("--discs", type=int, default=0, help="how many discs the game has (closes it after the last)")
     sp.add_parser("report"); sp.add_parser("eject"); sp.add_parser("redump-update")
@@ -2096,7 +2284,7 @@ def main():
     fn = {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
      "finish": cmd_finish, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill,
      "deep": cmd_deep, "refine": cmd_refine, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
-     "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
+     "musiccheck": cmd_musiccheck, "health": cmd_health, "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
     code = 0
     if a.c in AWAKE_COMMANDS:
         keep_awake()

@@ -44,12 +44,17 @@ The detailed product requirements and staged delivery plan are in [docs/UNIVERSA
 | 🎯 **Exact copies** | Raw reads with [redumper](https://github.com/superg/redumper) on drives that support scrambled reads. |
 | 🧩 **Repair & patch** | Fill damaged files from a patch, another copy or archive.org, only when every proven byte matches. Build a patched copy with an official patch. |
 | ▶️ **Mount & Play** | Mount in Windows, DOSBox Staging with the CD image as D:, WinCDEmu for BIN/CUE with music, image re-test. |
-| ✅ **Proof** | redump.org match, second independent read, ISO mount test, CRC32 / MD5 / SHA-1 / SHA-256 per file. |
+| ✅ **Proof** | redump.org match, AccurateRip and CUETools database (CTDB) match for music tracks, second independent read, ISO mount test, CRC32 / MD5 / SHA-1 / SHA-256 per file. |
+| 🧬 **Library health** | Re-checks every saved file against its SHA-256 to catch files damaged on disk (bit rot) while the disc or a backup can still replace them. |
 | 🩺 **Drive health check** | Test read before each dump; stops when the drive is crawling and names CPU hogs. |
 | 🗺️ **Damage impact** | Names every file an unproven sector touches, in plain English. |
 | 📦 **Output choices** | Auto · ISO (+WAV) · BIN/CUE · ZIP |
 | 🖥️ **GUI** | Dark theme, live progress, speed, ETA, error tiles, disc map, inventory, archive browser. |
 | 🧾 **Records** | `INVENTORY.csv`, `ARCHIVAL_REPORT.md`, `SESSION_LOG.md`, `READ_REPORT.md`, `read_log.jsonl`, daily app logs. |
+
+> [!TIP]
+> Something not reading? [docs/ARCHIVING-ISSUES-AND-FIXES.md](docs/ARCHIVING-ISSUES-AND-FIXES.md) lists every known
+> archiving problem, its cause and its fix.
 
 ## 🔄 How a disc is archived
 

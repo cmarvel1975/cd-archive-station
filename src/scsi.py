@@ -371,6 +371,36 @@ class Drive:
             return max(1, d[3]), d[6] or 1
         except ScsiError:
             return 1, 1
+    def mcn(self):
+        """The disc's Media Catalog Number (the UPC/EAN barcode printed on the box) from the Q sub-channel, or ''."""
+        try:
+            d = self.cmd([0x42, 0, 0x40, 0x02, 0, 0, 0, 0, 24, 0], 24, timeout=15)
+        except ScsiError:
+            return ""
+        if len(d) < 22 or not d[8] & 0x80:
+            return ""
+        v = d[9:22].decode("ascii", "replace").strip("\0 ")
+        return v if v.isdigit() and v.strip("0") else ""
+
+    def isrc(self, track):
+        """A music track's ISRC (International Standard Recording Code), or ''. The drive has to look at the track."""
+        try:
+            d = self.cmd([0x42, 0, 0x40, 0x03, 0, 0, track & 255, 0, 24, 0], 24, timeout=15)
+        except ScsiError:
+            return ""
+        if len(d) < 21 or not d[8] & 0x80:
+            return ""
+        v = d[9:21].decode("ascii", "replace").strip("\0 ")
+        return v if len(v) == 12 and v.isalnum() else ""
+
+    def cd_text(self):
+        """CD-Text (album/track titles and performers written by the disc's maker), raw 18-byte packs, or b''."""
+        try:
+            d = self.cmd([0x43, 0, 0x05, 0, 0, 0, 0, 0xFF, 0xFC, 0], 0xFFFC, timeout=15)
+        except ScsiError:
+            return b""
+        n = struct.unpack(">H", d[:2])[0] + 2 if len(d) >= 4 else 0
+        return d[4:min(n, len(d))]
 
     def caps(self):
         """Capabilities page (MODE SENSE 2A): C2 pointers, accurate audio, max/current read speed."""
@@ -469,6 +499,35 @@ class Drive:
         if _k32.DeviceIoControl(self.h, IOCTL_DISK_GET_LENGTH_INFO, None, 0, lb, 8, ctypes.byref(got), None):
             return struct.unpack("<q", lb.raw)[0] // 2048
         return None
+
+
+CD_TEXT_KINDS = {0x80: "title", 0x81: "performer", 0x82: "songwriter", 0x83: "composer", 0x84: "arranger",
+                 0x85: "message", 0x8E: "upc_isrc"}
+
+
+def parse_cd_text(packs):
+    """{'album': {kind: text}, 'tracks': {n: {kind: text}}} from CD-Text packs (first language block, one-byte
+    characters only). Each pack carries 12 characters; texts run on across packs, separated by NUL, the first
+    one belonging to the pack's track number (0 = the album)."""
+    out = {"album": {}, "tracks": {}}
+    buf = {}
+    for o in range(0, len(packs) - 17, 18):
+        p = packs[o:o + 18]
+        kind, trk, block = p[0], p[1] & 0x7F, (p[3] >> 4) & 7
+        if kind not in CD_TEXT_KINDS or block or p[3] & 0x80:
+            continue
+        if kind not in buf:
+            buf[kind] = [trk, bytearray()]
+        buf[kind][1] += p[4:16]
+    for kind, (first, text) in buf.items():
+        name = CD_TEXT_KINDS[kind]
+        for i, part in enumerate(bytes(text).split(b"\0")):
+            t = part.decode("latin-1").strip()
+            if not t or t == "\t":
+                continue
+            n = first + i
+            (out["album"] if n == 0 else out["tracks"].setdefault(n, {}))[name] = t
+    return out
 
 
 def c2_count(c2):

@@ -456,6 +456,7 @@ body:not(.lx) .lx-only{display:none!important}
           <button class="btn primary" id="imp-go">Add to library</button><button class="btn" id="imp-cancel">Cancel</button></div>
         <div id="imp-files" class="muted" style="margin-top:12px;font-size:13px"></div>
         <div id="imp-msg" style="margin-top:10px;min-height:20px"></div><div class="pbar" id="imp-bar" style="visibility:hidden" aria-hidden="true"><i></i></div></div>
+      <div class="verdict" id="health" style="display:none;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 18px"><span id="health-t" style="flex:1;min-width:240px"></span><button class="btn" id="health-go" title="Re-check every saved file against the checksums written when it was read">🩺 Check library health</button></div>
       <div class="libgrid" id="lib"></div>
     </section>
 
@@ -952,7 +953,7 @@ function render(s) {
   document.getElementById('app').classList.toggle('running', !!run);
   let title, sub;
   if (run) {
-    title = {identify:'Identifying the disc…', image:'Reading the disc', refine:'Trying the damaged sectors again', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', salvage:'Copying every file', eject:'Ejecting…', finish:'Closing the game', report:'Updating reports'}[job.action] || 'Working…';
+    title = {identify:'Identifying the disc…', image:'Reading the disc', refine:'Trying the damaged sectors again', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', musiccheck:'Checking the music tracks online', health:'Checking the library for damaged files', salvage:'Copying every file', eject:'Ejecting…', finish:'Closing the game', report:'Updating reports'}[job.action] || 'Working…';
     const mm = txt.match(/^(.*?), pass (\d) of (\d) (\d+)%/);
     if (!mm && /^data track, reading/i.test(txt)) { sub = txt; }
     else sub = mm ? `Reading the ${mm[1].toLowerCase()} · pass ${mm[2]} of ${mm[3]} · ${mm[4]}%` : (txt || 'Starting…');
@@ -1187,7 +1188,17 @@ function artDialog(kind, pkg, title) {
   $('#drawer').classList.add('open'); $('#scrim').classList.add('open');
   api('/api/movies', {op:'list'}).then(r => { const p = (r.result || r).movies.find(x => x.package === pkg); artPanel($('#mv-art'), kind, pkg, title, p && p.art); }).catch(() => artPanel($('#mv-art'), kind, pkg, title, null));
 }
-async function loadLibrary() { try { LIB = await api('/api/library'); drawLib(); } catch (e) { toast(e.message); } }
+async function loadLibrary() { try { LIB = await api('/api/library'); drawLib(); } catch (e) { toast(e.message); } loadHealth(); }
+async function loadHealth() {
+  let h; try { h = await api('/api/health'); } catch (e) { return; }
+  const box = $('#health'); if (!box) return;
+  box.style.display = 'flex';
+  box.classList.toggle('ok', !h.never && !h.damaged && !h.due); box.classList.toggle('warn', !!(h.damaged || h.due));
+  $('#health-t').textContent = h.never ? 'Library health: never checked. A check re-reads every saved file and finds any that changed on disk since it was saved (bit rot, a failing drive, a sync tool).'
+    : h.damaged ? `Library health (${h.date}): ${h.damaged} disc folder(s) have damaged or missing files: ${h.bad.slice(0, 4).join(', ')}${h.bad.length > 4 ? '…' : ''}. See LIBRARY_HEALTH.md in the library folder.`
+    : `Library health (${h.date}): all ${h.checked} disc folder(s) unchanged.` + (h.due ? ' Time for a new check (every 6 months).' : '');
+  $('#health-go').onclick = async () => { try { await api('/api/run', {action:'health'}); toast('Started: watch it on the Station page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } };
+}
 function pkgStatus(p) {
   const st = p.discs.map(d => d.verification_status);
   if (!st.length) return p.has_files ? 'FILES_ONLY' : '';
@@ -1285,9 +1296,11 @@ function discBox(pkg, n, info, row) {
     ${row ? `<div class="muted" style="font-size:13px;margin-top:6px">${esc(row.image_format)} · ${fmtB(row.image_size_bytes)} · redump.org: ${esc(row.redump)}${info.recovered ? ` · ${info.recovered} sector(s) repaired by ECC/re-reads` : ''}</div>` : ''}
     ${v ? `<div class="verdict ${st === 'VERIFIED' ? 'ok' : 'warn'}" style="font-size:13.5px">${esc(v)}</div>` : ''}
     ${impactHtml(info.impact)}
+    ${info.music ? `<div class="verdict ${info.music.all_matched ? 'ok' : 'warn'}" style="font-size:13.5px">🎵 ${esc(info.music.summary || '')}</div>` : ''}
     <div class="acts">
       <button class="btn" onclick="goPlay('${esc(pkg)}','${n}')">▶ Mount &amp; Play</button>
       ${info.refinable && cs.includes('original') ? `<button class="btn" onclick="toggleForm('${id}t')">💿 Read damaged parts again</button>` : ''}
+      ${info.has_music && cs.includes('original') ? `<button class="btn" onclick="doAction('musiccheck','${esc(pkg)}','${n}',{})" title="Compare the music tracks with AccurateRip and the CUETools database">🎵 Check music online</button>` : ''}
       ${cs.includes('original') ? `<button class="btn" onclick="toggleForm('${id}r')">🛠 Repair</button><button class="btn" onclick="toggleForm('${id}p')">⬆ Patch</button>
       <button class="btn" onclick="doAction('extract','${esc(pkg)}','${n}',{copy:'${cs.includes('patched') ? 'patched' : cs.includes('fixed') ? 'fixed' : 'original'}'})">🗂 Copy files out</button>` : ''}
       <button class="iconbtn" onclick="logsFor('${esc(pkg)}','${n}')" title="Read the log" aria-label="Read the log"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h7"/></svg></button>
