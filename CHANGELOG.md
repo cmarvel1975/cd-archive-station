@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.12.2] - 2026-12-20
+
+### Improved
+- Added a One-click archive action: when a disc is already identified, one click starts preservation; otherwise it identifies first and starts automatically only when a meaningful title source is available. Bare volume labels are never silently accepted as the game title.
+
+
 ## [0.12.1] - 2026-12-20
 
 ### Fixed
