@@ -47,6 +47,7 @@ jobs:
             command -v "$t" >/dev/null || { echo "::error::$t is missing on this runner (install once: sudo apt-get install -y wixl gh)"; exit 1; }
           done
           python3 -m py_compile src/*.py
+          python3 -m unittest discover -s tests -v
           python3 tools/build_msi.py
           python3 tools/build_installer.py
           python3 tools/build_linux.py deb
