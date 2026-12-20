@@ -678,6 +678,12 @@ def write_submission(ddir, base, title, r, hs, status, vi):
            "tracks": tracks, "cue": {"name": cue, "text": cue_text},
            "volume": vol or {}, "copy_protection": prot.get("name", ""),
            "copy_protection_physical": bool(prot.get("dpm")), "status": status}
+    mbz = r.get("musicbrainz") or {}
+    if mbz.get("disc_id"):
+        out["common"]["musicbrainz_disc_id"] = mbz["disc_id"]
+        if mbz.get("found"):
+            top = mbz["releases"][0]
+            out["common"]["musicbrainz"] = {k: top.get(k) for k in ("mbid", "title", "artist", "date", "country", "barcode", "url")}
     ps = r.get("protection_scan") or {}
     if ps.get("scanned"):
         out["copy_protection_scan"] = {"program": "BinaryObjectScanner", "protections": ps.get("protections", []),
@@ -698,7 +704,46 @@ def write_submission(ddir, base, title, r, hs, status, vi):
     path = os.path.join(ddir, base + ".submission.json")
     with open(path, "w", encoding="utf-8") as fo:
         json.dump(out, fo, indent=1)
+    try:
+        write_submission_text(ddir, base, out)
+    except Exception as e:                       # noqa: BLE001
+        applog(f"{base}: submission text not written ({e})", "WARN")
     return path
+
+
+def write_submission_text(ddir, base, out):
+    """<base>.submissionInfo.txt in the section layout redump.org's submission form and MPF use, so a disc
+    redump.org lacks can be submitted (from a drive redump accepts) by copy and paste."""
+    c, d, v = out["common"], out["dumping"], out.get("volume") or {}
+    tracks = out.get("tracks", [])
+    dat = "\n".join(f'<rom name="{t["name"]}" size="{t["size"]}" crc="{t["crc32"]}" md5="{t["md5"]}" sha1="{t["sha1"]}" />'
+                    for t in tracks)
+    L = ["Common Disc Info:",
+         f"\tTitle: {c.get('title', '')}", f"\tSystem: {c.get('system', '')}", f"\tMedia Type: {c.get('media', '')}",
+         "\tCategory: Games", "\tRegion: ", "\tLanguages: ",
+         "\tDisc Serial: ", f"\tBarcode: {c.get('barcode_mcn', '')}",
+         f"\tVolume Label: {c.get('volume_label', '')}",
+         "", "Version and Editions:", "\tVersion: ", "\tEdition: ",
+         "", "Extras:", "\tPrimary Volume Descriptor (PVD):\n\n" + (v.get("pvd_hex", "") if isinstance(v, dict) else "") + "\n",
+         "", "Copy Protection:", f"\tProtection: {out.get('copy_protection', '') or 'None found'}",
+         "", "Dumping Info:", f"\tDumping Program: {d.get('program', '')}", f"\tDate: {d.get('date', '')}",
+         f"\tDrive: {d.get('drive', '')}", f"\tFirmware: {d.get('firmware', '')}",
+         f"\tRead offset (samples): {d.get('read_offset') if d.get('read_offset') is not None else 'unknown'}",
+         f"\tErrors: {d.get('error_count', 0)}",
+         "", "Tracks and Write Offsets:", f"\tDAT:\n\n{dat}\n", "\tCuesheet:\n", out.get("cue", {}).get("text", "").strip(),
+         ""]
+    if c.get("musicbrainz_disc_id"):
+        L += ["MusicBrainz:", f"\tDisc ID: {c['musicbrainz_disc_id']}"]
+        if c.get("musicbrainz"):
+            L.append(f"\tRelease: {c['musicbrainz'].get('url', '')}")
+        L.append("")
+    ar = d.get("accuraterip")
+    if ar:
+        L += ["AccurateRip / CTDB:", f"\t{ar.get('result', '')}", ""]
+    L += [f"Redump match: {c.get('redump_match') or 'none'} · status {out.get('status', '')}",
+          "Note: redump.org accepts new dumps only from drives on its list (see the drive report card in Settings)."]
+    with open(os.path.join(ddir, base + ".submissionInfo.txt"), "w", encoding="utf-8", newline="\r\n") as fo:
+        fo.write("\n".join(L) + "\n")
 
 
 def protection_scan(ddir, base, iso, r):
@@ -1084,6 +1129,29 @@ def music_check(ddir, base, r, align):
     return mc
 
 
+def music_identity(ddir, base, r):
+    """MusicBrainz disc ID + album / artist / track names (musicbrainz.py) for a disc with music tracks.
+    Writes musicbrainz.json; never fails a read."""
+    toc = r.get("toc") or []
+    if not any(not t["data"] for t in toc if t["n"] != 0xAA) or not _cfg.get("musicbrainz", True):
+        return None
+    import musicbrainz
+    import tools
+    stage(base, "Looking the disc up in MusicBrainz")
+    try:
+        mb = musicbrainz.lookup(toc, lambda u: tools._get(u, 30))
+    except Exception as e:                       # noqa: BLE001
+        mb = {"found": False, "releases": [], "note": f"MusicBrainz lookup failed ({e})"}
+    try:
+        with open(os.path.join(ddir, "musicbrainz.json"), "w", encoding="utf-8") as fo:
+            json.dump({**mb, "date": now()}, fo, indent=1)
+    except OSError:
+        pass
+    r["musicbrainz"] = mb
+    applog(f"{base}: {mb['note']}")
+    return mb
+
+
 def cmd_health(a):
     """Library health check: every saved file against the checksums written when it was read (fixity.py).
     --repair: damaged discs that have recovery files (recovery.py) are repaired, then the library is checked again."""
@@ -1169,6 +1237,7 @@ def cmd_musiccheck(a):
         print("ERROR this disc has no saved track list (read it with version 0.6 or later)")
         sys.exit(6)
     mc = music_check(ddir, base, r, align=False)
+    music_identity(ddir, base, r)
     if not mc:
         print("ERROR this disc has no music tracks to check")
         sys.exit(6)
@@ -1211,6 +1280,7 @@ def cmd_standard(a):
         print(f"ERROR {msg}", flush=True)
         sys.exit(6)
     mc = music_check(ddir, base, r, align=True)
+    mb = music_identity(ddir, base, r)
     write_disc_meta_cue(ddir, base, disc_meta(r))
     stage(base, "Hashing and checking the image")
     hs = write_hash_manifest(ddir, base, r["files"], a.title)
@@ -1254,6 +1324,8 @@ def cmd_standard(a):
         notes.append("not in the redump.org database (no exact-copy proof possible; two-pass check only)")
     if mc:
         notes.append(mc["summary"])
+    if mb and mb.get("found"):
+        notes.append(mb["note"])
     if r["bad_sectors"]:
         notes.append(f"{r['bad_sectors']} unreadable sector(s) zero-filled")
     notes += r.get("notes", [])
@@ -1523,6 +1595,19 @@ def write_read_report(ddir, base, title, r, imp, status, verdict):
     if r.get("notes"):
         L += ["", "## Notes", ""] + [f"- {n}" for n in r["notes"]]
     L += ["", "Every step is in `read_log.jsonl`."]
+    mbz = r.get("musicbrainz")
+    if mbz and mbz.get("disc_id"):
+        L += ["", "## Music CD identity (MusicBrainz)", "", f"- Disc ID: [`{mbz['disc_id']}`]({mbz.get('url', '')})"]
+        if mbz.get("found"):
+            top = mbz["releases"][0]
+            L.append(f"- **{top['artist']} - {top['title']}**" + (f" ({top['date']}, {top['country']})" if top.get("date") else "") +
+                     f": [{top['url']}]({top['url']})")
+            if top.get("tracks"):
+                L += ["", "| # | Title | Artist |", "|---:|---|---|"] + [f"| {t['n']} | {t['title']} | {t['artist']} |" for t in top["tracks"][:99]]
+            if len(mbz["releases"]) > 1:
+                L.append(f"- {len(mbz['releases']) - 1} other release(s) carry the same disc")
+        else:
+            L.append(f"- {mbz.get('note', '')}")
     ps = r.get("protection_scan")
     if ps:
         L += ["", "## Copy-protection scan (BinaryObjectScanner)", ""]
@@ -1599,6 +1684,7 @@ def cmd_deep(a):
         print(f"ERROR {e}", flush=True)
         sys.exit(6)
     mc = music_check(ddir, base, r, align=True)
+    mb = music_identity(ddir, base, r)
     write_disc_meta_cue(ddir, base, disc_meta(r))
     stage(base, "Hashing and checking the image")
     hs = write_hash_manifest(ddir, base, r["files"], a.title)
@@ -1627,6 +1713,8 @@ def cmd_deep(a):
     verdict = _verdict(r, imp)
     rec = sum(t.get("recovered", 0) for t in r["tracks"])
     notes = [verdict] + r["nested_notes"] + [mt["summary"]] + r.get("notes", []) + ([mc["summary"]] if mc else []) + ([a.notes] if a.notes else [])
+    if mb and mb.get("found"):
+        notes.append(mb["note"])
     for extra in (protection_scan(ddir, base, iso, r), make_recovery(ddir, base, r)):
         if extra:
             notes.append(extra["note"])

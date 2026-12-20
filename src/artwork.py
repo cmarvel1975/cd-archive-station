@@ -6,6 +6,7 @@ Kept apart from the preservation copies, so no disc folder ever changes:
 
 The picture is stored exactly as chosen (no re-encoding). Suggestions are only suggestions: nothing is
 saved until the owner picks one.
+  music   the Cover Art Archive's front cover for the disc's MusicBrainz release (musicbrainz.json), first
   games   Wikipedia's lead image for the best matching articles (usually the box art), via the public API
   movies  still frames from the movie's own MP4 (home videos have no box art online)
 """
@@ -173,14 +174,40 @@ def suggest_online(title, kind="games", limit=6):
     return out[:limit]
 
 
+def _caa_ok(url):
+    u = urllib.parse.urlparse(url)
+    return u.scheme == "https" and u.hostname == "coverartarchive.org" and u.path.startswith("/release/")
+
+
+def suggest_caa(releases, limit=4):
+    """Front covers from the Cover Art Archive for MusicBrainz releases [{mbid, title, artist}] (music CDs)."""
+    out = []
+    for rel in releases[:limit]:
+        mbid = str(rel.get("mbid") or "")
+        if not re.fullmatch(r"[0-9a-f-]{36}", mbid):
+            continue
+        try:
+            preview = _data_uri(_get(f"https://coverartarchive.org/release/{mbid}/front-250", 2_000_000))
+        except Exception:                               # noqa: BLE001  no cover for this release, or offline
+            continue
+        if preview:
+            out.append({"id": f"https://coverartarchive.org/release/{mbid}/front-500",
+                        "label": f"{rel.get('artist', '')} - {rel.get('title', '')}".strip(" -"), "preview": preview,
+                        "page": f"https://musicbrainz.org/release/{mbid}", "source": "coverartarchive"})
+    return out
+
+
 def suggest_game(title, limit=6):
     return suggest_online(title, "games", limit)
 
 
 def choose_online(library, kind, pkg, url, page=""):
-    """Save the owner's pick. Only Wikimedia's file server is accepted, whatever the page sends."""
+    """Save the owner's pick. Only Wikimedia's file server and the Cover Art Archive are accepted, whatever the
+    page sends."""
+    if _caa_ok(url):
+        return save(library, kind, pkg, _get(url), {"source": "coverartarchive", "url": url, "page": page})
     if not _wiki_file_ok(url):
-        raise RuntimeError("Only Wikipedia suggestions can be picked here.")
+        raise RuntimeError("Only Wikipedia and Cover Art Archive suggestions can be picked here.")
     return save(library, kind, pkg, _get(url), {"source": "wikipedia", "url": url.split("?")[0], "page": page})
 
 

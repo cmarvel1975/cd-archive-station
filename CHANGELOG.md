@@ -5,6 +5,20 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [Unreleased]
+
+### Added
+- **Music CDs get their names: MusicBrainz.** After a read with music tracks the disc's MusicBrainz disc ID is
+  computed from the table of contents (checked against MusicBrainz's own worked example) and looked up: album,
+  artist, year, country, barcode and every track title go into the read report, `musicbrainz.json` and the
+  submission file. A disc MusicBrainz lacks is looked up once more by its track layout (fuzzy). Offline or unknown:
+  one plain line, never a failed read. Settings key `musicbrainz` (on by default).
+- **Cover art for music CDs**: the cover picker offers the Cover Art Archive's front cover of the disc's MusicBrainz
+  release first, then Wikipedia's suggestions as before. Only coverartarchive.org and Wikimedia pictures can be saved.
+- **`<disc>.submissionInfo.txt`**: the read's facts in the section layout of redump.org's submission form and MPF
+  (title, volume label, barcode, PVD, protection, drive, offset, DAT lines, CUE, MusicBrainz, AccurateRip), ready to
+  copy into a submission from a drive redump.org accepts.
+
 ## [0.10.1] - 2026-12-20
 
 ### Added
