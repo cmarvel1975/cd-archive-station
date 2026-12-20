@@ -10,6 +10,13 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 ### Fixed
 - **Nested disc-image reporting no longer crashes when redump.org has no size-matched entries.** Empty candidate lists are now handled safely, and regression tests cover both a missing redump result and an explicitly empty candidate list.
 
+## [0.11.0] - 2026-12-20
+
+### Added
+- **Windows notification-area controls.** A persistent tray icon remains available when the Edge app window is closed. Double-click or choose Open to restore the station; the menu exposes physical-disc eject, ISO/VHD image mounting, mounted-image unmounting and opening, current status, stop operation, settings, and exit.
+- **Safe tray shutdown.** Exit is refused while a disc job, movie backup, network transfer, or share is active. The tray controller is packaged with both Windows installers and exits when the station server shuts down.
+- **Tray-aware lifecycle.** The station server stays available after the main window closes while the tray controller is running; explicit Exit performs orderly HTTP-server shutdown and removes the port marker.
+
 ## [Unreleased]
 
 ### Added
