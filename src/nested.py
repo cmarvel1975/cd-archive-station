@@ -74,7 +74,7 @@ def notes(items):
         name = it["path"].lstrip("\\")
         r = it.get("redump") or {}
         c = r.get("candidates") or []
-        size_of = f"'{c[0]}'" + (f" and {len(c) - 1} other redump.org entr{'y' if len(c) == 2 else 'ies'}" if len(c) > 1 else " (redump.org)")
+        size_of = (f"'{c[0]}'" + (f" and {len(c) - 1} other redump.org entr{'y' if len(c) == 2 else 'ies'}" if len(c) > 1 else " (redump.org)")) if c else ""
         if r.get("exact"):
             out.append(f"{name} on this disc is an exact copy of '{r['exact']}' (redump.org, rebuilt raw track SHA-1)")
         elif r.get("candidates") and r.get("exact") is None and r.get("why"):
