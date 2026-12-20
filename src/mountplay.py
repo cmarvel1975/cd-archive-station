@@ -365,7 +365,7 @@ def mount(image, music=False):
             if m["image"] == target and m["mount"]:
                 return m["mount"]
         return hostos.loop_mount(target)[1]
-    base = image[:-4] if image.lower().endswith((".cue", ".iso")) else image
+    base = os.path.splitext(image)[0]
     iso = iso_beside(image) or (image if image.lower().endswith(".iso") else None)
     target = base + ".cue" if music and os.path.exists(base + ".cue") else (iso or image)
     for m in mounted():                              # already mounted: reuse that drive
