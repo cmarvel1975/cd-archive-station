@@ -185,7 +185,7 @@ def _recovery_event(path, event, **fields):
               "event": event, **fields}
     try:
         with open(path, "a", encoding="utf-8") as stream:
-            stream.write(json.dumps(record, sort_keys=True, default=str) + "\\n")
+            stream.write(json.dumps(record, sort_keys=True, default=str) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
     except OSError:
@@ -230,7 +230,7 @@ def copy_file(src, dst, progress=None, log=print, recovery_log=None):
                             last_error = str(retry_error)
                             time.sleep(0.2)
                     if not recovered:
-                        sector = b"\\x00" * n
+                        sector = b"\x00" * n
                         bad += 1
                         _recovery_event(recovery_log, "sector_substituted", source=os.path.basename(src),
                                         offset=off, length=n, attempts=3, replacement="zero_bytes",
