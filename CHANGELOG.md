@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.12.0] - 2026-12-20
+
+### Changed
+- Mount & Play now selects track-aware CUE, CloneCD CCD/IMG, Alcohol MDS/MDF, Nero NRG, and ISO images in a safe descriptor-first order.
+- Linux Mount & Play normalizes supported non-ISO image formats into a cached read-only data-track ISO using the existing validated image conversion engine; source images remain untouched.
+- Added regression coverage for native image selection and required companion files.
+- Expanded optical-media research with a GitHub project survey, format preservation rules, and license review.
+
+
 ## [0.11.2] - 2026-12-20
 
 ### Changed
