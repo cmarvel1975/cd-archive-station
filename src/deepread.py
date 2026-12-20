@@ -38,7 +38,8 @@ CHUNK = 24
 MARGIN = 12          # audio sectors read before/after the audio area, for offset correction
 
 GOOD, RECOVERED, BAD, TODO = 1, 2, 3, 0
-PROTECTED, SKIPPED = 4, 5     # copy-protection area: read and unreadable / predicted unreadable, not read
+PROTECTED, SKIPPED = 4, 5
+PROTECTION_RETRIES = 1        # read retry count asked of the drive inside copy-protection areas     # copy-protection area: read and unreadable / predicted unreadable, not read
 
 # Drive time allowed for copy-protection areas, per plan. Their unreadable sectors are made that way on
 # purpose; every failed read costs the drive ~10 s of internal retries, so they are never re-read in rounds.
@@ -1009,13 +1010,23 @@ class DataReader:
         self.map.phase = "Copy protection area: reading what can be read, skipping what is unreadable on purpose"
         self.map.deadline = deadline
         self.d.set_speed(None)
-        for a, b in self.areas:
-            self.read_area(a, b, deadline)
-        self._verify_skipped(deadline)
+        # A sector made unreadable on purpose costs the drive its full internal retry loop (~9 s on a GT50N).
+        # Asking for few retries inside the protection area only (MODE SELECT, never saved, put back after)
+        # lets a drive that honours it fail those sectors in well under a second.
+        setter = getattr(self.d, "set_read_retries", None)
+        before = setter(PROTECTION_RETRIES) if setter else None
+        log("protection_retries", before=before, now=PROTECTION_RETRIES if before is not None else None)
+        try:
+            for a, b in self.areas:
+                self.read_area(a, b, deadline)
+            self._verify_skipped(deadline)
+        finally:
+            if before is not None:
+                setter(before)
         self.map.done = self.count
         self.map.write(force=True)
         log("areas_done", seconds=round(time.time() - t0, 1), unreadable=self.status.count(PROTECTED),
-            skipped=self.status.count(SKIPPED))
+            skipped=self.status.count(SKIPPED), retries_lowered=before is not None)
 
     def _try(self, lba, attempt, speed_label):
         d = self.d
@@ -1213,6 +1224,18 @@ def _audio_pass(d, a0, a1, label, sink, say, rereads=8):
     return h.hexdigest(), bad, c2_left
 
 
+def _restore_retries(d):
+    """A read that was stopped inside a protection area (crash, unplugged power) can leave the drive on few
+    retries until it is power-cycled: put the drive's default back before reading anything."""
+    try:
+        rr = d.read_retries() if hasattr(d, "read_retries") else None
+        if rr and rr[2] and rr[0] != rr[1]:
+            d.set_read_retries(rr[1])
+            log("retries_restored", was=rr[0], default=rr[1])
+    except Exception:                    # noqa: BLE001  best effort: never stops a read
+        pass
+
+
 def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_passes=2, budget_min=90):
     """Image the disc in drive into ddir. find_games(sizes) -> [(name, roms)] redump.org candidates.
     Returns a result dict (also saved by the caller)."""
@@ -1221,6 +1244,7 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
     res = {"engine": "deep read 1.0", "plan": plan, "files": [], "tracks": [], "bad_sectors": 0, "mismatch": [],
            "recovered": [], "unrecovered": [], "notes": []}
     with Drive(drive) as d:
+        _restore_retries(d)
         info = d.inquiry()
         info.update(d.caps())
         if not info.get("c2_pointers", True):
@@ -1483,6 +1507,7 @@ def refine(drive, ddir, base, res, progress=None, find_games=None, plan="deep", 
     t1 = res["tracks"][0]
     count = t1["sectors"]
     with Drive(drive) as d:
+        _restore_retries(d)
         toc, cap = d.toc(), d.capacity()
         same = cap == res.get("capacity") and [(t["n"], t["lba"]) for t in toc] == \
             [(t["n"], t["lba"]) for t in res.get("toc", [])]
