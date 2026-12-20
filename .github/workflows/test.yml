@@ -1,0 +1,30 @@
+name: Test
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths-ignore:
+      - "VERSION"
+      - "docs/**"
+      - "README.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install test dependencies
+        run: python3 -m pip install pytest
+      - name: Check Python syntax
+        run: python3 -m py_compile src/*.py
+      - name: Run complete unit test suite
+        run: python3 -m unittest discover -s tests -v

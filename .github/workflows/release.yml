@@ -1,7 +1,7 @@
 # Publishes a GitHub Release whenever VERSION on main names a version that has no release yet.
 # Runs only on a self-hosted Linux runner (owner rule: local runners only, no GitHub-hosted jobs).
-# The runner needs python3, gh, wixl (msitools) and rpm (for rpmbuild) installed once:
-#   sudo apt-get install -y wixl gh rpm
+# The runner needs python3, pip, pytest, gh, wixl (msitools) and rpm (for rpmbuild) installed once:
+#   sudo apt-get install -y python3-pip wixl gh rpm && python3 -m pip install pytest
 # The release carries the MSI (tools/build_msi.py), the one-file PowerShell installer and the Linux packages
 # (tools/build_linux.py: .deb for Ubuntu/Debian, .rpm for Fedora); the in-app updater reads them.
 name: Release
@@ -43,9 +43,10 @@ jobs:
       - name: Build MSI and fallback installer
         if: steps.exists.outputs.found == 'false'
         run: |
-          for t in python3 gh wixl; do
-            command -v "$t" >/dev/null || { echo "::error::$t is missing on this runner (install once: sudo apt-get install -y wixl gh)"; exit 1; }
+          for t in python3 pip3 gh wixl; do
+            command -v "$t" >/dev/null || { echo "::error::$t is missing on this runner (install once: sudo apt-get install -y python3-pip wixl gh)"; exit 1; }
           done
+          python3 -m pip install pytest
           python3 -m py_compile src/*.py
           python3 -m unittest discover -s tests -v
           python3 tools/build_msi.py
