@@ -62,6 +62,32 @@ class NestedImageTests(unittest.TestCase):
         self.assertIsNone(items[0]["redump"]["exact"])
         self.assertIn("not an exact copy", nested.notes(items)[0])
 
+
+    def test_notes_without_redump_candidates(self):
+        # A nested image may have no size-matched redump entries. Reporting it
+        # must not index candidates[0] when the candidate list is empty.
+        cases = [
+            {
+                "path": "\\GAME.ISO",
+                "volume": "GAME",
+                "redump": None,
+                "damaged_files": [],
+                "unreadable": 0,
+            },
+            {
+                "path": "\\GAME.ISO",
+                "volume": "GAME",
+                "redump": {"candidates": [], "exact": None},
+                "damaged_files": [],
+                "unreadable": 0,
+            },
+        ]
+        for item in cases:
+            with self.subTest(redump=item["redump"]):
+                report = nested.notes([item])
+                self.assertEqual(len(report), 1)
+                self.assertIn("no redump.org entry has its size", report[0])
+
     def test_no_images_no_items(self):
         p = os.path.join(self.tmp.name, "plain.iso")
         with open(p, "wb") as f:
