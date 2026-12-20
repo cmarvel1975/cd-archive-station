@@ -362,6 +362,11 @@ body:not(.lx) .lx-only{display:none!important}
       <div style="flex:1"><b id="hb-title">Game helpers missing</b><div class="muted" id="hb-sub" style="font-size:13px">Old games need these to mount and run. Official downloads, signature-checked; Windows asks for permission once.</div><div class="pbar" id="hb-bar" style="visibility:hidden" aria-hidden="true"><i></i></div></div>
       <button class="btn primary" id="hb-install">Install</button><button class="btn" id="hb-later">Not now</button>
     </div>
+    <div class="card glass" id="updbar" style="display:none;margin-bottom:16px;align-items:center;gap:14px;border:1px solid var(--accent, #4F8CFF)">
+      <span style="font-size:22px">⬆️</span>
+      <div style="flex:1"><b id="ub-title">An update is available</b><div class="muted" id="ub-sub" style="font-size:13px"></div></div>
+      <button class="btn" id="ub-notes">What's new</button><button class="btn primary" id="ub-install">Install update</button><button class="btn" id="ub-later">Later</button>
+    </div>
     <!-- STATION -->
     <section class="view on" id="v-station">
       <div class="top">
@@ -688,6 +693,7 @@ body:not(.lx) .lx-only{display:none!important}
           <div><label class="f" for="c-min">Time limit for re-reads (minutes)</label><input class="in" id="c-min" type="number" min="5" max="1440"></div>
         </div>
         <label class="check" style="margin-bottom:14px"><input type="checkbox" id="c-eject"> Eject the disc when the read is finished</label>
+        <div class="grid2" style="margin-bottom:14px"><div><label class="f" for="c-updh" title="The app looks for a new version when it opens and then every this many hours while it stays open. It never installs without your click. 0 = only when you press Check for updates">Check for updates every (hours, 0 = off)</label><input class="in" id="c-updh" type="number" min="0" max="168"></div></div>
         <label class="check" style="margin-bottom:14px" title="After a read, BinaryObjectScanner looks through the saved image's programs and names the copy protection (SafeDisc 2.70, SecuROM, StarForce...)"><input type="checkbox" id="c-prot"> Scan the saved image for copy protection</label>
         <div class="grid2" style="margin-bottom:14px"><div><label class="f" for="c-rec" title="PAR2 recovery files saved next to each image: they repair damage to the saved files on disk (bit rot) without a second copy. 0 = off">Recovery files (% of the image, 0 = off)</label><input class="in" id="c-rec" type="number" min="0" max="30"></div></div>
         <button class="btn primary" id="c-save">Save settings</button>
@@ -937,7 +943,7 @@ function clearDisc() {
   if (S && S.game_set && !S.game_set.complete) useSet(S.game_set);
 }
 async function poll() {
-  try { S = await api('/api/state'); if (S.os === 'linux' && !LX) linuxPage(); render(S); renderUpdate(S.update); } catch (e) { $('#stitle').textContent = 'Lost contact with the app'; $('#ssub').textContent = String(e.message); }
+  try { S = await api('/api/state'); if (S.os === 'linux' && !LX) linuxPage(); render(S); renderUpdate(S.update); updateBar(S); } catch (e) { $('#stitle').textContent = 'Lost contact with the app'; $('#ssub').textContent = String(e.message); }
   setTimeout(poll, 1000);
 }
 let wasRun = false;
@@ -1797,7 +1803,7 @@ $('#scrim').onclick = closeDrawer; addEventListener('keydown', e => { if (e.key 
 /* settings */
 function fillSettings() {
   if (!S) return; const c = S.config;
-  $('#c-lib').value = c.library_root; $('#c-mode').value = c.read_mode; $('#c-plan').value = c.read_plan; $('#c-min').value = c.reread_minutes; $('#c-eject').checked = !!c.eject_after; $('#c-prot').checked = c.protection_scan !== false; $('#c-rec').value = c.recovery_percent ?? 5;
+  $('#c-lib').value = c.library_root; $('#c-mode').value = c.read_mode; $('#c-plan').value = c.read_plan; $('#c-min').value = c.reread_minutes; $('#c-eject').checked = !!c.eject_after; $('#c-prot').checked = c.protection_scan !== false; $('#c-rec').value = c.recovery_percent ?? 5; $('#c-updh').value = c.update_check_hours ?? 6;
   const ds = new Set([...(S.drive.drives || []), c.drive]);
   const virt = new Set(S.drive.virtual || []);
   $('#c-drive').innerHTML = [...ds].map(d => `<option value="${esc(d)}" ${d === c.drive ? 'selected' : ''}>${esc(d)}${virt.has(d) ? ' (virtual drive, for mounted images)' : ''}</option>`).join('');
@@ -1856,6 +1862,23 @@ $('#u-check').onclick = async () => {
 $('#u-install').onclick = async () => {
   try { await api('/api/update/install', {}); $('#u-install').style.display = 'none'; $('#u-msg').textContent = 'Starting the update…'; } catch (e) { toast(e.message); }
 };
+function updateBar(st) {
+  const a = st.update_auto || {}, bar = $('#updbar'); if (!bar) return;
+  const busy = st.update && (st.update.stage === 'downloading' || st.update.stage === 'installing');
+  const show = a.newer && a.latest && !busy && localStorage.getItem('cdas-upd-later') !== a.latest;
+  bar.style.display = show ? 'flex' : 'none';
+  if (!show) return;
+  const reading = st.job && st.job.running;
+  $('#ub-title').textContent = `Version ${a.latest} is available (you have ${st.version})`;
+  $('#ub-sub').textContent = reading ? 'A read is running: install it when the read has finished. Nothing is installed without your click.'
+    : 'It installs in about a minute and the window reopens by itself. Your library is not touched.';
+  $('#ub-install').disabled = !!reading;
+}
+$('#ub-later').onclick = () => { const a = (S && S.update_auto) || {}; if (a.latest) localStorage.setItem('cdas-upd-later', a.latest); $('#updbar').style.display = 'none'; };
+$('#ub-notes').onclick = () => { const b = document.querySelector('.nav[data-view=settings]'); if (b) b.click(); setTimeout(() => $('#u-check').click(), 200); };
+$('#ub-install').onclick = async () => {
+  try { await api('/api/update/install', {}); $('#updbar').style.display = 'none'; toast('Starting the update…'); } catch (e) { toast(e.message); }
+};
 let updClosing = false;
 function renderUpdate(u) {
   if (!u || !u.stage) return;
@@ -1864,7 +1887,7 @@ function renderUpdate(u) {
   if (u.stage === 'installing' && !updClosing) { updClosing = true; toast(u.message); setTimeout(() => window.close(), 3500); }
   if (u.stage === 'error') $('#u-install').style.display = '';
 }
-$('#c-save').onclick = async () => { try { await api('/api/config', {library_root:$('#c-lib').value, drive:$('#c-drive').value, read_mode:$('#c-mode').value, read_plan:$('#c-plan').value, reread_minutes:$('#c-min').value, eject_after:$('#c-eject').checked, protection_scan:$('#c-prot').checked, recovery_percent:$('#c-rec').value}); toast('Settings saved'); } catch (e) { toast(e.message); } };
+$('#c-save').onclick = async () => { try { await api('/api/config', {library_root:$('#c-lib').value, drive:$('#c-drive').value, read_mode:$('#c-mode').value, read_plan:$('#c-plan').value, reread_minutes:$('#c-min').value, eject_after:$('#c-eject').checked, protection_scan:$('#c-prot').checked, recovery_percent:$('#c-rec').value, update_check_hours:$('#c-updh').value}); toast('Settings saved'); } catch (e) { toast(e.message); } };
 
 fit(); poll();
 if (location.hash) { const b = document.querySelector(`.nav[data-view="${location.hash.slice(1)}"]`); if (b) setTimeout(() => b.click(), 300); }

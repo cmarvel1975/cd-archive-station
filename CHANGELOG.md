@@ -5,6 +5,15 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.10.1] - 2026-12-20
+
+### Added
+- **Automatic update check.** The app looks for a new version about 20 seconds after it opens, then every 6 hours
+  while it stays open (Settings: **Check for updates every … hours**, 0 = off). When a newer release with an installer
+  is out, a bar at the top says so: **Install update**, **What's new** or **Later** (Later hides it until the next
+  version). Nothing is ever installed without your click, and **Install update** waits while a read or another task
+  is running. A check that fails (offline, no token for a private repository, GitHub's hourly limit) stays silent.
+
 ## [0.10.0] - 2026-12-20
 
 > [!NOTE]

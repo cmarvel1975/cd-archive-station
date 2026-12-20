@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.10.0"
+APP_VERSION = "0.10.1"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -919,10 +919,12 @@ def state():
                                                "eject_after": c.get("eject_after", True),
                                                "protection_scan": c.get("protection_scan", True),
                                                "recovery_percent": c.get("recovery_percent", 5),
+                                               "update_check_hours": c.get("update_check_hours", UPDATE_EVERY_H),
                                                "github_token_set": bool(c.get("github_token_dpapi") or c.get("github_token")),
                                                "virustotal_key_set": has_secret(c, "virustotal_key"),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
-            "update": dict(UPDATE), "tools": dict(TOOLS_STATE), "wine": dict(WINE.state), "import": dict(IMPORT_STATE), "movie": dict(MOVIE_STATE),
+            "update": dict(UPDATE), "update_auto": {k: AUTO_UPDATE.get(k) for k in ("checked", "latest", "newer", "name", "url", "notes")},
+            "tools": dict(TOOLS_STATE), "wine": dict(WINE.state), "import": dict(IMPORT_STATE), "movie": dict(MOVIE_STATE),
             "helpers": helpers_banner(c), "game_set": current_set(c),
             "drive": DRIVE.state, "job": {**JOB.info, "running": JOB.running(), "log": list(JOB.log)[-150:]},
             "progress": read_progress(), "map": read_map() if JOB.running() else None, "disk": disk,
@@ -2063,6 +2065,42 @@ def check_update():
 
 UPDATE = {"stage": None, "message": ""}
 
+# Automatic update check: once shortly after the app opens, then every UPDATE_EVERY_H hours while it stays
+# open (Settings: update_check_hours, 0 = off). It only looks: installing always waits for the owner's click,
+# and never while a read or another task runs. Offline, no token for a private repository, GitHub's rate limit:
+# all stay silent (the error is kept for Settings, never shown as a notice).
+UPDATE_FIRST_S = 20
+UPDATE_EVERY_H = 6
+AUTO_UPDATE = {"checked": None, "latest": None, "newer": False, "error": None}
+
+
+def auto_update_once():
+    try:
+        r = check_update()
+    except Exception as e:                       # noqa: BLE001  quiet: offline, no token, rate limit, ...
+        AUTO_UPDATE.update(checked=time.strftime("%Y-%m-%d %H:%M"), error=str(e))
+        return AUTO_UPDATE
+    AUTO_UPDATE.update(checked=time.strftime("%Y-%m-%d %H:%M"), error=None, latest=r.get("latest"),
+                       newer=bool(r.get("newer") and r.get("asset")), name=r.get("name"), url=r.get("url"),
+                       notes=(r.get("notes") or "")[:3000])
+    return AUTO_UPDATE
+
+
+def update_watch(sleep=time.sleep, forever=True):
+    """Background thread: check at start, then every few hours. Never installs anything."""
+    sleep(UPDATE_FIRST_S)
+    while True:
+        hours = cfg().get("update_check_hours", UPDATE_EVERY_H)
+        try:
+            hours = float(hours)
+        except (TypeError, ValueError):
+            hours = UPDATE_EVERY_H
+        if hours > 0 and UPDATE.get("stage") not in ("downloading", "installing"):
+            auto_update_once()
+        if not forever:
+            return
+        sleep(max(hours, 0.5) * 3600 if hours > 0 else 3600)
+
 
 def install_update():
     """Download the newest installer, check its SHA-256, then hand over to it and restart the app."""
@@ -2361,7 +2399,8 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True, "saved": bool(key)})
         if p == "/api/update/install":
             if JOB.running():
-                return self._send(409, {"ok": False, "message": "Wait until the current task finishes."})
+                return self._send(409, {"ok": False, "message": "A read or another task is running: the update waits "
+                                                              "until it finishes, then press Install again."})
             if UPDATE.get("stage") in ("downloading", "installing"):
                 return self._send(409, {"ok": False, "message": "An update is already running."})
             threading.Thread(target=install_update, daemon=True).start()
@@ -2381,6 +2420,8 @@ class H(BaseHTTPRequestHandler):
                 c["eject_after"] = bool(d["eject_after"])
             if "protection_scan" in d:
                 c["protection_scan"] = bool(d["protection_scan"])
+            if str(d.get("update_check_hours", "")).isdigit():
+                c["update_check_hours"] = max(0, min(168, int(d["update_check_hours"])))
             if str(d.get("recovery_percent", "")).isdigit():
                 c["recovery_percent"] = max(0, min(30, int(d["recovery_percent"])))
             if clean_drive(d.get("drive")):
@@ -2679,6 +2720,7 @@ def main():
     DRIVE.start()
     threading.Thread(target=command_watch, daemon=True).start()
     threading.Thread(target=refresh_redump, daemon=True).start()
+    threading.Thread(target=update_watch, daemon=True, name="update-watch").start()
     if os.path.exists(os.path.join(STATE, "network.json")):
         threading.Thread(target=_network, daemon=True).start()      # queued downloads pick up where they stopped
 
