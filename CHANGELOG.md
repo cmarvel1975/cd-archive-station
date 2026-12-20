@@ -5,6 +5,20 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.9.1] - 2026-12-20
+
+### Added
+- **Guided disc sets: say how many discs, then just feed them in.** Type the title and the disc count in the **Of** box, then press **Start a set of N discs** (or press Read on disc 1 with Of set to 2 or more). From then on:
+  - The station asks for each disc in turn ("Put disc 2 of 3 in the tray and push the tray shut by hand"), because drives like the LG GT50N can open the tray but not close it.
+  - A disc that goes in is read straight away as the next disc of the same game. No Identify, no typing, no joining games afterwards.
+  - Every disc is ejected when it's saved, in every read mode (before, only Deep read could eject).
+  - A disc of the set that was already read is refused and ejected. A disc whose label names another disc number ("MAFIA_CD3" when disc 2 is next) waits for **Read it as disc 2** or a swap.
+  - A disc that does not save stays next: clean it and put it back in, or press **Skip**.
+  - After the last disc the game closes by itself. With skipped discs it closes with those listed as missing. No **Close game** by hand.
+  - The set box shows a tile per disc (read, next, skipped), and the Windows notice after each disc says to put in the next one.
+- **Command line:** `cdarchive.py set --package P --title T --discs N [--mode standard|deep|raw]` does the same in a terminal: asks for each missing disc (Enter = it's in, `s` = skip, `q` = stop), reads and ejects it, and closes the game. Run it again to carry on where it stopped.
+- `image`, `standard` and `salvage` take `--eject`.
+
 ## [0.8.5] - 2026-12-19
 
 ### Fixed

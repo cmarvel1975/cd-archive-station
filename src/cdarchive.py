@@ -8,6 +8,8 @@ Subcommands:
   salvage --package P --disc N --title T   copy every readable file (also automatic when an image is not clean)
   fill   --package P --disc N --file F --candidate PATH --source URL
   finish --package P [--expected N]
+  set    --package P --title T --discs N [--mode standard|deep|raw]
+                              guided multi-disc game: asks for each disc, reads and ejects it, closes the game
   report                      regenerate ARCHIVAL_REPORT.md
   eject
 """
@@ -19,6 +21,7 @@ import redump
 import iso9660
 import salvage
 import cooked
+import discset
 
 CONFIG = os.path.join(hostos.STATE, "config.json")
 _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) else {}
@@ -36,7 +39,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.8.5"
+APP_VERSION = "0.9.1"
 
 
 def library_root(c):
@@ -1821,6 +1824,81 @@ def cmd_finish(a):
                       "statuses": [r["verification_status"] for r in rs]}))
 
 
+def _set_read_args(a, n, mode):
+    """Command line that reads disc n of a set with the chosen engine, ejecting it when saved."""
+    base = ["--package", a.package, "--disc", str(n), "--title", a.title, "--kind", a.kind,
+            "--discs", str(a.discs)] + (["--notes", a.notes] if a.notes else [])
+    if mode == "standard":
+        return ["standard"] + base + ["--eject"]
+    if mode == "raw":
+        return ["image"] + base + ["--eject"]
+    return ["deep"] + base + ["--plan", _cfg.get("read_plan", "deep"), "--budget", str(int(_cfg.get("reread_minutes", 90))), "--eject"]
+
+
+def _wait_for_disc(ask=input, timeout=900):
+    """Wait for a disc after the user says it's in. Returns (label, serial), or None to skip/stop."""
+    while True:
+        ans = ask("  Press Enter when the disc is in and the tray is shut (s = skip this disc, q = stop): ").strip().lower()
+        if ans in ("q", "s"):
+            return ans
+        end = time.time() + timeout
+        while time.time() < end:
+            if media_present():
+                vi = volume_info()
+                if vi:
+                    return vi["label"], vi["serial"]
+            st = tray_state()
+            if st == "open":
+                print("  The tray is still open: " + discset.CLOSE_BY_HAND + ".", flush=True)
+                break
+            time.sleep(3)
+        else:
+            print("  No disc found.", flush=True)
+
+
+def cmd_set(a, ask=input, read=None):
+    """Guided multi-disc game on the command line: for each disc still missing, ask for it, read it into the
+    same game (with the station's read engine), eject it, and close the game after the last one."""
+    if not 2 <= a.discs <= 99:
+        sys.exit("A disc set has 2 to 99 discs; for one disc use the normal read.")
+    a.package = norm(a.package)
+    mode = a.mode or _cfg.get("read_mode", "deep")
+    read = read or (lambda args: subprocess.run([sys.executable, "-u", os.path.abspath(__file__)] + args).returncode)
+    skipped = []
+    log_session(f"SET {a.package}: {a.discs} discs, {mode} reads")
+    while True:
+        st = discset.status({"package": a.package, "title": a.title, "expected": a.discs, "skipped": skipped}, rows())
+        if st["over"]:
+            break
+        n = st["next"]
+        print(f"\nDisc {n} of {a.discs} ({a.title}): put it in the tray and {discset.CLOSE_BY_HAND}.", flush=True)
+        got = _wait_for_disc(ask)
+        if got == "q":
+            print(f"Stopped. Discs read so far: {st['done'] or 'none'}. Run the same command again to carry on.")
+            return
+        if got == "s":
+            skipped.append(n)
+            continue
+        bad = discset.check_disc(st, got[0], got[1], rows())
+        if bad:
+            print("  " + bad[1], flush=True)
+            if bad[0] == "again":
+                cmd_eject(None)
+                continue
+            if ask(f"  Read it as disc {n} anyway? (y/N): ").strip().lower() != "y":
+                continue
+        code = read(_set_read_args(a, n, mode))
+        if code:
+            print(f"  Disc {n} did not save (exit {code}). Clean it and put it back in, or press s to skip it.", flush=True)
+    st = discset.status({"package": a.package, "title": a.title, "expected": a.discs, "skipped": skipped}, rows())
+    if st["complete"]:
+        close_if_complete(a.package, a.discs)
+        print(f"\nAll {a.discs} discs of {a.title} are read: the game is closed.")
+    else:
+        cmd_finish(argparse.Namespace(package=a.package, expected=a.discs))
+        print(f"\n{a.title} is closed without disc(s) {st['missing']} (skipped).")
+
+
 def cmd_move(a):
     """Library: rename a game (no --disc) or move one disc into another game."""
     import libmove
@@ -1993,10 +2071,17 @@ def main():
     mv.add_argument("--disc", type=int); mv.add_argument("--to-disc", type=int); mv.add_argument("--title", default="")
     for p_ in (i, sv, st, dp):
         p_.add_argument("--discs", type=int, default=0, help="how many discs the game has (closes it after the last)")
+    for p_ in (i, sv, st):
+        p_.add_argument("--eject", action="store_true", help="eject the disc when it's done")
+    gs_ = sp.add_parser("set", help="guided multi-disc game: asks for each disc, reads it, ejects it, closes the game")
+    gs_.add_argument("--package", required=True); gs_.add_argument("--title", required=True)
+    gs_.add_argument("--discs", type=int, required=True, help="how many discs the game has")
+    gs_.add_argument("--kind", default="install"); gs_.add_argument("--notes", default="")
+    gs_.add_argument("--mode", choices=["standard", "deep", "raw"], help="read engine (default: the station's setting)")
     sp.add_parser("report"); sp.add_parser("eject"); sp.add_parser("redump-update")
     a = ap.parse_args()
     fn = {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
-     "finish": cmd_finish, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill,
+     "finish": cmd_finish, "set": cmd_set, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill,
      "deep": cmd_deep, "refine": cmd_refine, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
      "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
     code = 0
@@ -2008,7 +2093,12 @@ def main():
         code = e.code
         if code not in (0, None):
             raise
-    if getattr(a, "discs", 0) and a.discs > 1:
+    if a.c in ("image", "standard", "salvage") and getattr(a, "eject", False):
+        try:
+            cmd_eject(None)
+        except Exception as e:                  # the disc is saved: a stuck tray is not an error
+            applog(f"eject failed: {e!r}", "WARN")
+    if a.c != "set" and getattr(a, "discs", 0) and a.discs > 1:
         try:
             close_if_complete(norm(a.package), a.discs)
         except Exception as e:                  # never let the bookkeeping spoil a finished read

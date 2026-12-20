@@ -14,13 +14,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import hostos  # noqa: E402
+import discset  # noqa: E402
 
 STATE = hostos.STATE                                        # = HERE on Windows; ~/.config/... for a Linux install
 CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.8.5"
+APP_VERSION = "0.9.1"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -343,6 +344,12 @@ class DriveWatch(threading.Thread):
             st.update(letter=letter, drives=cds, scanned=True, virtual=[d for d in cds if self.kinds.get(d) == "virtual"])
             st["insert"] = self.inserts.update(st)
             self.state = st
+            try:
+                set_tick()
+            except Exception as e:                      # the set's autopilot never stops the drive watcher
+                if repr(e) != getattr(self, "set_err", None):
+                    self.set_err = repr(e)
+                    JOB.log.append(f"disc set: {e!r}")
             time.sleep(2)
 
 
@@ -356,6 +363,13 @@ def done_message(action, code, stopped, meta):
         return None
     what = DONE_TITLES[action]
     game = (meta or {}).get("title") or ""
+    of, disc = (meta or {}).get("set_of"), str((meta or {}).get("disc", ""))
+    if of and disc.isdigit() and action == "image":
+        if code != 0:
+            return f"Disc {disc} of {of} did not save", f"{game}: open CD Archive Station to see what happened."
+        if int(disc) >= int(of):
+            return f"Disc {disc} of {of} saved", f"{game}: that was the last disc, the game is closed."
+        return f"Disc {disc} of {of} saved", f"{game}: put in the next disc and {discset.CLOSE_BY_HAND}."
     if code == 0:
         return f"{what} finished", (f"{game}: " if game else "") + "open CD Archive Station to see the result."
     return f"{what} stopped with an error", (f"{game}: " if game else "") + "open CD Archive Station to see what happened."
@@ -489,18 +503,65 @@ def norm_name(s):
 
 def game_set_status(gs, rs):
     """Where a multi-disc game stands: which discs are read, which one comes next, whether it's complete."""
-    try:
-        n = int((gs or {}).get("expected") or 0)
-    except (TypeError, ValueError):
+    return discset.status(gs, rs)
+
+
+def _set_for(c, pkg):
+    """The open set of this game, or None."""
+    gs = c.get("game_set")
+    return gs if gs and gs.get("package", "").lower() == norm_name(pkg).lower() else None
+
+
+def start_set(c, pkg, title, count, kind="install disc", notes="", insert=None):
+    """Open a guided set (or keep the open one of the same game: its skipped discs stay skipped)."""
+    old = _set_for(c, pkg) or {}
+    c["game_set"] = {"skipped": old.get("skipped") or [], "package": norm_name(pkg), "title": title, "expected": min(count, 99), "guided": True,
+                     "kind": kind, "notes": notes, "notice": None,
+                     "used_insert": DRIVE.state.get("insert", 0) if insert is None else insert}
+    save_cfg(c)
+    return c["game_set"]
+
+
+def set_read(c, gs, st, why="auto"):
+    """Read the disc in the drive as the set's next disc; it is ejected when it's saved."""
+    gs["used_insert"], gs["notice"] = DRIVE.state.get("insert", 0), None
+    save_cfg(c)
+    return run_action({"action": "image", "package": gs["package"], "title": gs.get("title") or gs["package"],
+                       "disc": str(st["next"]), "discs": str(st["expected"]), "kind": gs.get("kind") or "install disc",
+                       "notes": gs.get("notes") or "", "set_read": why})
+
+
+def set_tick():
+    """The set's autopilot, run every couple of seconds by the drive watcher: a newly inserted disc is read as
+    the next disc of the open set, a disc of the set that is already read (or whose label names another disc)
+    is refused and ejected, and when no disc is left the game is closed."""
+    c = cfg()
+    gs = c.get("game_set")
+    if not gs or not gs.get("guided") or JOB.running() or movie_busy():
         return None
-    if n < 2 or not gs.get("package"):
+    st = game_set_status(gs, inventory())
+    if not st:
         return None
-    pkg = gs["package"]
-    done = sorted({int(r["disc_number"]) for r in rs if (r.get("software_package") or "").lower() == pkg.lower()
-                   and r.get("verification_status") != "FAILED" and str(r.get("disc_number", "")).isdigit()})
-    missing = [i for i in range(1, n + 1) if i not in done]
-    return {"package": pkg, "title": gs.get("title") or pkg, "expected": n, "done": done,
-            "next": missing[0] if missing else None, "complete": not missing}
+    if st["over"]:
+        if not st["complete"] and not gs.get("closing"):      # skipped discs: close the game with them missing
+            gs["closing"] = True
+            save_cfg(c)
+            return run_action({"action": "finish", "package": gs["package"], "expected": str(st["expected"])})
+        return None
+    d = DRIVE.state
+    ins = d.get("insert", 0)
+    if not d.get("ready") or ins <= int(gs.get("used_insert", -1)):
+        return None
+    bad = discset.check_disc(st, d.get("label", ""), d.get("serial", ""), inventory())
+    if bad:
+        gs["used_insert"], gs["notice"] = ins, bad[1]
+        gs["wrong"] = bad[0]
+        save_cfg(c)
+        if bad[0] == "again":
+            JOB.start("eject", ["eject"])
+        return None
+    gs.pop("wrong", None)
+    return set_read(c, gs, st)
 
 
 def run_action(d):
@@ -517,6 +578,30 @@ def run_action(d):
         c["game_set"] = None
         save_cfg(c)
         return True, "The next disc is a new game."
+    if a == "set_start":
+        # tell the station up front: "this game has N discs". The disc in the drive now (if any) is disc 1.
+        count = str(d.get("discs", "")).strip()
+        if not (pkg and title) or not count.isdigit() or not 2 <= int(count) <= 99:
+            return False, "Type the title and how many discs the game has (2 or more)."
+        c = cfg()
+        ins = DRIVE.state.get("insert", 0)
+        start_set(c, pkg, title, int(count), kind, notes, insert=ins - 1 if DRIVE.state.get("ready") else ins)
+        st = game_set_status(c["game_set"], inventory())
+        return True, discset.prompt(st)
+    if a in ("set_skip", "set_read_anyway"):
+        c = cfg()
+        gs = c.get("game_set")
+        st = game_set_status(gs, inventory()) if gs else None
+        if not st or st["over"]:
+            return False, "No disc set is open."
+        if a == "set_skip":
+            gs["skipped"] = sorted(set(gs.get("skipped") or []) | {st["next"]})
+            gs["notice"] = None
+            save_cfg(c)
+            return True, f"Disc {st['next']} skipped: the game closes without it."
+        if not DRIVE.state.get("ready"):
+            return False, "Put the disc in first."
+        return set_read(c, gs, st, "anyway")
     if a in ("image", "salvage"):
         if not need():
             return False, "Title, folder name and disc number are required."
@@ -534,13 +619,17 @@ def run_action(d):
             args += ["--plan", d.get("plan") or c.get("read_plan", "deep"), "--budget", str(int(c.get("reread_minutes", 90)))]
             if d.get("eject", c.get("eject_after", True)):
                 args.append("--eject")
-        # "Disc 1 of 3": remember the game, so discs 2 and 3 go into it and it closes after the last one
+        # "Disc 1 of 3": a guided set. Discs 2 and 3 are asked for, read into the same game as they go in,
+        # each disc comes out when it's saved, and the game closes after the last one
         count = str(d.get("discs", "")).strip()
         count = int(count) if count.isdigit() else 0
         if count > 1:
-            c["game_set"] = {"package": norm_name(pkg), "title": title, "expected": min(count, 99)}
-            save_cfg(c)
+            if not d.get("set_read"):
+                start_set(c, pkg, title, count, kind, notes)
             args += ["--discs", str(min(count, 99))]
+            if "--eject" not in args:
+                args.append("--eject")
+            meta.update(set_of=min(count, 99))
         elif c.get("game_set") and c["game_set"].get("package", "").lower() != norm_name(pkg).lower():
             c["game_set"] = None                 # a different game: the old set is over
             save_cfg(c)
@@ -818,9 +907,20 @@ def state():
 
 def current_set(c):
     gs = game_set_status(c.get("game_set"), inventory())
-    if gs and gs["complete"] and not JOB.running():
-        c["game_set"] = None                     # every disc is read: the game closed itself
+    if not gs:
+        return None
+    if not JOB.running() and (gs["complete"] or (gs["over"] and JOB.info.get("action") == "finish"
+                                                 and JOB.info.get("exit") == 0)):
+        c["game_set"] = None                     # every disc is read (or skipped): the game closed itself
         save_cfg(c)
+        return dict(gs, closed=True)
+    j = JOB.info
+    if (not gs["notice"] and not JOB.running() and (j.get("meta") or {}).get("set_of") and j.get("exit") not in (0, None)
+            and not j.get("cancelled") and str((j.get("meta") or {}).get("disc")) == str(gs["next"])
+            and norm_name((j.get("meta") or {}).get("package", "")).lower() == gs["package"].lower()):
+        gs["notice"] = (f"Disc {gs['next']} did not save. Clean it, put it back in and {discset.CLOSE_BY_HAND}: "
+                        f"it is read again by itself. Or skip it.")
+    gs["prompt"] = discset.prompt(gs)
     return gs
 
 

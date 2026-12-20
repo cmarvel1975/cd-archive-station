@@ -155,6 +155,17 @@ select.in option{background:var(--panel-solid)}
 .frow.frow3{grid-template-columns:1fr 72px 72px}
 .setline{display:flex;align-items:center;gap:10px;margin:-2px 0 12px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--info-bg);font-size:13.5px}
 .setline span{flex:1;min-width:0}
+.setbox{margin:-2px 0 12px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);border-radius:14px;background:var(--info-bg);font-size:13.5px}
+.setbox .sethead{display:flex;align-items:center;gap:10px;font-weight:700;font-size:14.5px}
+.setbox .sethead span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.setdots{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px}
+.setdots i{font-style:normal;min-width:30px;height:30px;padding:0 6px;border-radius:9px;display:grid;place-items:center;font-weight:700;font-size:13px;border:1px solid var(--line2);background:var(--panel2)}
+.setdots i.done{background:var(--ok-bg);border-color:color-mix(in srgb,var(--ok) 45%,transparent);color:var(--ok)}
+.setdots i.now{border-color:var(--accent);box-shadow:0 0 0 3px var(--info-bg);color:var(--accent)}
+.setdots i.skip{opacity:.5;text-decoration:line-through}
+.setbox .setmsg{margin:0 0 8px;line-height:1.45}
+.setbox .setwarn{margin:0 0 8px;padding:8px 10px;border-radius:10px;background:var(--warn-bg);border:1px solid color-mix(in srgb,var(--warn) 35%,transparent)}
+.setbox .btns{margin-top:4px}
 .fone{margin-bottom:12px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 14px;border-radius:12px;
   border:1px solid var(--line2);background:var(--panel2);cursor:pointer;font-weight:600;font-size:14.5px;transition:transform .08s,background .15s,border-color .15s;position:relative;overflow:hidden}
@@ -412,9 +423,10 @@ body:not(.lx) .lx-only{display:none!important}
             <div class="frow frow3">
               <div><label class="f" for="f-pkg">Folder name</label><input class="in" id="f-pkg" placeholder="Malkari"></div>
               <div><label class="f" for="f-disc">Disc #</label><input class="in" id="f-disc" type="number" min="1" max="99" value="1"></div>
-              <div><label class="f" for="f-count" title="How many discs this game has. Discs 2, 3… then go into the same game, and it closes after the last one.">Of</label><input class="in" id="f-count" type="number" min="1" max="99" value="1" title="How many discs this game has"></div>
+              <div><label class="f" for="f-count" title="How many discs this game has. The station then asks for each disc, reads it into the same game, ejects it, and closes the game after the last one.">Of</label><input class="in" id="f-count" type="number" min="1" max="99" value="1" title="How many discs this game has"></div>
             </div>
-            <div id="setline" class="setline" style="display:none"></div>
+            <button class="btn" id="b-set" style="width:100%;margin:-2px 0 12px;display:none" title="Tell the station how many discs this game has: it asks for each disc, reads it, ejects it and closes the game after the last one">Start a set of 2 discs</button>
+            <div id="setline" class="setbox" style="display:none" aria-live="polite"></div>
             <div class="frow" style="grid-template-columns:1fr 1fr">
               <div><label class="f" for="f-kind">Kind of disc</label>
               <select class="in" id="f-kind"><option>install disc</option><option>standalone install disc</option><option>play disc</option><option>expansion</option><option>bonus / extras disc</option><option>other</option></select></div>
@@ -960,12 +972,19 @@ function render(s) {
     if (job.stopping) { title = 'Stopping…'; sub = 'Waiting for the drive to finish its last read. On a scratched disc this can take up to a minute.'; }
   } else if (job.cancelled && job.ended && Date.now() / 1000 - job.ended < 3600) {
     title = 'Stopped'; sub = job.action === 'identify' ? 'You stopped Identify. Type the title yourself, then press Read.' : 'You stopped it. Nothing was marked as saved; the next read of this disc starts clean.';
-  } else if (job.action && job.exit != null && job.ended && Date.now() / 1000 - job.ended < 3600 && job.action !== 'identify') {
+  } else if (job.action && job.exit != null && job.ended && Date.now() / 1000 - job.ended < 3600 && job.action !== 'identify'
+             && !(setOpen(s.game_set) && ['image', 'eject'].includes(job.action) && !s.game_set.notice)) {
     const why = jobReason(job), ok = job.exit === 0;
     title = ok ? 'Finished' : /^EXISTS/.test(why) ? 'Already saved' : 'Stopped with a problem';
     // the progress line belongs to the last disc read: show it only for a disc task, never for a refusal
     sub = (ok && DISC_ACTS.includes(job.action) ? txt : why.replace(/^(EXISTS|MOVE FAILED): /, '')) || txt || '';
-  } else if (d.ready) { title = 'Disc ready'; sub = 'Identify it, check the title, then press Image.'; }
+  } else if (setOpen(s.game_set) && !d.ready && !nodrive) {
+    const g = s.game_set;
+    title = d.tray === 'open' ? `Disc ${g.next} of ${g.expected}: close the tray` : `Put in disc ${g.next} of ${g.expected}`;
+    sub = d.tray === 'open' ? 'Push the tray in by hand until it clicks. Reading starts by itself.' : 'Then push the tray shut by hand. Reading starts by itself.';
+  } else if (d.ready && setOpen(s.game_set) && s.game_set.notice) { title = 'Wrong disc?'; sub = s.game_set.notice; }
+  else if (d.ready && setOpen(s.game_set)) { title = `Disc ${s.game_set.next} of ${s.game_set.expected} found`; sub = 'Starting the read…'; }
+  else if (d.ready) { title = 'Disc ready'; sub = 'Identify it, check the title, then press Image.'; }
   else if (nodrive) { title = 'No CD/DVD drive found'; sub = 'Plug in a CD or DVD drive; USB is fine. Until then, Library and Network still work.'; }
   else if (d.tray === 'open') { title = 'The tray is open'; sub = 'Put the disc in and push the tray in until it clicks. This drive can\'t close it by itself.'; }
   else if (d.tray === 'starting') { title = 'Disc is starting up'; sub = 'Give it a few seconds.'; }
@@ -1028,7 +1047,7 @@ function render(s) {
   const key = d.insert || 0;
   if (key !== discKey) {
     const first = discKey === null; discKey = key;
-    if (key && (!first || !run)) { clearDisc(); if (d.ready && !run) { identShown = 'pending'; run_('identify'); } }
+    if (key && (!first || !run)) { clearDisc(); if (d.ready && !run && !setOpen(s.game_set)) { identShown = 'pending'; run_('identify'); } }
   }
   // identify result (only for the disc in the drive now)
   const idk = job.identify ? JSON.stringify(job.identify) : null;
@@ -1121,16 +1140,46 @@ function useSet(gs) {
   $('#f-title').value = gs.title; $('#f-pkg').value = gs.package; $('#f-pkg').dataset.touched = 1;
   $('#f-disc').value = gs.next; $('#f-count').value = gs.expected;
 }
+const setOpen = gs => !!(gs && gs.guided && !gs.over && !gs.closed);
 function renderSet(gs) {
-  const el = $('#setline');
-  if (!gs || gs.complete) { el.style.display = 'none'; el.dataset.k = ''; return; }
-  const k = gs.package + '|' + gs.next + '|' + gs.expected;
+  const el = $('#setline'), run = !!(S && S.job && S.job.running);
+  // "Start a set" shows once the Of field says 2 or more and no set is open
+  const n = +$('#f-count').value || 1, bs = $('#b-set');
+  bs.style.display = !gs && n > 1 ? 'flex' : 'none';
+  if (n > 1) bs.textContent = `Start a set of ${n} discs`;
+  bs.disabled = run;
+  if (gs && gs.closed && renderSet.open) toast(`${gs.title}: all discs done, the game is closed`);
+  renderSet.open = !!(gs && !gs.closed);
+  if (!gs || gs.closed || gs.complete) { el.style.display = 'none'; el.dataset.k = ''; return; }
+  const k = JSON.stringify([gs.package, gs.next, gs.expected, gs.done, gs.skipped, gs.notice, gs.guided, run]);
   if (el.dataset.k === k) return;
-  el.dataset.k = k; el.style.display = 'flex';
-  el.innerHTML = `<span><b>${esc(gs.title)}</b>: disc ${gs.next} of ${gs.expected} goes next (${gs.done.length} read).</span>
-    <button class="btn" id="set-clear" title="The disc in the drive is a different game" aria-label="The disc in the drive is a different game">Not part of it</button>`;
-  $('#set-clear').onclick = async () => { try { await api('/api/run', {action:'set_clear'}); $('#f-count').value = 1; delete $('#f-pkg').dataset.touched; toast('The next disc starts a new game.'); } catch (e) { toast(e.message); } };
+  el.dataset.k = k; el.style.display = 'block';
+  const dots = Array.from({length: gs.expected}, (_, i) => i + 1).map(i => {
+    const c = gs.done.includes(i) ? 'done' : (gs.skipped || []).includes(i) ? 'skip' : i === gs.next ? 'now' : '';
+    return `<i class="${c}" title="Disc ${i}: ${c === 'done' ? 'read' : c === 'skip' ? 'skipped' : c === 'now' ? 'next' : 'to do'}">${c === 'done' ? '✓' : i}</i>`; }).join('');
+  const msg = !gs.guided ? `Disc ${gs.next} of ${gs.expected} goes next.`
+    : run ? `Reading disc ${gs.next} of ${gs.expected}. It comes out when it's saved; then put in the next one.` : (gs.prompt || '');
+  const other = gs.notice && /anyway/.test(gs.notice);
+  el.innerHTML = `<div class="sethead"><span>Disc set · ${esc(gs.title)}</span><small class="muted">${gs.done.length} of ${gs.expected} read</small></div>
+    <div class="setdots">${dots}</div>
+    ${gs.notice ? `<div class="setwarn">${esc(gs.notice)}</div>` : ''}
+    ${gs.notice && !run ? '' : `<div class="setmsg">${esc(msg)}</div>`}
+    <div class="btns">
+      ${other ? `<button class="btn primary" id="set-anyway" ${run ? 'disabled' : ''}>Read it as disc ${gs.next}</button>` : ''}
+      <button class="btn" id="set-skip" ${run ? 'disabled' : ''} title="Disc ${gs.next} is missing or can't be read: close the game without it">Skip disc ${gs.next}</button>
+      <button class="btn" id="set-clear" title="End the set. Discs already read stay in the game; the next disc starts a new game." aria-label="Stop the disc set">Stop the set</button>
+    </div>`;
+  const act = async (action, msg) => { try { const r = await api('/api/run', {action}); toast(msg || r.message || 'OK'); } catch (e) { toast(e.message); } };
+  $('#set-clear').onclick = async () => { await act('set_clear', 'Set stopped. The next disc starts a new game.'); $('#f-count').value = 1; delete $('#f-pkg').dataset.touched; };
+  $('#set-skip').onclick = () => act('set_skip');
+  if (other) $('#set-anyway').onclick = () => act('set_read_anyway', `Reading it as disc ${gs.next}`);
 }
+$('#f-count').addEventListener('input', () => renderSet(S && S.game_set));
+$('#b-set').onclick = async () => {
+  const f = form();
+  if (!f.title || !f.package) return toast('Type the game\'s title first (or press Identify).');
+  try { const r = await api('/api/run', {action:'set_start', ...f}); toast(r.message || 'Set started'); } catch (e) { toast(e.message); }
+};
 $('#f-title').addEventListener('input', () => { if (!$('#f-pkg').dataset.touched) $('#f-pkg').value = $('#f-title').value.replace(/\(.*?\)/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, ''); });
 $('#f-pkg').addEventListener('input', () => $('#f-pkg').dataset.touched = 1);
 const run_ = (a, x) => run(a, x);
@@ -1139,7 +1188,7 @@ async function run(action, extra) {
   catch (e) { toast(e.message); }
 }
 $('#b-ident').onclick = () => { clearDisc(); identShown = 'pending'; run('identify'); };
-$('#b-image').onclick = () => { const f = form(); if (!f.title || !f.package) return toast('Enter the title first (or press Identify).'); run('image'); };
+$('#b-image').onclick = () => { const f = form(); if (!f.title || !f.package) return toast('Enter the title first (or press Identify).'); run('image'); if (+f.discs > 1) toast(`Disc ${f.disc} of ${f.discs}: the station asks for the next disc when this one is saved`); };
 $('#b-salv').onclick = () => { const f = form(); if (!f.title || !f.package) return toast('Enter the title first (or press Identify).'); run('salvage'); };
 $('#b-eject').onclick = () => run('eject');
 $('#b-finish').onclick = () => { const f = form(); if (!f.package) return toast('Enter the folder name of the game to close.'); run('finish', {}); };
