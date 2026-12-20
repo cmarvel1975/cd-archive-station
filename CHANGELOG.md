@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.13.0] - 2026-12-20
+
+### Improved
+- Movie and home-video source copies now write `recovery.jsonl` records for file starts/completions, failed read ranges, successful sector retries, and zero-byte substitutions. Each file completion records expected and actual byte counts and unreadable-sector totals. Recovery-log write failures do not interrupt the source copy.
+
+
 ## [0.12.2] - 2026-12-20
 
 ### Improved
