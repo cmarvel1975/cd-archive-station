@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.1] - 2026-12-20
+
+### Fixed
+- Windows Mount & Play now strips the selected image extension before looking for its sibling CUE sheet, so music-enabled mounts selected from CCD/MDS/NRG descriptors no longer construct an invalid `Game.ccd.cue` path.
+- Added Windows mount regression tests for CCD and MDS selections.
+
+
 ## [0.12.0] - 2026-12-20
 
 ### Changed
