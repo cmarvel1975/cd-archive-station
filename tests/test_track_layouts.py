@@ -265,3 +265,29 @@ class LayoutTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CacheDefeatTests(LayoutTests):
+    def test_second_music_pass_is_not_answered_from_the_drive_cache(self):
+        class LogIo(FakeIo):
+            log = []
+
+            def cooked(self, lba, n):
+                self.log.append(("cooked", lba))
+                return super().cooked(lba, n)
+
+            def audio(self, lba, n):
+                self.log.append(("audio", lba))
+                return super().audio(lba, n)
+        io = LogIo(toc((True, 0), (False, 5000), leadout=5500),
+                   lambda x: "m1" if x < 5000 else "audio" if x < 5500 else "gap")
+        r = self.run_image(io, passes=2)
+        self.assertEqual(r.get("cache_flushed"), 1, r)
+        first_audio = next(i for i, (k, _) in enumerate(io.log) if k == "audio")
+        flush_idx = [i for i, (k, _) in enumerate(io.log) if k == "cooked" and i > first_audio]
+        self.assertTrue(flush_idx)
+        flushed = [io.log[i][1] for i in flush_idx]
+        self.assertGreaterEqual(len(flushed) * cooked.AUDIO_CHUNK, cooked.FLUSH_SECTORS)
+        # the second music pass comes after the flush
+        self.assertTrue(any(k == "audio" and lba >= 5000 for k, lba in io.log[flush_idx[-1]:]))
+        self.assertTrue(all(lba < 4000 for lba in flushed))   # far from the music run, inside the data track
