@@ -437,7 +437,7 @@ body:not(.lx) .lx-only{display:none!important}
               <select class="in" id="f-kind"><option>install disc</option><option>standalone install disc</option><option>play disc</option><option>expansion</option><option>bonus / extras disc</option><option>other</option></select></div>
               <div><label class="f" for="f-notes">Notes</label><input class="in" id="f-notes" placeholder="Optional"></div>
             </div>
-            <button class="btn primary big" id="b-image"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>Read, prove &amp; eject</button>
+            <button class="btn primary big" id="b-image"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>One-click archive</button>
             <div class="btns">
               <button class="btn" id="b-ident"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Identify</button>
               <button class="btn" id="b-salv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7h6l2 2h10v10H3z"/></svg>Files only</button>
@@ -935,9 +935,10 @@ new ResizeObserver(() => { const main = document.querySelector('main'); if (main
 
 
 /* state polling */
-let S = null, prevRunning = false, identShown = null, discKey = null;
+let S = null, prevRunning = false, identShown = null, discKey = null, quickArchive = false;
 let LX = false, FM = 'Open in Explorer';    // Linux page wording (set from the first state)
 function clearDisc() {
+  quickArchive = false;
   identShown = null; $('#identbox').style.display = 'none'; $('#identbox').innerHTML = ''; $('#cands').innerHTML = '';
   ['#f-title', '#f-pkg', '#f-notes'].forEach(x => $(x).value = ''); $('#f-disc').value = 1; $('#f-count').value = 1; delete $('#f-pkg').dataset.touched;
   if (S && S.game_set && !S.game_set.complete) useSet(S.game_set);
@@ -1112,6 +1113,16 @@ function showIdent(r) {
   if (S && S.game_set && !S.game_set.complete) useSet(S.game_set);
   $('#cands').innerHTML = (r.redump_candidates || []).map(c => `<button class="cand" title="Use this redump.org title">${esc(c)}</button>`).join('');
   document.querySelectorAll('.cand').forEach(c => c.onclick = () => { $('#f-title').value = c.textContent; });
+  // Never auto-name from a bare volume label: it is often a manufacturer string.
+  if (quickArchive) {
+    quickArchive = false;
+    if (!r.error && r.title_source && r.title_source !== 'CD label' && r.suggested_title && r.suggested_package) {
+      setTimeout(() => { const f = form(); if (f.title && f.package) run('image'); }, 0);
+    } else {
+      toast('Disc identified. Confirm its title and folder name, then press One-click archive.');
+      $('#f-title').focus();
+    }
+  }
 }
 function badge(st) {
   const m = {VERIFIED:['b-ok','✓ Verified'], REPAIRED:['b-warn','🛠 Repaired'], PROTECTED:['b-ok','🔒 Verified, copy-protected'], COMPLETED_WITH_ERRORS:['b-warn','⚠ Saved with errors'], ERRORS:['b-warn','⚠ Has errors'], IMPORTED:['b-info','📥 Added, not in redump'], PARTIAL:['b-warn','◐ Partial'], FAILED:['b-bad','✕ Failed'], FILES_ONLY:['b-info','🗂 Files only']}[st] || ['b-info', esc(st || '–')];
@@ -1197,7 +1208,19 @@ async function run(action, extra) {
   catch (e) { toast(e.message); }
 }
 $('#b-ident').onclick = () => { clearDisc(); identShown = 'pending'; run('identify'); };
-$('#b-image').onclick = () => { const f = form(); if (!f.title || !f.package) return toast('Enter the title first (or press Identify).'); run('image'); if (+f.discs > 1) toast(`Disc ${f.disc} of ${f.discs}: the station asks for the next disc when this one is saved`); };
+$('#b-image').onclick = () => {
+  const f = form();
+  if (f.title && f.package) {
+    run('image');
+    if (+f.discs > 1) toast('The station will ask for the next disc when this one is saved.');
+    return;
+  }
+  const d = S && S.drive || {};
+  if (!d.ready) return toast('Insert a disc first.');
+  quickArchive = true;
+  identShown = 'pending';
+  run('identify');
+};
 $('#b-salv').onclick = () => { const f = form(); if (!f.title || !f.package) return toast('Enter the title first (or press Identify).'); run('salvage'); };
 $('#b-eject').onclick = () => run('eject');
 $('#b-finish').onclick = () => { const f = form(); if (!f.package) return toast('Enter the folder name of the game to close.'); run('finish', {}); };
