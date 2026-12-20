@@ -48,6 +48,7 @@ The detailed product requirements and staged delivery plan are in [docs/UNIVERSA
 | 🧬 **Library health** | Re-checks every saved file against its SHA-256 to catch files damaged on disk (bit rot) while the disc or a backup can still replace them. |
 | 🩺 **Drive health check** | Test read before each dump; stops when the drive is crawling and names CPU hogs. |
 | 🗺️ **Damage impact** | Names every file an unproven sector touches, in plain English. |
+| 💿 **Disc sets** | Say up front how many discs a game has. The station asks for each disc, reads it into the same game as soon as it goes in, ejects it, refuses a disc it already read, and closes the game after the last one. Also on the command line: `cdarchive.py set --package P --title T --discs N`. |
 | 📦 **Output choices** | Auto · ISO (+WAV) · BIN/CUE · ZIP |
 | 🖥️ **GUI** | Dark theme, live progress, speed, ETA, error tiles, disc map, inventory, archive browser. |
 | 🧾 **Records** | `INVENTORY.csv`, `ARCHIVAL_REPORT.md`, `SESSION_LOG.md`, `READ_REPORT.md`, `read_log.jsonl`, daily app logs. |
