@@ -500,6 +500,7 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
                 vts = os.path.dirname(items[0]["files"][0])
                 files = sorted({*files, *(os.path.join(vts, n) for n in os.listdir(vts))})
         orig = os.path.join(dest, "original")
+        recovery_log = os.path.join(dest, "recovery.jsonl")
         total = sum(_size(f) for f in files) or 1
         done = [0]
         bad = 0
@@ -511,7 +512,7 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         for f in files:
             rel = os.path.relpath(f, src_root)
             target = os.path.join(orig, rel)
-            bad += copy_file(f, target, prog, L)
+            bad += copy_file(f, target, prog, L, recovery_log=recovery_log)
             copied[f] = target
         L(f"original: {len(files)} file(s), {total} bytes, {bad} unreadable sector(s)")
         original_complete = True
@@ -558,7 +559,9 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
             f.write("\n".join(hl) + "\n")
         meta = {"title": title, "package": package, "disc": disc, "kind": scan_result["kind"],
                 "source": scan_result["source"], "label": scan_result["label"], "movies": outs,
-                "original_kept": True, "unreadable_sectors": bad, "quality": quality,
+                "original_kept": True, "unreadable_sectors": bad,
+                "integrity_status": "COMPLETED_WITH_READ_ERRORS" if bad else "COPIED_UNVERIFIED",
+                "recovery_log": "recovery.jsonl", "quality": quality,
                 "encoder": encoder, "split_mb": int(split_mb or 0),
                 "created": datetime.datetime.now().isoformat(timespec="seconds"), "app_version": app_version}
         with open(os.path.join(dest, "movie.json"), "w", encoding="utf-8") as f:
