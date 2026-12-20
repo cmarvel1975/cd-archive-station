@@ -2,7 +2,13 @@ param([Parameter(Mandatory=$true)][string]$PortFile,[Parameter(Mandatory=$true)]
 $ErrorActionPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $icon = New-Object System.Windows.Forms.NotifyIcon
-$icon.Icon = [System.Drawing.SystemIcons]::Application
+$iconPath = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'cdarchive.ico'
+if (Test-Path -LiteralPath $iconPath) {
+    try { $icon.Icon = New-Object System.Drawing.Icon($iconPath) }
+    catch { $icon.Icon = [System.Drawing.SystemIcons]::Application }
+} else {
+    $icon.Icon = [System.Drawing.SystemIcons]::Application
+}
 $icon.Text = 'CD Archive Station'
 $icon.Visible = $true
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
