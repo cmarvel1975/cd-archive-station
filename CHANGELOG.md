@@ -5,6 +5,11 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.11.1] - 2026-12-20
+
+### Fixed
+- **Stale single-instance recovery.** On startup, reuse a healthy running station. If the old UI server is unresponsive, detect its orphaned station process and stop it before retrying the single-instance mutex. Never terminate an active disc-imaging or movie worker; in that case, preserve the running job and report that the station is still active.
+
 ## [0.10.2] - 2026-12-20
 
 ### Fixed
