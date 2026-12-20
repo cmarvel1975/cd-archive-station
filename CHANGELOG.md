@@ -1,6 +1,16 @@
 # Changelog
 
-## [0.13.0] - 2026-12-20
+## [0.13.1] - 2026-12-20
+
+0.13.0 was never published: VERSION said 0.13.0 but the app's three version strings still said 0.12.2, so the
+release build stopped. Its changes ship here.
+
+### Fixed
+- Music read twice for proof could be answered from the drive's cache on the second pass, so two passes "agreed" without the disc being read again. This happened on short runs of music that fit in the drive's buffer. Before re-reading a music run smaller than about 18 MB, the station now reads about 7 MB elsewhere on the disc, inside the tracks and never in a session gap.
+- A test now fails when VERSION and the app's version strings disagree, so a release can't be blocked this way again.
+- The pull-request test workflow bootstraps pip on the self-hosted runner, which has no system pip.
+
+## [0.13.0] - 2026-12-20 (not published)
 
 ### Improved
 - Movie and home-video source copies now write `recovery.jsonl` records for file starts/completions, failed read ranges, successful sector retries, and zero-byte substitutions. Each file completion records expected and actual byte counts and unreadable-sector totals. Recovery-log write failures do not interrupt the source copy.

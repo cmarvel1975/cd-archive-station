@@ -203,6 +203,36 @@ def _again(reader, start, count, unit, chunk, path, bad_before, progress, label,
     return fixed, sorted(before & now_bad), differ
 
 
+# A drive answers a re-read from its cache when the range still fits in it: the second pass then "agrees" with
+# the first without touching the disc again (EAC's "caches audio data" drive feature). Before re-reading a run
+# of music smaller than CACHE_SPAN, read FLUSH_SECTORS somewhere else so the cache holds other data.
+CACHE_SPAN = 8000           # about 18 MB of audio, far above the 0.5 to 8 MB buffers of CD/DVD drives
+FLUSH_SECTORS = 3000        # about 7 MB
+
+
+def _flush_cache(io, a0, a1, lay):
+    """Read up to FLUSH_SECTORS inside the disc's tracks but away from [a0, a1), so a following re-read of it
+    comes from the disc. Never reads session gaps or past the lead-out. Never raises. Returns sectors read."""
+    gap, want, got = 1000, FLUSH_SECTORS, 0
+    spans = []
+    for t in lay:
+        for lo, hi in ((t["start"], min(t["end"], a0 - gap)), (max(t["start"], a1 + gap), t["end"])):
+            if hi > lo:
+                spans.append((lo, hi, t["data"]))
+    for lo, hi, data in spans:
+        reader = io.cooked if data else io.audio
+        for lba in range(lo, min(hi, lo + want - got), AUDIO_CHUNK):
+            n = min(AUDIO_CHUNK, hi - lba, want - got)
+            try:
+                reader(lba, n)
+            except Exception:              # noqa: BLE001  a damaged spot: try the next one
+                continue
+            got += n
+        if got >= want:
+            break
+    return got
+
+
 MARGIN = 12   # extra sectors read around each run of audio tracks so any drive read offset can be corrected
 SESSION_GAP_FIRST = 11400   # lead-out of session 1 (6,750) + lead-in of session 2 (4,500) + pre-gap (150)
 SESSION_GAP_LATER = 6900    # lead-out of a later session (2,250) + lead-in (4,500) + pre-gap (150)
@@ -508,6 +538,9 @@ def _image(io, ddir, base, progress, passes, find_game, zlib, rawgen):
             say("These music tracks match redump.org exactly: second pass not needed")
         else:
             for p in range(1, passes):
+                if a1 - a0 < CACHE_SPAN and _flush_cache(io, a0, a1, lay):
+                    res.setdefault("cache_flushed", 0)
+                    res["cache_flushed"] += 1
                 fixed, bad, differ = _again(io.audio, a0, a1 - a0, RAW, AUDIO_CHUNK, raw, bad, progress,
                                             f"{label}, pass {p + 1} of {passes}")
                 read += 1
