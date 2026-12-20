@@ -21,11 +21,13 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.10.2"
+APP_VERSION = "0.11.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
 TOKEN = secrets.token_urlsafe(18)
+SHUTDOWN = threading.Event()
+SERVER = None
 
 
 def cfg():
@@ -704,17 +706,47 @@ def run_action(d):
 
 
 def command_watch():
-    """Keep the old remote-control file working: gui_command.json {action: ...}."""
-    while True:
+    """Process tray/legacy commands and coordinate a safe application shutdown."""
+    while not SHUTDOWN.is_set():
         try:
             if os.path.exists(COMMAND_FILE):
                 d = json.load(open(COMMAND_FILE, encoding="utf-8-sig"))
                 os.remove(COMMAND_FILE)
-                if d.get("action") != "message":
+                action = d.get("action")
+                if action == "open":
+                    url = already_running()
+                    if url:
+                        open_window(url)
+                elif action == "settings":
+                    url = already_running()
+                    if url:
+                        open_window(url + "#settings")
+                elif action == "cancel":
+                    JOB.cancel()
+                elif action == "unmount":
+                    try:
+                        import mountplay
+                        mountplay.unmount_all_wincdemu()
+                        for m in mountplay.mounted():
+                            try:
+                                mountplay.unmount_iso(m["image"])
+                            except Exception:
+                                pass
+                    except Exception as e:
+                        notify_done("Unmount failed", str(e))
+                elif action == "exit":
+                    active = JOB.running() or movie_busy() or network_busy() or bool(SHARE and SHARE.active)
+                    if active:
+                        notify_done("CD Archive Station is busy",
+                                    "Finish or stop the active operation before exiting.")
+                    elif SERVER is not None:
+                        SHUTDOWN.set()
+                        SERVER.shutdown()
+                elif action != "message":
                     run_action(d)
         except (OSError, ValueError):
             pass
-        time.sleep(2)
+        time.sleep(0.5)
 
 
 # ---------------------------------------------------------------- archive data
@@ -2504,6 +2536,26 @@ def open_window(url):
 def window_profile():
     return os.path.join(os.environ.get("LOCALAPPDATA", HERE), "CDArchiveStation", "window")
 
+def start_tray():
+    """Start the independent Windows tray controller. The tray outlives the Edge app window."""
+    if not hostos.WINDOWS:
+        return False
+    script = os.path.join(HERE, "CDArchiveStation.Tray.ps1")
+    if not os.path.isfile(script):
+        return False
+    try:
+        p = subprocess.Popen(["powershell.exe", "-NoProfile", "-STA", "-WindowStyle", "Hidden",
+                              "-ExecutionPolicy", "Bypass", "-File", script,
+                              "-PortFile", PORT_FILE, "-CommandFile", COMMAND_FILE],
+                             creationflags=NO_WINDOW, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             close_fds=True)
+        time.sleep(0.4)
+        return p.poll() is None
+    except OSError:
+        return False
+
+
 
 def stale_window_pids(procs, prof):
     """Main Edge processes of the app's own window profile (renderers etc. carry --type= and go with them)."""
@@ -2733,7 +2785,9 @@ def main():
         os.makedirs(movies_root(), exist_ok=True)      # the library's movies folder (Movies page)
     except OSError:
         pass
+    global SERVER
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    SERVER = srv
     port = srv.server_address[1]
     with open(PORT_FILE, "w") as f:
         f.write(f"{port} {TOKEN}")
@@ -2743,23 +2797,32 @@ def main():
     threading.Thread(target=refresh_redump, daemon=True).start()
     threading.Thread(target=update_watch, daemon=True, name="update-watch").start()
     if os.path.exists(os.path.join(STATE, "network.json")):
-        threading.Thread(target=_network, daemon=True).start()      # queued downloads pick up where they stopped
-
-    def reaper():   # exit when the window has been closed for a minute and nothing is running
-        while True:
-            time.sleep(10)
-            if time.time() - LAST_PING[0] > 60 and not JOB.running() and not movie_busy() and not (SHARE and SHARE.active) \
-                    and not network_busy():
-                try:
-                    os.remove(PORT_FILE)
-                except OSError:
-                    pass
-                os._exit(0)
-    if not no_window:
+        threading.Thread(target=_network, daemon=True).start()
+    tray_started = start_tray() if not no_window else False
+    if not no_window and not tray_started:
+        def reaper():
+            while not SHUTDOWN.is_set():
+                time.sleep(10)
+                if time.time() - LAST_PING[0] > 60 and not JOB.running() and not movie_busy() and not (SHARE and SHARE.active) \
+                        and not network_busy():
+                    SHUTDOWN.set()
+                    srv.shutdown()
+                    return
         threading.Thread(target=reaper, daemon=True).start()
-        open_fresh_window(url)       # windows left from an earlier copy (an update, a crash) are closed first
+    if not no_window:
+        open_fresh_window(url)
     print(url, flush=True)
-    srv.serve_forever()
+    try:
+        srv.serve_forever()
+    finally:
+        SHUTDOWN.set()
+        try:
+            srv.server_close()
+        finally:
+            try:
+                os.remove(PORT_FILE)
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":
