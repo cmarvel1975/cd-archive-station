@@ -177,12 +177,30 @@ def check_not_encrypted(vobs):
 
 
 # ---------------------------------------------------------------- copying with bad-sector tolerance
-def copy_file(src, dst, progress=None, log=print):
-    """Copy src to dst. Chunks that fail are re-read sector by sector (3 tries); sectors that still fail are
-    written as zeros and counted. Returns the number of unreadable sectors."""
+def _recovery_event(path, event, **fields):
+    """Append one durable JSONL event without allowing logging failure to abort preservation."""
+    if not path:
+        return
+    record = {"timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              "event": event, **fields}
+    try:
+        with open(path, "a", encoding="utf-8") as stream:
+            stream.write(json.dumps(record, sort_keys=True, default=str) + "\\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+    except OSError:
+        pass
+
+
+def copy_file(src, dst, progress=None, log=print, recovery_log=None):
+    """Copy src to dst, recording failed ranges, retries and zero substitutions in JSONL.
+
+    Returns the number of unreadable sectors. The destination is always the expected source size.
+    """
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     size, done, bad = _size(src), 0, 0
     chunk = 1024 * 1024
+    _recovery_event(recovery_log, "file_started", source=os.path.basename(src), expected_bytes=size)
     with open(src, "rb", buffering=0) as fi, open(dst + ".part", "wb") as fo:
         while done < size:
             want = min(chunk, size - done)
@@ -191,22 +209,33 @@ def copy_file(src, dst, progress=None, log=print):
                 data = fi.read(want)
                 if len(data) != want:
                     raise OSError("short read")
-            except OSError:
+            except OSError as exc:
+                _recovery_event(recovery_log, "range_read_failed", source=os.path.basename(src),
+                                offset=done, length=want, error=str(exc), fallback="sector_retries")
                 data = bytearray()
                 for off in range(done, done + want, SECTOR):
                     n = min(SECTOR, done + want - off)
-                    for _ in range(3):
+                    recovered, last_error = False, ""
+                    for attempt in range(1, 4):
                         try:
                             fi.seek(off)
-                            s = fi.read(n)
-                            if len(s) == n:
+                            sector = fi.read(n)
+                            if len(sector) == n:
+                                recovered = True
+                                _recovery_event(recovery_log, "sector_recovered", source=os.path.basename(src),
+                                                offset=off, length=n, attempts=attempt)
                                 break
-                        except OSError:
+                            last_error = f"short read: {len(sector)} of {n} bytes"
+                        except OSError as retry_error:
+                            last_error = str(retry_error)
                             time.sleep(0.2)
-                    else:
-                        s = b"\x00" * n
+                    if not recovered:
+                        sector = b"\\x00" * n
                         bad += 1
-                    data += s
+                        _recovery_event(recovery_log, "sector_substituted", source=os.path.basename(src),
+                                        offset=off, length=n, attempts=3, replacement="zero_bytes",
+                                        error=last_error)
+                    data += sector
                 data = bytes(data)
             fo.write(data)
             done += want
@@ -217,6 +246,9 @@ def copy_file(src, dst, progress=None, log=print):
         shutil.copystat(src, dst)
     except OSError:
         pass
+    actual = _size(dst)
+    _recovery_event(recovery_log, "file_completed", source=os.path.basename(src), expected_bytes=size,
+                    actual_bytes=actual, unreadable_sectors=bad, size_matches=(actual == size))
     if bad:
         log(f"  {os.path.basename(src)}: {bad} unreadable sector(s) written as zeros")
     return bad
