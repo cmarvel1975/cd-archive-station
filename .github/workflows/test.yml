@@ -22,6 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install test dependencies
+        run: python3 -m pip install pytest
       - name: Check Python syntax
         run: python3 -m py_compile src/*.py
       - name: Run complete unit test suite
