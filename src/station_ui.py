@@ -1465,6 +1465,26 @@ def _movie_video(pkg):
     raise RuntimeError("This movie has no MP4 yet.")
 
 
+def _mb_releases(pkg):
+    """MusicBrainz releases saved for any disc of a package (musicbrainz.json), best first."""
+    if not pkg or any(ch in pkg for ch in "\\/:") or pkg.startswith("."):
+        return []
+    out = []
+    for root in (roots()[0],):
+        base = os.path.join(root, pkg)
+        try:
+            discs = sorted(os.listdir(base))
+        except OSError:
+            continue
+        for dname in discs:
+            try:
+                js = json.load(open(os.path.join(base, dname, "musicbrainz.json"), encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            out += [r for r in js.get("releases", []) if r.get("mbid") not in {x.get("mbid") for x in out}]
+    return out
+
+
 def art_op(d):
     import artwork, tools
     op, kind, pkg = d.get("op"), str(d.get("kind", "")), str(d.get("package", ""))
@@ -1483,7 +1503,8 @@ def art_op(d):
     if op == "suggest":
         if kind == "games" or d.get("source") == "online":
             title = str(d.get("title") or pkg.replace("_", " "))
-            return True, {"items": artwork.suggest_online(title, kind)}
+            items = artwork.suggest_caa(_mb_releases(pkg)) if kind == "games" else []
+            return True, {"items": items + artwork.suggest_online(title, kind)}
         video, secs = _movie_video(pkg)
         return True, {"items": artwork.suggest_movie(tools.ffmpeg(), video, secs)}
     if op == "choose":

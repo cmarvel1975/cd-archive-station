@@ -65,6 +65,12 @@ class SubmissionTests(unittest.TestCase):
                   "mafia_d01.iso": {"size": 45056, "crc32": "55", "md5": "66", "sha1": "77", "sha256": "88"}}
             out = cdarchive.write_submission(d, "mafia_d01", "Mafia", r, hs, "VERIFIED", {"label": "MAFIA", "serial": "1234-ABCD"})
             j = json.loads(Path(out).read_text(encoding="utf-8"))
+            txt = (Path(d) / "mafia_d01.submissionInfo.txt").read_text(encoding="utf-8")
+        self.assertIn("Common Disc Info:", txt)
+        self.assertIn("\tTitle: Mafia", txt)
+        self.assertIn('<rom name="mafia_d01.bin" size="51744" crc="11" md5="22" sha1="33" />', txt)
+        self.assertIn("Protection: SafeDisc 2.70.030-2.72.000", txt)
+        self.assertIn("0320 : ", txt)
         self.assertEqual(j["common"]["title"], "Mafia")
         self.assertEqual(j["common"]["system"], "IBM PC compatible")
         self.assertEqual(j["dumping"]["drive"], "HL-DT-ST DVDRAM GT50N")
