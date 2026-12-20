@@ -12,6 +12,12 @@ if (Test-Path -LiteralPath $iconPath) {
 $icon.Text = 'CD Archive Station'
 $icon.Visible = $true
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
+# Get-DiskImage with no -ImagePath prompts for one and blocks this hidden window forever (the whole tray
+# menu froze on its first timer tick). Ask per CD-ROM volume instead: Windows-mounted images are CD-ROM volumes.
+function Get-MountedImages {
+    @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveType -eq 'CD-ROM' } |
+      ForEach-Object { Get-DiskImage -Volume $_ -ErrorAction SilentlyContinue } | Where-Object { $_ -and $_.Attached })
+}
 function Send-AppCommand([string]$Action) {
     $tmp = "$CommandFile.$PID.tmp"
     [IO.File]::WriteAllText($tmp, (@{action=$Action} | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
@@ -41,7 +47,7 @@ function Add-Item([string]$Text,[scriptblock]$Click) {
     }
 })
 [void](Add-Item 'Unmount Mounted Disc Images' {
-    $images = @(Get-DiskImage | Where-Object { $_.Attached })
+    $images = @(Get-MountedImages)
     if (-not $images.Count) { $icon.ShowBalloonTip(2500,'CD Archive Station','No mounted images were found.','Info'); return }
     $busy = $false
     try {
@@ -55,7 +61,7 @@ function Add-Item([string]$Text,[scriptblock]$Click) {
 })
 [void](Add-Item 'Open Mounted Disc' {
     try {
-        $image = Get-DiskImage | Where-Object { $_.Attached } | Select-Object -First 1
+        $image = Get-MountedImages | Select-Object -First 1
         if (-not $image) { $icon.ShowBalloonTip(2500,'CD Archive Station','No mounted image was found.','Info'); return }
         $vol = $image | Get-Disk | Get-Partition | Get-Volume | Where-Object DriveLetter | Select-Object -First 1
         if ($vol) { Start-Process "$($vol.DriveLetter):\" } else { Start-Process explorer.exe 'This PC' }
@@ -68,7 +74,7 @@ function Add-Item([string]$Text,[scriptblock]$Click) {
         $v = (Get-Content -LiteralPath $PortFile -Raw).Trim() -split '\s+'
         $state = Invoke-RestMethod -Uri "http://127.0.0.1:$($v[0])/api/state" -Headers @{'X-Token'=$v[1]} -TimeoutSec 3
         if ($state.job.running) { $text = "Busy: $($state.job.action)" } else { $text = 'Idle — ready for a disc.' }
-        $mounted = @(Get-DiskImage | Where-Object { $_.Attached })
+        $mounted = @(Get-MountedImages)
         if ($mounted.Count) { $text += [Environment]::NewLine + 'Mounted: ' + (($mounted | ForEach-Object { Split-Path $_.ImagePath -Leaf }) -join ', ') }
     } catch {}
     [Windows.Forms.MessageBox]::Show($text,'CD Archive Station','OK','Information') | Out-Null
@@ -86,10 +92,6 @@ $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 2500
 $timer.Add_Tick({
     if (-not (Test-Path -LiteralPath $PortFile)) { $timer.Stop(); $icon.Visible = $false; $icon.Dispose(); $menu.Dispose(); [Windows.Forms.Application]::Exit() }
-    $images = @(Get-DiskImage | Where-Object { $_.Attached })
-    $tip = 'CD Archive Station'
-    if ($images.Count) { $tip += ' — Mounted: ' + (Split-Path $images[0].ImagePath -Leaf) }
-    $icon.Text = $tip.Substring(0,[Math]::Min(63,$tip.Length))
 })
 $timer.Start()
 [Windows.Forms.Application]::Run()

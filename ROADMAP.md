@@ -14,7 +14,7 @@ The repository already has Windows data-disc imaging/recovery and inventory func
 
 - Existing data-disc work includes raw/deep-read paths, redumper integration on supported drives, recovery/repair derivatives, hashes/reports, mounting, and game-oriented workflows.
 - Existing Movies work includes DVD source-file copying and video encoding. Main-feature selection still uses a VOB-size heuristic rather than full IFO title/program-chain analysis.
-- Existing movie-copy logic can substitute zero bytes for persistently unreadable sectors; structured per-sector recovery reporting remains a required improvement.
+- Existing movie-copy logic can substitute zero bytes for persistently unreadable sectors. v0.13.0 adds per-file JSONL records for failed ranges, retry outcomes, substitutions, and expected/actual sizes; equivalent structured coverage across every imaging/recovery engine remains outstanding.
 - Audio CD, mixed-mode, VCD/SVCD, universal media classification, and complete package-level multi-disc orchestration are not yet established as fully supported capabilities.
 - Do not advertise a feature as complete without implementation, automated tests, and representative real-media validation.
 
