@@ -354,11 +354,12 @@ The survey covered project repositories and upstream documentation discoverable 
 | [bchunk](https://github.com/hessu/bchunk) | BIN/CUE conversion to ISO/track files | GPL-2.0 | Conversion reference for sector/track handling | Do not copy into MIT source; current imageconv owns conversion |
 | [GNU ddrescue](https://www.gnu.org/software/ddrescue/) | Mapfile-based recovery of block-readable media | GPL-3.0 | Staged recovery of data-disc block devices on compatible OSes | Not an audio-CD extractor; evaluate only as an optional separate engine |
 
-### Important license correction
+### Licence notes (re-checked Dec 20, evening)
 
-The repository's earlier short-form note described DiscImageCreator as GPL-family. The upstream LICENSE file currently identifies Apache License 2.0. This is materially different: Apache-2.0 permits reuse with notice and license obligations, but it does not automatically make copying the whole project a good architectural choice. We should still prefer a separate executable adapter so upstream fixes remain independently consumable.
-
-Aaru and Whipper root LICENSE files identify GPL-3.0. MPF and BinaryObjectScanner root LICENSE files are MIT. Do not infer a repository-wide license for projects whose license file was not successfully retrieved; verify the exact release/tag and individual component before copying any code.
+DiscImageCreator is Apache-2.0 (its LICENSE file; sections 4 and 5 above already said so; only the
+2026-12-20 design spec called it GPL-family). Aaru and whipper are GPL-3.0; MPF and BinaryObjectScanner are MIT;
+WinCDEmu is LGPL-3.0; cyanrip is LGPL-2.1 (LICENSE.md). CUETools still has no licence file at the repository root,
+so nothing is ported from it: CTDB parity repair stays a separate-program or clean-room question.
 
 ### Format handling and cloning rules
 
@@ -391,3 +392,41 @@ Aaru and Whipper root LICENSE files identify GPL-3.0. MPF and BinaryObjectScanne
 - [Microsoft IMAPI disc formats](https://learn.microsoft.com/en-us/windows/win32/imapi/disc-formats)
 - [Microsoft IMAPI overview](https://learn.microsoft.com/en-us/windows/win32/imapi/about-imapi)
 - [WinCDEmu supported formats](https://wincdemu.sysprogs.org/)
+
+---
+
+## 9. Where things stand after 0.13.0 (Dec 20, evening review)
+
+Releases 0.10.2 to 0.12.2 and PR 50 were written by another assistant. This review read every change, ran the
+full suite (568 passed, 9 skipped on main) and checked one thing live on the station.
+
+| # | Proposal | State |
+|---|---|---|
+| 3.1 | Q-subchannel track map | ✅ 0.10.0 (`subq.py`); GT50N support not yet seen on a real disc |
+| 3.2 | Copy-protection scan | ✅ 0.10.0 (`protscan.py`) |
+| 3.3 | PAR2 recovery data | ✅ 0.10.0 (`recovery.py`) |
+| 3.5 | MusicBrainz + Cover Art Archive | ✅ PR 41 (`musicbrainz.py`) |
+| 3.8 | Redump-style submission text | ✅ PR 41 (`<base>.submissionInfo.txt`) |
+| 3.11 | CHD compact copy | ✅ 0.13.0 (`chdcopy.py`): kept only after `chdman verify` and a byte-for-byte round trip |
+| — | Mount CCD/MDS/NRG/IMG images | ✅ 0.12.0; 0.13.0 stops the Linux cache from keeping a full BIN per mounted image |
+| — | Movie copy recovery log | ✅ 0.13.0 (PR 50, `recovery.jsonl`) |
+| 3.4 | CTDB parity repair | ⏳ open; blocked on CUETools' licence and on a reachable CTDB server for testing |
+| 3.6 | Many-pass / two-drive merge | ⏳ open; next by value for damaged discs |
+| 3.7 | Drive probe v2 (cache, C2 honesty, overread) | ⏳ open |
+| 3.9 / 3.10 | Mac side of hybrids / earlier sessions | ⏳ open; low value for PC game discs |
+| 3.12 | Game facts (PCGamingWiki) | ⏳ open |
+
+Bugs found in 0.11.0 to 0.12.2 and fixed in 0.13.0:
+
+- **Tray menu froze on its first tick.** `Get-DiskImage` with no `-ImagePath` prompts for one; in the hidden tray
+  window that prompt never ends. Confirmed on DigiDesktop (PowerShell reports the job "blocked waiting for user
+  interaction"). The tray now asks per CD-ROM volume and its 2.5-second timer no longer touches the disks.
+- **A busy station could be force-closed.** A second launch gave the running copy 2 seconds to answer, then
+  `recover_stale_copy()` stopped it. It now waits up to 20 more seconds first.
+- **Mount cache kept growing.** Mounting a CCD/MDS/NRG on Linux left a full-size BIN in the cache forever.
+- **Tests on GitHub-hosted runners.** The new `test.yml` used `ubuntu-latest`; it now uses the station's own
+  self-hosted runner like `release.yml`.
+
+Still to verify on the real drive: tray menu after updating, one CHD made from a real disc, ProtectionScan and
+par2 downloads, Q-subchannel on the GT50N.
+

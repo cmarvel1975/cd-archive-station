@@ -19,7 +19,8 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Owner rule: local runners only (no GitHub-hosted jobs), same as release.yml.
+    runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v4
       - name: Install test dependencies

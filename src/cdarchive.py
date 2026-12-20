@@ -787,6 +787,23 @@ def make_recovery(ddir, base, r=None):
     return res
 
 
+def make_chd(ddir, base, r=None, force=False):
+    """Compact CHD copy next to the master, kept only once proven identical (chdcopy.py). Off unless the
+    'chd_copy' setting is on (or force). Never fails a read."""
+    if not (force or _cfg.get("chd_copy", False)):
+        return None
+    import chdcopy
+    import tools
+    try:
+        res = chdcopy.make(ddir, base, tools.chdman(), progress=lambda m: stage(base, m))
+    except Exception as e:                       # noqa: BLE001  no chdman for this computer, offline, ...
+        res = {"made": False, "note": f"compact copy not made: {e}"}
+    if r is not None:
+        r["chd"] = res
+    applog(f"{base}: {res['note']}", "INFO" if res.get("made") else "WARN")
+    return res
+
+
 def make_zip(zip_path, files):
     import zipfile
     with zipfile.ZipFile(zip_path, "x", zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as z:
@@ -1219,6 +1236,33 @@ def cmd_recovery(a):
     print("RESULT", json.dumps({"summary": txt, "made": made, "folders": len(dirs)}), flush=True)
 
 
+def cmd_chd(a):
+    """Make compact CHD copies: one disc, or --all saved discs that have none yet."""
+    import chdcopy
+    if a.all:
+        dirs = sorted(os.path.dirname(m) for m in __import__("fixity").manifests(ROOT)) if os.path.isdir(ROOT) else []
+    else:
+        if not a.package or not a.disc:
+            print("ERROR give --package and --disc, or --all")
+            sys.exit(2)
+        dirs = [os.path.join(ROOT, norm(a.package), f"Disc_{a.disc:02d}")]
+    made = 0
+    for d in dirs:
+        cues = sorted(f for f in os.listdir(d) if f.endswith(".cue")) if os.path.isdir(d) else []
+        if not cues:
+            print(f"skipped {d}: no cue sheet")
+            continue
+        base = cues[0][:-4]
+        if a.all and chdcopy.has(d, base):
+            continue
+        rv = make_chd(d, base, force=True)
+        made += bool(rv.get("made"))
+        print(f"{os.path.relpath(d, LIB)}: {rv['note']}", flush=True)
+    txt = f"compact copies made for {made} of {len(dirs)} disc folder(s)"
+    stage("library", txt)
+    print("RESULT", json.dumps({"summary": txt, "made": made, "folders": len(dirs)}), flush=True)
+
+
 def cmd_musiccheck(a):
     """Check the music tracks of a saved disc against AccurateRip and the CUETools database. The saved files are
     not changed (they are the original); the result says at which read offset they would match."""
@@ -1334,9 +1378,9 @@ def cmd_standard(a):
     ps = protection_scan(ddir, base, iso, r)
     if ps:
         notes.append(ps["note"])
-    rv = make_recovery(ddir, base, r)
-    if rv:
-        notes.append(rv["note"])
+    for extra in (make_recovery(ddir, base, r), make_chd(ddir, base, r)):
+        if extra:
+            notes.append(extra["note"])
     with open(os.path.join(ddir, "standard_read.json"), "w", encoding="utf-8") as fo:
         json.dump({k: v for k, v in r.items() if k != "files"}, fo, indent=1)
     try:
@@ -1437,6 +1481,7 @@ def cmd_refine(a):
     except Exception as e:
         applog(f"{base}: submission file not written ({e})", "WARN")
     make_recovery(ddir, base, r)
+    make_chd(ddir, base, r)
     write_read_report(ddir, base, old.get("title") or pkg, r, imp, status, verdict)
     if old:
         per = r.get("redump_tracks") or []
@@ -1626,6 +1671,12 @@ def write_read_report(ddir, base, title, r, imp, status, verdict):
         if rv.get("made"):
             L.append("- If the library health check ever finds this disc's files damaged on disk, "
                      "**Repair from recovery files** rebuilds them (the files must then match their SHA-256 again).")
+    cc = r.get("chd")
+    if cc:
+        L += ["", "## Compact copy (CHD)", "", f"- {cc.get('note', '')}"]
+        if cc.get("made"):
+            L.append(f"- SHA-1 of the unpacked data: `{cc['roundtrip_sha1']}` (same as the master's track files). "
+                     "Emulators such as MAME, DuckStation and RetroArch open the .chd directly; the CUE/BIN stays the master.")
     open(os.path.join(ddir, "READ_REPORT.md"), "w", encoding="utf-8").write("\n".join(L) + "\n")
 
 
@@ -1715,7 +1766,7 @@ def cmd_deep(a):
     notes = [verdict] + r["nested_notes"] + [mt["summary"]] + r.get("notes", []) + ([mc["summary"]] if mc else []) + ([a.notes] if a.notes else [])
     if mb and mb.get("found"):
         notes.append(mb["note"])
-    for extra in (protection_scan(ddir, base, iso, r), make_recovery(ddir, base, r)):
+    for extra in (protection_scan(ddir, base, iso, r), make_recovery(ddir, base, r), make_chd(ddir, base, r)):
         if extra:
             notes.append(extra["note"])
     per = r.get("redump_tracks") or []
@@ -2155,7 +2206,7 @@ def finalize(a, pkg, base, ddir, work, stamp, vi, rc, text, t0):
                 status = "COMPLETED_WITH_ERRORS"
         if want != "zip":
             isop = os.path.join(ddir, base + ".iso")
-            for extra in (protection_scan(ddir, base, isop, {}), make_recovery(ddir, base)):
+            for extra in (protection_scan(ddir, base, isop, {}), make_recovery(ddir, base), make_chd(ddir, base)):
                 if extra:
                     notes.append(extra["note"])
         if want == "zip" and fmt == "BIN/CUE":
@@ -2576,6 +2627,8 @@ def main():
     hc.add_argument("--repair", action="store_true", help="repair damaged discs from their recovery files")
     rc_ = sp.add_parser("recovery", help="make PAR2 recovery files for a saved disc (or --all that have none)")
     rc_.add_argument("--package"); rc_.add_argument("--disc", type=int); rc_.add_argument("--all", action="store_true")
+    ch_ = sp.add_parser("chd", help="make a compact CHD copy of a saved disc (or --all that have none)")
+    ch_.add_argument("--package"); ch_.add_argument("--disc", type=int); ch_.add_argument("--all", action="store_true")
     mc_ = sp.add_parser("musiccheck", help="check a saved disc's music tracks against AccurateRip and CTDB")
     mc_.add_argument("--package", required=True); mc_.add_argument("--disc", type=int, required=True)
     for p_ in (i, sv, st, dp):
@@ -2592,7 +2645,7 @@ def main():
     fn = {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
      "finish": cmd_finish, "set": cmd_set, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill,
      "deep": cmd_deep, "refine": cmd_refine, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
-     "musiccheck": cmd_musiccheck, "health": cmd_health, "recovery": cmd_recovery, "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
+     "musiccheck": cmd_musiccheck, "health": cmd_health, "recovery": cmd_recovery, "chd": cmd_chd, "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
     code = 0
     if a.c in AWAKE_COMMANDS:
         keep_awake()

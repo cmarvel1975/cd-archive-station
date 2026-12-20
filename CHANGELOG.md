@@ -4,6 +4,13 @@
 
 ### Improved
 - Movie and home-video source copies now write `recovery.jsonl` records for file starts/completions, failed read ranges, successful sector retries, and zero-byte substitutions. Each file completion records expected and actual byte counts and unreadable-sector totals. Recovery-log write failures do not interrupt the source copy.
+- Optional compact copy (CHD) for emulators: Settings > "Also save a compact copy (CHD)", or Library health > "Make compact copies (CHD)" for discs already saved. A CHD is kept only after `chdman verify` passes and unpacking it gives back the master's exact bytes; otherwise it is deleted. The CUE/BIN stays the master.
+
+### Fixed
+- Windows tray: the menu froze a few seconds after start (`Get-DiskImage` without a path waits for input in the hidden window). Mounted images are now found per CD-ROM volume, and the timer no longer queries disks.
+- Opening the station a second time while the first copy was busy for more than 2 seconds could force-close the first copy. It now gets up to 20 more seconds to answer before it is treated as stuck.
+- Linux Mount & Play no longer leaves a full-size BIN/CUE in the cache for every CCD/MDS/NRG image mounted; only the cached ISO is kept and old ones are pruned.
+- The new pull-request test workflow ran on GitHub-hosted runners; it now runs on the station's self-hosted runner, like releases.
 
 
 ## [0.12.2] - 2026-12-20

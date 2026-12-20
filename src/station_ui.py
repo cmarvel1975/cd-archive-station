@@ -357,7 +357,7 @@ class DriveWatch(threading.Thread):
 
 DONE_TITLES = {"image": "Disc read", "refine": "Second try at damaged sectors", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
                "extract": "File copy", "musiccheck": "Music track check", "health": "Library health check",
-               "recovery": "Recovery files"}
+               "recovery": "Recovery files", "chd": "Compact copies"}
 
 
 def done_message(action, code, stopped, meta):
@@ -670,6 +670,12 @@ def run_action(d):
         if not (pkg and disc.isdigit()):
             return False, "Choose a disc first."
         return JOB.start("recovery", ["recovery", "--package", pkg, "--disc", disc], meta)
+    if a == "chd":
+        if d.get("all"):
+            return JOB.start("chd", ["chd", "--all"], {"title": "Library"})
+        if not (pkg and disc.isdigit()):
+            return False, "Choose a disc first."
+        return JOB.start("chd", ["chd", "--package", pkg, "--disc", disc], meta)
     if a == "musiccheck":
         if not (pkg and disc.isdigit()):
             return False, "Choose a disc first."
@@ -951,6 +957,7 @@ def state():
                                                "eject_after": c.get("eject_after", True),
                                                "protection_scan": c.get("protection_scan", True),
                                                "recovery_percent": c.get("recovery_percent", 5),
+                                               "chd_copy": bool(c.get("chd_copy", False)),
                                                "update_check_hours": c.get("update_check_hours", UPDATE_EVERY_H),
                                                "github_token_set": bool(c.get("github_token_dpapi") or c.get("github_token")),
                                                "virustotal_key_set": has_secret(c, "virustotal_key"),
@@ -2473,6 +2480,8 @@ class H(BaseHTTPRequestHandler):
                 c["eject_after"] = bool(d["eject_after"])
             if "protection_scan" in d:
                 c["protection_scan"] = bool(d["protection_scan"])
+            if "chd_copy" in d:
+                c["chd_copy"] = bool(d["chd_copy"])
             if str(d.get("update_check_hours", "")).isdigit():
                 c["update_check_hours"] = max(0, min(168, int(d["update_check_hours"])))
             if str(d.get("recovery_percent", "")).isdigit():
@@ -2632,12 +2641,12 @@ def window_open_elsewhere():
         return False
 
 
-def already_running():
+def already_running(timeout=2):
     """The URL of the copy that is already serving, or None."""
     try:
         port, token = open(PORT_FILE).read().split()
         req = urllib.request.Request(f"http://127.0.0.1:{port}/api/state", headers={"X-Token": token})
-        urllib.request.urlopen(req, timeout=2).read()
+        urllib.request.urlopen(req, timeout=timeout).read()
         return f"http://127.0.0.1:{port}/?t={token}"
     except Exception:
         return None
@@ -2797,6 +2806,13 @@ def main():
     if not first_copy():
         # Reuse a healthy server; recover only an orphaned UI process with no active workers.
         url = already_running()
+        if not url:
+            # A busy copy (a slow drive probe, a big library scan) can miss a 2-second answer. Give it more
+            # time before treating it as orphaned: recover_stale_copy() force-stops the other copy.
+            for _ in range(2):
+                url = already_running(timeout=10)
+                if url:
+                    break
         if url:
             if not no_window:
                 open_already = window_open_elsewhere() if hostos.LINUX else bool(find_app_window())

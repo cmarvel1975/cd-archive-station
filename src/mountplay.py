@@ -71,21 +71,29 @@ def data_iso(image, cache=None, keep=3):
     if ext == ".iso":
         return image
     if ext not in (".cue",):
+        # Normalize into a scratch folder, keep only the resulting ISO (keyed on the source image) and drop
+        # the scratch BIN/CUE: a full-size BIN per mounted image used to pile up in the cache for good.
+        import hashlib
         import imageconv
+        import tempfile
         cache = cache or CACHE
         os.makedirs(cache, exist_ok=True)
-        layout = imageconv.open_image(image)
-        key_stat = os.stat(image)
-        import hashlib
-        key = hashlib.sha256((os.path.abspath(image) + "|" + str(key_stat.st_size) + "|" +
-                              str(key_stat.st_mtime_ns)).encode()).hexdigest()[:16]
+        st = os.stat(image)
+        key = hashlib.sha256(f"{os.path.abspath(image)}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:16]
         base = re.sub(r"[^A-Za-z0-9 ._()-]", "_", os.path.splitext(os.path.basename(image))[0])[:60]
-        cue = os.path.join(cache, f"{base} [{key}].cue")
-        if not os.path.isfile(cue):
-            imageconv.write_bincue(layout, cache, f"{base} [{key}]")
-        if not os.path.isfile(cue):
-            raise RuntimeError(f"Could not normalize {os.path.basename(image)} for mounting.")
-        return data_iso(cue, cache=cache, keep=keep)
+        out = os.path.join(cache, f"{base} [{key}].iso")
+        if not os.path.isfile(out):
+            work = tempfile.mkdtemp(prefix="norm-", dir=cache)
+            try:
+                imageconv.write_bincue(imageconv.open_image(image), work, base)
+                cue = os.path.join(work, base + ".cue")
+                if not os.path.isfile(cue):
+                    raise RuntimeError(f"Could not normalize {os.path.basename(image)} for mounting.")
+                os.replace(data_iso(cue, cache=work, keep=1), out)
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+        _prune_cache(cache, out, keep)
+        return out
     near = iso_beside(image)
     if near:
         return near
@@ -111,6 +119,12 @@ def data_iso(image, cache=None, keep=3):
                     break
                 fo.write(b"".join(buf[i + off:i + off + 2048] for i in range(0, len(buf) - 2351, 2352)))
         os.replace(tmp, out)
+    _prune_cache(cache, out, keep)
+    return out
+
+
+def _prune_cache(cache, out, keep):
+    """Keep the newest 'keep' cached ISOs (out included); never one that is mounted right now."""
     old = sorted((os.path.getmtime(os.path.join(cache, f)), os.path.join(cache, f))
                  for f in os.listdir(cache) if f.endswith(".iso") and os.path.join(cache, f) != out)
     mounted_now = {m["image"] for m in _safe_loops()}
@@ -120,7 +134,6 @@ def data_iso(image, cache=None, keep=3):
                 os.remove(p)
             except OSError:
                 pass
-    return out
 
 
 def volume_of(image):
@@ -564,7 +577,7 @@ def image_for(disc_dir, base):
         (os.path.join(disc_dir, base + ".mds"), "mds"),
         (os.path.join(disc_dir, base + ".nrg"), "nrg"),
         (os.path.join(disc_dir, base + ".iso"), "iso"),
-      (os.path.join(disc_dir, base + ".img"), "img"),
+        (os.path.join(disc_dir, base + ".img"), "img"),
     ]
     for path, kind in candidates:
         if not os.path.isfile(path):
