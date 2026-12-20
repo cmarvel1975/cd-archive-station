@@ -62,11 +62,30 @@ def data_track(image):
 
 
 def data_iso(image, cache=None, keep=3):
-    """A plain 2048-byte ISO of the disc's data track, for a Linux loop device. The .iso beside the image
-    when there is one; a cooked (MODE1/2048) track as it is; else the user data of the raw track copied once
-    into the cache folder (and reused until the track file changes). Only the newest 'keep' copies stay."""
-    if image.lower().endswith(".iso"):
+    """A plain 2048-byte ISO of the disc's data track, for a Linux loop device.
+
+    ISO and CUE use their direct paths. Other supported image formats are first normalized by imageconv
+    into a cached redump-style BIN/CUE; the source image and descriptor files are never modified.
+    """
+    ext = os.path.splitext(image)[1].lower()
+    if ext == ".iso":
         return image
+    if ext not in (".cue",):
+        import imageconv
+        cache = cache or CACHE
+        os.makedirs(cache, exist_ok=True)
+        layout = imageconv.open_image(image)
+        key_stat = os.stat(image)
+        import hashlib
+        key = hashlib.sha256((os.path.abspath(image) + "|" + str(key_stat.st_size) + "|" +
+                              str(key_stat.st_mtime_ns)).encode()).hexdigest()[:16]
+        base = re.sub(r"[^A-Za-z0-9 ._()-]", "_", os.path.splitext(os.path.basename(image))[0])[:60]
+        cue = os.path.join(cache, f"{base} [{key}].cue")
+        if not os.path.isfile(cue):
+            imageconv.write_bincue(layout, cache, f"{base} [{key}]")
+        if not os.path.isfile(cue):
+            raise RuntimeError(f"Could not normalize {os.path.basename(image)} for mounting.")
+        return data_iso(cue, cache=cache, keep=keep)
     near = iso_beside(image)
     if near:
         return near
@@ -354,8 +373,11 @@ def mount(image, music=False):
             return m["letter"]
     exe = tools.wincdemu_batchmnt()
     if not exe:
-        if target.lower().endswith(".cue"):
+        ext = os.path.splitext(target)[1].lower()
+        if ext == ".cue":
             raise RuntimeError("Mounting with music tracks needs WinCDEmu (Mount & Play -> Install the missing ones).")
+        if ext not in (".iso", ".img"):
+            raise RuntimeError(f"Mounting {ext.upper()} images needs WinCDEmu. Install it from Mount & Play -> Install the missing ones.")
         return mount_iso(target)
     letter = free_letter()
     r = subprocess.run([exe, target, letter, "/wait"], capture_output=True, text=True,
@@ -529,15 +551,29 @@ def launch_dosbox(library, pkg, image, run=None, title=""):
 
 
 def image_for(disc_dir, base):
-    """Best image of a disc folder for playing: CUE (keeps music; also the exact master of an 'ISO + WAV'
-    disc) else ISO."""
-    for p in (os.path.join(disc_dir, base + ".cue"), os.path.join(disc_dir, "master_bincue", base + ".cue"),
-              os.path.join(disc_dir, base + ".iso")):
-        if os.path.exists(p):
-            return p
-    for f in sorted(os.listdir(disc_dir)):
-        if f.endswith((".cue", ".iso")):
-            return os.path.join(disc_dir, f)
+    """Best preserved image for mounting, preferring track-aware descriptors to raw payload files.
+
+    WinCDEmu can mount CUE, CCD, MDS, NRG, IMG and ISO. Descriptor formats are selected only when
+    their required companion payload exists. On Linux, data_iso normalizes non-ISO formats safely.
+    """
+    master = os.path.join(disc_dir, "master_bincue")
+    candidates = [
+        (os.path.join(disc_dir, base + ".cue"), "cue"),
+        (os.path.join(master, base + ".cue"), "cue"),
+        (os.path.join(disc_dir, base + ".ccd"), "ccd"),
+        (os.path.join(disc_dir, base + ".mds"), "mds"),
+        (os.path.join(disc_dir, base + ".nrg"), "nrg"),
+        (os.path.join(disc_dir, base + ".iso"), "iso"),
+      (os.path.join(disc_dir, base + ".img"), "img"),
+    ]
+    for path, kind in candidates:
+        if not os.path.isfile(path):
+            continue
+        if kind == "ccd" and not os.path.isfile(os.path.splitext(path)[0] + ".img"):
+            continue
+        if kind == "mds" and not os.path.isfile(os.path.splitext(path)[0] + ".mdf"):
+            continue
+        return path
     return None
 
 
