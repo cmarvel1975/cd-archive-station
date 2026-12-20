@@ -331,3 +331,63 @@ creation. CHD does not keep our separate per-track BIN names, so redump proof st
 - chdman manual: https://www.mankier.com/1/chdman
 - redump drive compatibility (mirror): https://wikiredump.pages.dev/index.php%3Ftitle=Optical_Disc_Drives:_CD_Compatibility_Technical_Details
 - Licences were read from each repository's LICENSE/COPYING file on Dec 20, 2026; PyPI metadata for machfs, musicbrainzngs, reedsolo, pycdlib.
+
+---
+
+## 8. Expanded repository survey and engineering decisions
+
+The survey covered project repositories and upstream documentation discoverable through GitHub search. It is not possible to guarantee every repository on GitHub was examined; this section records the primary projects with direct relevance and what we verified in their source trees.
+
+| Project | Verified purpose | License checked | Best use in CD Archive Station | Decision |
+|---|---|---|---|---|
+| [redumper](https://github.com/superg/redumper) | Raw optical dumping, C2/SCSI recovery, incremental refinement, subchannel, CD/DVD/BD | GPL-3.0 | Primary raw dump engine when drive capabilities match | Keep as separate executable; already integrated |
+| [DiscImageCreator](https://github.com/saramibreak/DiscImageCreator) | CD/GD/DVD/HD-DVD/BD and selected console disc dumping | Apache-2.0 | Optional secondary dump engine, especially Windows and specialized drives | Candidate for a future engine adapter; no code copied |
+| [Aaru](https://github.com/aaru-dps/Aaru) | Broad media acquisition, image identification, conversion, comparison, verification | GPL-3.0 core; inspect component/plugin licenses individually | Image inspection/conversion and additional media families | External process only after Windows packaging and format compatibility proof |
+| [MPF](https://github.com/SabreTools/MPF) | C# frontend for redumper, Aaru, DiscImageCreator | MIT | UX, engine selection, job orchestration, logs, output layout | Study interaction patterns; no direct code port planned |
+| [BinaryObjectScanner](https://github.com/SabreTools/BinaryObjectScanner) | Protection, packer, and archive signature scanner | MIT | Better identification/reporting of software disc contents | Keep as separately invoked scanner; already referenced in project |
+| [Whipper](https://github.com/whipper-team/whipper) | Secure CD-DA ripping based on morituri | GPL-3.0 | Audio ripping workflow, drive offset, AccurateRip and metadata patterns | Separate executable or behavioral reference only |
+| [cyanrip](https://github.com/cyanreg/cyanrip) | Cross-platform secure CD audio ripper with pregaps, mixed-mode data tracks, AccurateRip, covers | License file not confirmed in this pass | Gap handling, audio metadata and damaged-track verification | Use as behavior reference; no source copied |
+| [CUETools](https://github.com/gchudov/cuetools.net) | CUE-aware lossless conversion, AccurateRip and CTDB processing | License not confirmed in this pass | Audio image conversion and CTDB repair research | Existing checksum integration remains; future CTDB repair needs a license-reviewed implementation |
+| [dvdisaster](https://github.com/speed47/dvdisaster) | Image-level Reed-Solomon ECC protection and recovery | GPL-family; verify exact release license | Create/verify ECC data for healthy images before deterioration | Optional archival protection; cannot reconstruct data never captured |
+| [libarchive](https://github.com/libarchive/libarchive) | ISO9660 and archive reading/writing | BSD-2-Clause family | Read-only inspection/extraction where the current parser lacks a filesystem feature | Consider as a library only with platform/build tests |
+| [WinCDEmu](https://github.com/sysprogs/WinCDEmu) | Windows virtual CD/DVD/BD mounting of common image formats | LGPL-3.0 | Mount ISO, CUE, NRG, MDS/MDF, CCD, IMG | Existing Mount & Play integration is the right boundary |
+| [bchunk](https://github.com/hessu/bchunk) | BIN/CUE conversion to ISO/track files | GPL-2.0 | Conversion reference for sector/track handling | Do not copy into MIT source; current imageconv owns conversion |
+| [GNU ddrescue](https://www.gnu.org/software/ddrescue/) | Mapfile-based recovery of block-readable media | GPL-3.0 | Staged recovery of data-disc block devices on compatible OSes | Not an audio-CD extractor; evaluate only as an optional separate engine |
+
+### Important license correction
+
+The repository's earlier short-form note described DiscImageCreator as GPL-family. The upstream LICENSE file currently identifies Apache License 2.0. This is materially different: Apache-2.0 permits reuse with notice and license obligations, but it does not automatically make copying the whole project a good architectural choice. We should still prefer a separate executable adapter so upstream fixes remain independently consumable.
+
+Aaru and Whipper root LICENSE files identify GPL-3.0. MPF and BinaryObjectScanner root LICENSE files are MIT. Do not infer a repository-wide license for projects whose license file was not successfully retrieved; verify the exact release/tag and individual component before copying any code.
+
+### Format handling and cloning rules
+
+- ISO 9660 / Joliet / UDF: ISO is a filesystem image, not a universal optical-disc clone. A data-only ISO can omit audio tracks, pregaps, subchannel, lead-in/out, and some session structure. DVD-Video commonly uses UDF/ISO bridge layouts; preserve VIDEO_TS and full image where possible.
+- BIN/CUE: Keep the CUE and every referenced BIN/WAV file together. Track modes and INDEX 00/01 boundaries are essential. Do not mount a BIN as if it were a standalone ISO when a CUE exists.
+- CCD/IMG/SUB: CloneCD's CCD descriptor carries track layout; IMG is payload and SUB may carry subchannel. Preserve all companions even if a virtual drive can mount only the CCD/IMG pair.
+- MDS/MDF: MDS is the descriptor and MDF is the payload. Never select an orphan MDF as a mountable image.
+- NRG: Nero image contains track metadata internally; preserve the original NRG as the master if it is the source. A converted BIN/CUE is a derivative and may not retain every proprietary metadata field.
+- CHD: Compressed archival/container format used heavily by MAME. Keep CHD as the imported source where possible; converting to BIN/CUE is a derivative and must be validated against track data.
+- ECM: ECM is a compressed encoding of sectors, not a normal mountable image. Decode to a derivative before mounting.
+- Audio CD: Secure extraction must account for drive read offsets, jitter, cache behavior, pregaps, pre-emphasis, and AccurateRip/CTDB confidence. A file hash alone does not prove the rip is correct.
+- Damaged media: Use multiple read passes and, where available, a second drive. Record bad ranges and retries. Different drives can read different marginal sectors. A clean playback or file-system listing does not prove an exact clone.
+
+### Practical next steps by value
+
+1. Complete native descriptor selection and Mount & Play routing for CUE, CCD, MDS, NRG, ISO and IMG; keep companion-file validation explicit.
+2. Add a capability probe/report for each drive (raw read, C2, Q subchannel, audio offset, cache behavior, lead-in/out support) and only expose engine modes that the drive can perform.
+3. Add an incremental recovery map that records each sector's state and allows safe continuation after interruption; merge independent reads only when their checksums/EDC/ECC evidence agree.
+4. Add an audio-specific workflow that stores a full track-aware image and lossless FLAC/WAV access copies, with gaps and offset metadata.
+5. Parse DVD IFO title/program-chain metadata before selecting a main feature; retain the entire VIDEO_TS source tree.
+6. Add optional pre-deterioration ECC recovery data for archival masters, clearly distinguishing it from recovery of already damaged source media.
+7. Add two independent storage copies and periodic fixity verification. A single external disk is not a preservation strategy.
+
+### Sources and technical references
+
+- [NIST SP 500-252: Care and Handling of CDs and DVDs](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication500-252.pdf)
+- [Canadian Conservation Institute: Error Analysis and File Recovery](https://www.canada.ca/en/conservation-institute/services/conservation-preservation-publications/canadian-conservation-institute-notes/error-analysis-file-recovery.html)
+- [GNU ddrescue manual](https://www.gnu.org/software/ddrescue/manual/ddrescue_manual.html)
+- [dvdisaster user manual](https://dvdisaster.jcea.es/downloads/manual.pdf)
+- [Microsoft IMAPI disc formats](https://learn.microsoft.com/en-us/windows/win32/imapi/disc-formats)
+- [Microsoft IMAPI overview](https://learn.microsoft.com/en-us/windows/win32/imapi/about-imapi)
+- [WinCDEmu supported formats](https://wincdemu.sysprogs.org/)
