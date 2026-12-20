@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.13.2] - 2026-12-20
+
+### Improved
+- Copy-protection areas (SafeDisc, LaserLock and similar) read much faster on drives that allow it. Each sector made unreadable on purpose used to cost the drive its full internal retry loop, about 9 s on a GT50N, so a SafeDisc area took 1.5 to 2 hours. Inside those areas only, the station now asks the drive for 1 retry, using MODE SELECT on the error-recovery page. That change lasts only until the drive is powered off, and is put back as soon as the area is done, even after an error. If a read is stopped halfway, the drive's default is restored before the next read. Drives that don't offer the setting read exactly as before. The read log records `protection_retries` and `retries_lowered`.
+
 ## [0.13.1] - 2026-12-20
 
 0.13.0 was never published: VERSION said 0.13.0 but the app's three version strings still said 0.12.2, so the

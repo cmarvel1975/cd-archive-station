@@ -53,7 +53,7 @@ else:
     _k32 = None
 
 SG_IO = 0x2285
-SG_DXFER_NONE, SG_DXFER_FROM_DEV = -1, -3
+SG_DXFER_NONE, SG_DXFER_TO_DEV, SG_DXFER_FROM_DEV = -1, -2, -3
 
 
 class _SgIoHdr(ctypes.Structure):
@@ -235,13 +235,16 @@ class Drive:
         self.use_c2 = True
         self.c2_checked = False
 
-    def _cmd_linux(self, cdb, n, timeout):
+    def _cmd_linux(self, cdb, n, timeout, out=None):
         import fcntl
         cb = (ctypes.c_ubyte * 16)(*cdb)
         sense = (ctypes.c_ubyte * 64)()
         h = _SgIoHdr()
         h.interface_id = ord("S")
-        h.dxfer_direction = SG_DXFER_FROM_DEV if n else SG_DXFER_NONE
+        if out:
+            ctypes.memmove(self.lbuf, out, len(out))
+            n = len(out)
+        h.dxfer_direction = SG_DXFER_TO_DEV if out else SG_DXFER_FROM_DEV if n else SG_DXFER_NONE
         h.cmd_len = len(cdb)
         h.mx_sb_len = 64
         h.dxfer_len = n
@@ -266,7 +269,7 @@ class Drive:
             self.errors += 1
             raise ScsiError(HOST_TEXT.get(h.host_status, f"host status {h.host_status}"))
         got = max(0, n - h.resid) if n else 0
-        return ctypes.string_at(self.lbuf, got) if n else b""
+        return ctypes.string_at(self.lbuf, got) if n and not out else b""
 
     def close(self):
         if self.fd is not None:
@@ -285,17 +288,21 @@ class Drive:
         self.close()
 
     # ------------------------------------------------------------------ raw command
-    def cmd(self, cdb, n=0, timeout=30):
-        """Send one CDB; returns the data bytes. Raises ScsiError with the drive's sense code."""
-        if n > self.BUF:
+    def cmd(self, cdb, n=0, timeout=30, out=None):
+        """Send one CDB; returns the data bytes. out: bytes sent to the drive instead (MODE SELECT).
+        Raises ScsiError with the drive's sense code."""
+        if n > self.BUF or (out and len(out) > self.BUF):
             raise ValueError("transfer too large")
         if self.fd is not None:
-            return self._cmd_linux(cdb, n, timeout)
+            return self._cmd_linux(cdb, n, timeout, out)
+        if out:
+            ctypes.memmove(self.buf, out, len(out))
+            n = len(out)
         s = _SPTDS()
         s.s.Length = ctypes.sizeof(_SPTD)
         s.s.CdbLength = len(cdb)
         s.s.SenseInfoLength = 32
-        s.s.DataIn = 1
+        s.s.DataIn = 0 if out else 1                    # SCSI_IOCTL_DATA_OUT / SCSI_IOCTL_DATA_IN
         s.s.DataTransferLength = n
         s.s.TimeOutValue = timeout
         s.s.DataBuffer = self.buf
@@ -328,7 +335,47 @@ class Drive:
             sn = bytes(s.sense)
             key, asc, ascq = sn[2] & 0x0F, sn[12], sn[13]
             raise ScsiError(sense_text(key, asc, ascq), key, asc, ascq)
-        return ctypes.string_at(self.buf, s.s.DataTransferLength) if n else b""
+        return ctypes.string_at(self.buf, s.s.DataTransferLength) if n and not out else b""
+
+    # ------------------------------------------------------------------ read retries (error recovery page)
+    def _page01(self, pc):
+        """Mode page 01h (Read/Write Error Recovery) as (header8, page bytes); pc 0 current, 1 changeable, 2 default."""
+        b = self.cmd([0x5A, 0, (pc << 6) | 0x01, 0, 0, 0, 0, 0, 64, 0], 64)
+        bd = (b[6] << 8) | b[7]
+        p = b[8 + bd:]
+        if len(p) < 4 or p[0] & 0x3F != 0x01:
+            raise ScsiError("no error recovery page")
+        return b[:8], bytes(p[:p[1] + 2])
+
+    def read_retries(self):
+        """(current, default, can_change) read retry count of the drive's error recovery page, or None."""
+        try:
+            _, cur = self._page01(0)
+            _, chg = self._page01(1)
+            _, dft = self._page01(2)
+        except (ScsiError, ValueError):
+            return None
+        return cur[3], dft[3], bool(chg[3])
+
+    def set_read_retries(self, count):
+        """Set the read retry count (byte 3 of page 01h) for this power cycle only (PF=1, SP=0: never saved).
+        Returns the previous count, or None when the drive has no such page or will not change it."""
+        try:
+            hdr, cur = self._page01(0)
+            _, chg = self._page01(1)
+        except (ScsiError, ValueError):
+            return None
+        if not chg[3] or cur[3] == count:
+            return cur[3] if chg[3] else None
+        page = bytearray(cur)
+        page[0] &= 0x3F                                  # PS bit is reserved in MODE SELECT
+        page[3] = count & chg[3] | cur[3] & ~chg[3] & 0xFF
+        data = bytes(8) + bytes(page)                    # header: mode data length and block descriptor length 0
+        try:
+            self.cmd([0x55, 0x10, 0, 0, 0, 0, 0, (len(data) >> 8) & 255, len(data) & 255, 0], out=data)
+        except ScsiError:
+            return None
+        return cur[3]
 
     # ------------------------------------------------------------------ information
     def inquiry(self):
