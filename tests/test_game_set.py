@@ -57,7 +57,9 @@ class StartReadTests(unittest.TestCase):
 
     def test_disc_1_of_3_starts_a_set(self):
         c, args = self._run({"action": "image", "package": "Mafia", "title": "Mafia", "disc": "1", "discs": "3"})
-        self.assertEqual(c["game_set"], {"package": "Mafia", "title": "Mafia", "expected": 3})
+        gs = c["game_set"]
+        self.assertEqual((gs["package"], gs["title"], gs["expected"], gs["guided"]), ("Mafia", "Mafia", 3, True))
+        self.assertIn("--eject", args)          # the disc comes out so the next one can go in
         self.assertEqual(args[args.index("--discs") + 1], "3")
 
     def test_one_disc_game_leaves_no_set(self):

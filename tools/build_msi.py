@@ -11,8 +11,8 @@ from xml.sax.saxutils import quoteattr
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NS = uuid.UUID("6f1c2d0e-3b7a-4c55-9a51-cd0a2c5e7a01")
 UPGRADE_CODE = "{8E3B5B7C-2F7D-4C1E-9C3A-5D1A0B6E4C21}"   # never change: lets new versions replace old ones
-APP_FILES = ["cdarchive.py", "salvage.py", "redump.py", "cooked.py", "rawgen.py", "station_ui.py", "ui_call.py",
-             "cdsector.py", "scsi.py", "deepread.py", "iso9660.py", "isowrite.py", "repair.py", "tools.py", "mountplay.py", "share.py", "network.py", "direct.py", "drivecard.py", "beacon.py", "winerun.py", "wineextras.py", "importer.py", "imageconv.py", "movies.py", "artwork.py", "libmove.py", "safety.py", "hostos.py",
+APP_FILES = ["cdarchive.py", "nested.py", "salvage.py", "redump.py", "cooked.py", "rawgen.py", "station_ui.py", "ui_call.py",
+             "cdsector.py", "scsi.py", "deepread.py", "iso9660.py", "isowrite.py", "repair.py", "tools.py", "mountplay.py", "share.py", "network.py", "direct.py", "drivecard.py", "beacon.py", "winerun.py", "wineextras.py", "importer.py", "imageconv.py", "movies.py", "artwork.py", "libmove.py", "safety.py", "hostos.py", "audioverify.py", "fixity.py", "discset.py", "protscan.py", "recovery.py", "subq.py",
              "CDArchiveStation.ps1"]
 REDUMPER_TAG = "b779"
 
@@ -166,7 +166,9 @@ def main():
         ("launch.vbs", os.path.join(ROOT, "installer", "launch.vbs")),
         ("cdarchive.ico", os.path.join(ROOT, "installer", "cdarchive.ico")),
         ("setup.ps1", os.path.join(build, "setup.ps1")),
-        ("VERSION", os.path.join(build, "VERSION"))]
+        ("VERSION", os.path.join(build, "VERSION")),
+        ("LICENSE", os.path.join(ROOT, "LICENSE")),
+        ("THIRD_PARTY_NOTICES.md", os.path.join(ROOT, "THIRD_PARTY_NOTICES.md"))]
     reg = r"Software\CD Archive Station"
 
     def files_xml(items, prefix):

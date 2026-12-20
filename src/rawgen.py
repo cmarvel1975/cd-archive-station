@@ -165,6 +165,20 @@ def sectors(first_lba, data, mode_byte=1, headers=None):
     return _join(col, n)
 
 
+def build_track(iso_like, out_path, first_lba, count, batch=1024, progress=None):
+    """Write count raw Mode 1 sectors to out_path from a file of 2048-byte sectors (shorter file = zero data)."""
+    with open(iso_like, "rb") as fi, open(out_path, "xb") as fo:
+        done = 0
+        while done < count:
+            k = min(batch, count - done)
+            d = fi.read(k * 2048)
+            d += b"\0" * (k * 2048 - len(d))
+            fo.write(sectors(first_lba + done, d))
+            done += k
+            if progress:
+                progress(done, count)
+
+
 def mode2_sectors(items, form):
     """Mode 2 sectors from 4-byte subheader + user data (2048 bytes for Form 1, 2324 for Form 2).
     Returns n*2336 bytes: each sector from its subheader on (no sync or address), as ECM stores them."""

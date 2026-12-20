@@ -4,7 +4,7 @@
 
 **Preserve, verify, and make usable the contents of optical discs—one disc and multi-disc package at a time.**
 
-![version](https://img.shields.io/badge/version-0.7.6-4F8CFF) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-deep%20read%20%2B%20redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E)
+![version](https://img.shields.io/badge/version-0.10.0-4F8CFF) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-deep%20read%20%2B%20redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E) ![license](https://img.shields.io/badge/license-MIT-F59E0B)
 
 </div>
 
@@ -44,12 +44,21 @@ The detailed product requirements and staged delivery plan are in [docs/UNIVERSA
 | 🎯 **Exact copies** | Raw reads with [redumper](https://github.com/superg/redumper) on drives that support scrambled reads. |
 | 🧩 **Repair & patch** | Fill damaged files from a patch, another copy or archive.org, only when every proven byte matches. Build a patched copy with an official patch. |
 | ▶️ **Mount & Play** | Mount in Windows, DOSBox Staging with the CD image as D:, WinCDEmu for BIN/CUE with music, image re-test. |
-| ✅ **Proof** | redump.org match, second independent read, ISO mount test, CRC32 / MD5 / SHA-1 / SHA-256 per file. |
+| ✅ **Proof** | redump.org match, AccurateRip and CUETools database (CTDB) match for music tracks, second independent read, ISO mount test, CRC32 / MD5 / SHA-1 / SHA-256 per file. |
+| 🧬 **Library health** | Re-checks every saved file against its SHA-256 to catch files damaged on disk (bit rot) while the disc or a backup can still replace them. |
+| 🛟 **Recovery files** | PAR2 recovery data (5 % by default) next to every saved image: a file damaged on disk is rebuilt and re-proven against its SHA-256, no second copy needed. |
+| 🛡️ **Copy-protection scan** | After a read, [BinaryObjectScanner](https://github.com/SabreTools/BinaryObjectScanner) names the protection on the saved image (SafeDisc with version, SecuROM, StarForce, LaserLock and 150+ more), the same scanner redump.org's MPF uses. |
+| 🎚️ **Subchannel track map** | Reads the Q subchannel to find the pause before each song (INDEX 00) so music files are cut where redump.org cuts them; keeps hidden audio before track 1; writes CUE FLAGS for pre-emphasis and digital copy. |
 | 🩺 **Drive health check** | Test read before each dump; stops when the drive is crawling and names CPU hogs. |
 | 🗺️ **Damage impact** | Names every file an unproven sector touches, in plain English. |
+| 💿 **Disc sets** | Say up front how many discs a game has. The station asks for each disc, reads it into the same game as soon as it goes in, ejects it, refuses a disc it already read, and closes the game after the last one. Also on the command line: `cdarchive.py set --package P --title T --discs N`. |
 | 📦 **Output choices** | Auto · ISO (+WAV) · BIN/CUE · ZIP |
 | 🖥️ **GUI** | Dark theme, live progress, speed, ETA, error tiles, disc map, inventory, archive browser. |
 | 🧾 **Records** | `INVENTORY.csv`, `ARCHIVAL_REPORT.md`, `SESSION_LOG.md`, `READ_REPORT.md`, `read_log.jsonl`, daily app logs. |
+
+> [!TIP]
+> Something not reading? [docs/ARCHIVING-ISSUES-AND-FIXES.md](docs/ARCHIVING-ISSUES-AND-FIXES.md) lists every known
+> archiving problem, its cause and its fix.
 
 ## 🔄 How a disc is archived
 
@@ -157,3 +166,9 @@ flowchart LR
 
 > [!NOTE]
 > Silent install for another folder: `msiexec /i CDArchiveStation-<version>.msi /passive INSTALLDIR="D:\cdarchive"`
+
+## 📜 Licence
+
+CD Archive Station is released under the [MIT licence](LICENSE). Helper programs it downloads on first use
+(redumper, ProtectionScan, par2, chdman and others) keep their own licences: see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

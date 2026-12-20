@@ -204,6 +204,8 @@ PLANS = {
     "max": [(None, 6), (16, 6), (8, 8), (4, 10), (2, 12), (1, 20)],
 }
 
+FEW_LEFT = 64     # this many damaged sectors or fewer: every repair round runs, even after empty ones
+
 MAP_FILE = None
 LOG = None
 
@@ -1122,7 +1124,9 @@ class DataReader:
                          f"{j + 1} of {len(todo)}, {fixed} repaired this round")
             log("round_done", round=rnd, fixed=fixed, left=len(todo) - fixed, gave_up=len(gave_up))
             idle_rounds = idle_rounds + 1 if not fixed else 0
-            if idle_rounds >= 2 and rnd < len(self.plan):
+            # two empty rounds end the repair only when many sectors are left: a handful costs seconds per round,
+            # and the slow speeds still to come are the ones most likely to bring a marginal sector back
+            if idle_rounds >= 2 and rnd < len(self.plan) and len(todo) - fixed > FEW_LEFT:
                 self.notes.append(f"repair rounds stopped after round {rnd}: the last two rounds brought nothing back")
                 log("rounds_stopped_no_yield", round=rnd)
                 break
@@ -1237,9 +1241,30 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
         if not tr:
             raise RuntimeError("the disc has no tracks")
         if not tr[0]["data"] or any(t["data"] for t in tr[1:]):
-            raise RuntimeError("this layout (audio first, or several data tracks) is not supported by deep read yet; "
-                               "use raw mode with redumper")
-        starts = [0] + [t["lba"] - (150 if i == 1 else 0) for i, t in enumerate(tr) if i > 0] + [leadout]
+            raise LayoutNotSupported("deep read handles discs with one data track first (plain data or mixed mode); "
+                                     "this disc starts with music or has several data tracks")
+        # pauses before music tracks 3, 4, ... (INDEX 00) from the Q subchannel, so files are cut where
+        # redump.org cuts them; track 2 (first music after the data track) always owns a 2-second pre-gap
+        import subq
+        gaps, q_answered = {}, None
+        if len(tr) > 2 and getattr(d, "read_q", None):
+            gaps, q_answered = subq.measure_gaps(d.read_q, [{**t, "new_session": False} for t in tr], say)
+        pg = [0] * len(tr)
+        for i in range(1, len(tr)):
+            pg[i] = 150 if i == 1 else max(0, min(gaps.get(tr[i]["n"], 0), tr[i]["lba"] - tr[i - 1]["lba"] - 1))
+        res["gaps"] = {str(k): v for k, v in gaps.items()}
+        if any(pg[2:]):
+            res["notes"].append("pauses before music tracks measured from the subchannel (each belongs to its "
+                                "track's file, as redump.org stores them): " +
+                                ", ".join(f"track {tr[i]['n']:02d} {pg[i] / 75:.2f} s" for i in range(2, len(tr)) if pg[i]))
+        elif q_answered is False:
+            res["notes"].append("the drive gave no subchannel Q, so pauses between music tracks were not measured")
+        pre = [t["n"] for t in tr if not t["data"] and t.get("ctrl", 0) & 1]
+        if pre:
+            res["preemphasis_tracks"] = pre
+            res["notes"].append("pre-emphasis flag set on music track(s) " + ", ".join(f"{n:02d}" for n in pre) +
+                                " (FLAGS PRE in the CUE)")
+        starts = [0] + [t["lba"] - pg[i] for i, t in enumerate(tr) if i > 0] + [leadout]
         sizes = [(starts[i + 1] - starts[i]) * RAW for i in range(len(tr))]
         names = [f"{base} (Track {t['n']:02d}).bin" for t in tr]
         cands = find_games(sizes) if find_games else []
@@ -1394,7 +1419,14 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
             for k, t in enumerate(tr):
                 mode = "MODE2/2352" if (k == 0 and r.mode == 2) else ("MODE1/2352" if t["data"] else "AUDIO")
                 fo.write(f'FILE "{names[k]}" BINARY\n  TRACK {t["n"]:02d} {mode}\n')
-                fo.write("    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n" if k == 1 else "    INDEX 01 00:00:00\n")
+                fl = subq.cue_flags(t.get("ctrl", 0)) if not t["data"] else []
+                if fl:
+                    fo.write(f"    FLAGS {' '.join(fl)}\n")
+                if pg[k]:
+                    g = pg[k]
+                    fo.write(f"    INDEX 00 00:00:00\n    INDEX 01 {g // 4500:02d}:{g // 75 % 60:02d}:{g % 75:02d}\n")
+                else:
+                    fo.write("    INDEX 01 00:00:00\n")
         res["files"] = [cue] + [os.path.join(ddir, n) for n in names] + [iso]
         try:
             d.set_speed(None)
@@ -1427,6 +1459,10 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
     audio_ok = all(t["passes_agree"] and not t["bad_count"] and not t.get("c2_left") for t in res["tracks"] if t["kind"] == "audio") or audio_proven
     res["verified"] = bool(res.get("redump_exact")) or (data_ok and audio_ok and not res["mismatch"] and not prot_left)
     return res
+
+
+class LayoutNotSupported(RuntimeError):
+    """The disc's track layout is one deep read does not handle; standard reads do."""
 
 
 class NotTheSameDisc(Exception):

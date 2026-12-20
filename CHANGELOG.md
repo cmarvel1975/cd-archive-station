@@ -5,6 +5,95 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > [!NOTE]
 > `MAJOR` = breaking changes to the archive layout or inventory, `MINOR` = new features, `PATCH` = fixes.
 
+## [0.10.0] - 2026-12-20
+
+> [!NOTE]
+> This release also carries 0.8.6 (several data tracks / music first), 0.9.0 (AccurateRip + CTDB proof, library
+> health check) and 0.9.1 (guided disc sets), which were never released on their own.
+
+### Added
+- **Copy-protection scan with BinaryObjectScanner.** After every read the saved ISO is scanned by
+  [ProtectionScan](https://github.com/SabreTools/BinaryObjectScanner) (MIT), the scanner redump.org's own front-end
+  MPF uses. It checks program *contents* for 150+ protections (SafeDisc with its version, SecuROM, StarForce,
+  LaserLock, CD-Cops, TAGES, Cactus Data Shield...), where the app's own check only knew a few marker file names.
+  Results go into the read report (per file), `protection_scan.json` and the redump submission file; installers and
+  packers are listed apart. The scan works on a staged copy of the image's files, never on the drive, and never fails a
+  read. Downloaded on first use from the official release (GitHub's SHA-256 checked). Settings: on by default.
+- **Recovery files (PAR2).** Every read now saves PAR2 recovery data next to the image (5 % of its size by default,
+  about 35 MB for a full CD; Settings: 0-30 %, 0 = off). When the library health check finds a file damaged on disk,
+  **🛠️ Repair from recovery files** rebuilds it; a repaired file only counts when it matches its SHA-256 again, and the
+  damaged copy is kept if it doesn't. **🧩 Add recovery files to older discs** covers discs saved before 0.10.
+  Command line: `cdarchive.py recovery --package P --disc N` / `--all`, `cdarchive.py health --repair`.
+  Uses par2cmdline-turbo on Windows (downloaded on first use) and the `par2` package on Linux.
+- **Subchannel track map (Q subchannel).** Standard reads and deep reads now ask the drive for each sector's Q
+  subchannel around every music track to find where the pause before a song (INDEX 00) really starts:
+  - the pause now belongs to that song's file, as on redump.org, so per-track SHA-1s and the CUE match the reference
+    (before, the pause was left at the end of the previous song; all audio was kept either way)
+  - music track 1 that starts after sector 0 keeps the audio before it (a pause or a hidden track, "HTOA") at the
+    start of its file (INDEX 00)
+  - CUE `FLAGS DCP` / `PRE` / `4CH` from the track flags; pre-emphasis is named in the notes
+  - a drive that gives no Q is reported as such and reads exactly as before
+- **LICENSE (MIT)** and **THIRD_PARTY_NOTICES.md** (every helper program the app downloads, with its licence and
+  source); both ship with the installers and the Linux packages.
+- **docs/CD-CLONING-RESEARCH-2026-12.md**: the December 2026 survey of dumping tools, formats, reusable code and
+  licences, with the ranked feature list this release starts on.
+
+## [0.9.1] - 2026-12-20
+
+### Added
+- **Guided disc sets: say how many discs, then just feed them in.** Type the title and the disc count in the **Of** box, then press **Start a set of N discs** (or press Read on disc 1 with Of set to 2 or more). From then on:
+  - The station asks for each disc in turn ("Put disc 2 of 3 in the tray and push the tray shut by hand"), because drives like the LG GT50N can open the tray but not close it.
+  - A disc that goes in is read straight away as the next disc of the same game. No Identify, no typing, no joining games afterwards.
+  - Every disc is ejected when it's saved, in every read mode (before, only Deep read could eject).
+  - A disc of the set that was already read is refused and ejected. A disc whose label names another disc number ("MAFIA_CD3" when disc 2 is next) waits for **Read it as disc 2** or a swap.
+  - A disc that does not save stays next: clean it and put it back in, or press **Skip**.
+  - After the last disc the game closes by itself. With skipped discs it closes with those listed as missing. No **Close game** by hand.
+  - The set box shows a tile per disc (read, next, skipped), and the Windows notice after each disc says to put in the next one.
+- **Command line:** `cdarchive.py set --package P --title T --discs N [--mode standard|deep|raw]` does the same in a terminal: asks for each missing disc (Enter = it's in, `s` = skip, `q` = stop), reads and ejects it, and closes the game. Run it again to carry on where it stopped.
+- `image`, `standard` and `salvage` take `--eject`.
+
+## [0.9.0] - 2026-12-19
+
+### Added
+- **Music tracks proven without redump.org: AccurateRip and the CUETools database (CTDB).** After every read of a disc with music tracks, the app looks the disc up in both databases (the ones EAC, dBpoweramp, CUERipper and whipper use) and checks every music track (AccurateRip v1 and v2 checksums, CTDB CRC32). When every music track matches and the data track was read twice the same, the disc is **VERIFIED** even though redump.org doesn't list it; a plain drive like the LG GT50N is enough. The read report gets a per-track table, the proof file the checksums, and `music_check.json` the whole answer.
+- **🎵 Check music online** (Library, discs with music): the same check for a disc saved earlier. The saved files are not changed; the result says at which read offset they would match.
+- **🩺 Library health check** (Library page): re-reads every saved file and compares it with the SHA-256 written when it was read, so a file damaged on disk (bit rot, a failing drive, a sync tool) is found while the disc or a backup can still replace it. `LIBRARY_HEALTH.md` in the library folder lists damaged and missing files and keeps a history; the Library page reminds you after 6 months.
+- **Disc facts kept with the image:** the disc's catalog number (the barcode, MCN), each music track's ISRC, CD-Text titles and the number of sessions, read with standard drive commands. Catalog number and ISRCs go into the CUE (redump-style CATALOG and ISRC lines); everything goes into the read report and the proof file. A multisession / CD-Extra disc gets a warning in the notes.
+- **docs/ARCHIVING-ISSUES-AND-FIXES.md**: every known archiving problem (drives, damage, layouts, copy protection, proof, long-term storage), what causes it and what fixes it, with what the app does about each.
+
+### Fixed
+- **Music on discs redump.org doesn't know was saved without correcting the drive's read offset** (the drive report card said it was corrected). The offset now comes from AccurateRip's offset-finding checksums (this drive and this pressing), or from the drive's entry in AccurateRip's drive list, and the music files are corrected before their hashes are written.
+
+## [0.8.6] - 2026-12-19
+
+### Fixed
+- **Discs with several data tracks, or music first, can now be imaged.** The DreamWorks Monsters vs. Aliens install disc has a small first data track (512 sectors) and a second data track after it. Deep read stopped on it with a traceback, and the fallback to standard reads stopped too. Standard reads now handle any layout of one or two sessions:
+  - several data tracks (each gets its own `.bin`; the ISO holds the file system even when it spans tracks)
+  - Mode 1 and Mode 2 data tracks (Mode 2 tracks are read raw, Mode 1 sectors are rebuilt as before)
+  - music first, then data (no ISO then: mount the CUE)
+  - CD-Extra (music in session 1, data in session 2); the gap between sessions is skipped, not read as damage
+- Deep read hands such discs to standard reads with a clear note ("deep read does not handle this track layout") instead of "this drive refused direct raw reads".
+- Standard reads failed on every disc since 0.8.0 after the first pass (a helper that rebuilds raw sectors had been removed). It is back.
+- A disc standard reads cannot handle (three or more sessions) now stops with a plain message instead of a traceback.
+- **Standard reads keep every sector that reads in any pass.** A sector the drive refused in one pass but read in the other used to stay zero-filled and counted as damage. It is now written into the image and listed as recovered.
+- **The two passes are compared sector by sector.** Before, a sector unreadable in only one pass made the whole track "passes DIFFER". Now only sectors that both passes read, with different bytes, count, and they are listed.
+- **Standard reads say what the damage touches**, like deep read: "none of them belong to a file or folder: installing and playing are not affected", or which files are hit.
+- **The mount test no longer leaves the ISO mounted.** On a slow disc, listing the files took longer than the 45-second limit; PowerShell was stopped before it dismounted the image, which then locked the game's folder (moving the disc failed with "Access is denied"). It now has 15 minutes and always dismounts.
+- Finishing a game that was just renamed or moved stops with "there is no game named ... in the library" instead of a traceback.
+
+- **"Read damaged parts again" with a few sectors left now tries every speed.** Two repair rounds that brought nothing back ended the repair, even with one sector left and the slow speeds (4x, 2x, 1x) still to come, which are the ones most likely to read a marginal burn. With 64 damaged sectors or fewer every round now runs; the early stop stays for big damaged areas.
+
+### Added
+- **Disc images stored on a disc are checked too.** A burned CD that holds one file, such as `FLT-DS1.iso`, used to be reported only as "1 file damaged: FLT-DS1.ISO". Now every `.iso` on the disc is opened like a disc of its own:
+  - damage is traced to the image's own files (for example `\DSIEGE\RESOUR_1\OBJECT_1.DSR`)
+  - when a redump.org entry has a single data track of the image's size, the raw track is rebuilt from the image and its SHA-1 compared, so a burned copy can be proven an exact copy of the original disc (Dungeon Siege (USA) Disc 1, for example)
+  - Identify looks the image up by its size, so a burned "dungeon seiged2" CD holding FLT-DS2.iso is suggested as **Dungeon Siege**, disc 2, from redump.org instead of "Dungeon Seiged2"
+- A burner's disc number glued to the label ("dungeon seige**d2**") is read as disc 2, so both discs of a set go into one game.
+  - the read report gets a "Disc images on this disc" section, after a deep read, a standard read and "Read damaged parts again"
+
+> [!NOTE]
+> Deep read itself still reads only one-data-track discs; other layouts use standard reads (two passes, redump.org check).
+
 ## [0.8.5] - 2026-12-19
 
 ### Fixed

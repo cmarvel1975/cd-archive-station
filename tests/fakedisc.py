@@ -89,6 +89,7 @@ class FakeDrive:
         self.reads = 0
         self.bad_reads = 0
         self.speed = None
+        self.slow_only = set()          # lbas that read only at 4x or slower (a marginal burn)
 
     # context manager like scsi.Drive
     def __enter__(self):
@@ -126,7 +127,9 @@ class FakeDrive:
         return rawgen.sector_ref(lba, self.user.get(lba, bytes(2048)))
 
     def _cost(self, lba, count):
-        bad = [x for x in range(lba, lba + count) if x in self.bad or self.weak.get(x, 0) > 0]
+        slow = self.speed is not None and self.speed <= 4
+        bad = [x for x in range(lba, lba + count)
+               if x in self.bad or self.weak.get(x, 0) > 0 or (x in self.slow_only and not slow)]
         for x in bad:
             if x in self.weak:
                 self.weak[x] -= 1

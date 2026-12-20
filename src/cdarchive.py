@@ -8,6 +8,8 @@ Subcommands:
   salvage --package P --disc N --title T   copy every readable file (also automatic when an image is not clean)
   fill   --package P --disc N --file F --candidate PATH --source URL
   finish --package P [--expected N]
+  set    --package P --title T --discs N [--mode standard|deep|raw]
+                              guided multi-disc game: asks for each disc, reads and ejects it, closes the game
   report                      regenerate ARCHIVAL_REPORT.md
   eject
 """
@@ -19,6 +21,7 @@ import redump
 import iso9660
 import salvage
 import cooked
+import discset
 
 CONFIG = os.path.join(hostos.STATE, "config.json")
 _cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) else {}
@@ -36,7 +39,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.8.5"
+APP_VERSION = "0.10.0"
 
 
 def library_root(c):
@@ -301,11 +304,11 @@ def choose_title(known, redump_names, program, label):
     return strip_disc_suffix((label or "").replace("_", " ")).title(), "CD label"
 
 
-_DISC_SUFFIX = re.compile(r"[ _-]*\(?(?<![A-Za-z])(?:dis[ck]|cd)[ _-]?\d+\)?$", re.I)
+_DISC_SUFFIX = re.compile(r"[ _-]*\(?(?:(?<![A-Za-z])(?:dis[ck]|cd)[ _-]?|(?<=[A-Za-z]{3})d)\d+\)?$", re.I)
 
 
 def strip_disc_suffix(text):
-    """'Games Disk 3' -> 'Games': a CD label that only says which disc it is must not name its own game, or every
+    """'Games Disk 3' -> 'Games', 'dungeon seiged2' -> 'dungeon seige' (a burner's "d2"): a CD label that only says which disc it is must not name its own game, or every
     disc of a set lands in a game of its own (Games Disk 1, 2 and 3 came up as three games)."""
     t = (text or "").strip()
     return _DISC_SUFFIX.sub("", t).strip(" _-") or t
@@ -334,7 +337,30 @@ def tidy_title(t):
 
 
 def _label_stem(label):
-    return re.sub(r"[ _-]*(?:DIS[CK]|CD)[ _-]?\d+$", "", label or "", flags=re.I).strip(" _-").lower()
+    return strip_disc_suffix(label or "").strip(" _-").lower()
+
+
+def label_disc_number(label):
+    """Disc number a CD label gives: 'GAME_CD2', 'Disc 3', 'dungeon seiged2' (a burner's d2)."""
+    m = (re.search(r"(?:DIS[CK]|CD)[ _-]?(\d{1,2})\b", label or "", re.I)
+         or re.search(r"(?<=[A-Za-z]{3})d(\d{1,2})$", (label or "").strip(), re.I))
+    return int(m.group(1)) if m else None
+
+
+def images_on_disc(top):
+    """Disc images stored as files on the disc ('FLT-DS2.iso (646692864)' in the top-level listing): their
+    redump.org twins by size (one data track of the same length). Returns [(file, sectors, [names])]."""
+    out = []
+    for e in top:
+        m = re.fullmatch(r"(.+\.iso) \((\d+)\)", e, re.I)
+        if m and int(m.group(2)) % 2048 == 0:
+            n = int(m.group(2)) // 2048
+            try:
+                names = redump.candidates([n * 2352])
+            except Exception:
+                names = []
+            out.append((m.group(1), n, names))
+    return out
 
 
 def pick_package(sug, label, rs):
@@ -433,6 +459,11 @@ def cmd_inspect(a):
         by_size = redump.by_layout(*lay) if lay else []
     except Exception:
         by_size = []
+    nested_imgs = images_on_disc(top) if len(top) <= 4 else []
+    if nested_imgs and not by_size:
+        # a burned CD holding GAME.ISO: the image is the disc that counts; look it up by its own size
+        by_size = sorted({g for _, _, names in nested_imgs for g in names})
+        lay = (1, 1)
     if by_size and lay:
         evidence = [vi["label"]] + top + list(docs) + list(docs.values()) + ver.splitlines() + [os.path.basename(x) for x in exes]
         kept = plausible_by_size(by_size, lay[1], evidence)
@@ -446,7 +477,10 @@ def cmd_inspect(a):
     if sug != title0:
         source = "game already in the library"
     existing = [int(r["disc_number"]) for r in rows() if r["software_package"] == pkg and r["verification_status"] != "FAILED"]
-    m = re.search(r"(?:DISC|CD)[ _-]?(\d)", vi["label"], re.I)
+    hint = label_disc_number(vi["label"])
+    if hint is None and by_size:
+        nums = {int(x) for g in by_size for x in re.findall(r"\(Dis[ck]o? (\d+)\)", g)}
+        hint = nums.pop() if len(nums) == 1 else None
     try:
         words = [w for w in re.findall(r"[a-z0-9]+", sug.lower()) if len(w) > 2] or [sug.lower()]
         red = [g for g in redump.load()[0] if all(w in g.lower() for w in words)][:8]
@@ -455,7 +489,8 @@ def cmd_inspect(a):
     red = by_size[:4] + [g for g in red if g not in by_size]
     print(json.dumps({"suggested_title": sug, "suggested_package": pkg, "title_source": source, "partial": partial,
                       "redump_candidates": red[:8],
-                      "label_disc_hint": int(m.group(1)) if m else None,
+                      "label_disc_hint": hint,
+                      "disc_images": [{"file": f, "sectors": n, "redump": names[:6]} for f, n, names in nested_imgs],
                       "next_disc": (max(existing) + 1) if existing else 1,
                       "volume": vi, "top_level": top, "file_count": total_files,
                       "content_bytes": total_bytes, "exe_versioninfo": ver.splitlines(),
@@ -643,10 +678,68 @@ def write_submission(ddir, base, title, r, hs, status, vi):
            "tracks": tracks, "cue": {"name": cue, "text": cue_text},
            "volume": vol or {}, "copy_protection": prot.get("name", ""),
            "copy_protection_physical": bool(prot.get("dpm")), "status": status}
+    ps = r.get("protection_scan") or {}
+    if ps.get("scanned"):
+        out["copy_protection_scan"] = {"program": "BinaryObjectScanner", "protections": ps.get("protections", []),
+                                       "other": ps.get("other", []), "files": ps.get("files", {})}
+        if ps.get("protections") and not out["copy_protection"]:
+            out["copy_protection"] = ", ".join(ps["protections"])
+    dm = r.get("disc_meta") or {}
+    if dm:
+        out["common"]["barcode_mcn"] = dm.get("mcn", "")
+        out["common"]["isrc"] = dm.get("isrc", {})
+        out["common"]["sessions"] = dm.get("sessions", 1)
+        if dm.get("cd_text"):
+            out["common"]["cd_text"] = dm["cd_text"]
+    if r.get("music_check"):
+        mc = r["music_check"]
+        out["dumping"]["accuraterip"] = {"result": mc.get("summary"), "url": mc.get("accuraterip_url"),
+                                         "tracks": [{k: t.get(k) for k in ("n", "ar_v1", "ar_v2", "ctdb")} for t in mc.get("tracks", [])]}
     path = os.path.join(ddir, base + ".submission.json")
     with open(path, "w", encoding="utf-8") as fo:
         json.dump(out, fo, indent=1)
     return path
+
+
+def protection_scan(ddir, base, iso, r):
+    """Copy-protection scan of the saved ISO with BinaryObjectScanner (protscan.py). Never fails a read."""
+    if not _cfg.get("protection_scan", True) or not iso or not os.path.exists(iso):
+        return None
+    import protscan
+    import tools
+    stage(base, "Looking for copy protection in the saved image (BinaryObjectScanner)")
+    try:
+        exe = tools.protectionscan()
+    except Exception as e:                       # noqa: BLE001  offline, no download for this computer, ...
+        res = {"scanned": False, "note": f"copy-protection scan not run: {e}"}
+    else:
+        res = protscan.scan(iso, exe, progress=lambda m: stage(base, m))
+    try:
+        with open(os.path.join(ddir, "protection_scan.json"), "w", encoding="utf-8") as fo:
+            json.dump({**res, "date": now()}, fo, indent=1)
+    except OSError:
+        pass
+    r["protection_scan"] = res
+    applog(f"{base}: {res['note']}")
+    return res
+
+
+def make_recovery(ddir, base, r=None):
+    """PAR2 recovery files for the files in the disc's .hashes.txt (recovery.py). Never fails a read."""
+    import recovery
+    import tools
+    pct = int(_cfg.get("recovery_percent", recovery.DEFAULT_PERCENT))
+    if pct <= 0:
+        return None
+    stage(base, f"Making recovery files ({pct} %) so damage on disk can be repaired later")
+    try:
+        res = recovery.create(ddir, base, tools.par2(), pct)
+    except Exception as e:                       # noqa: BLE001
+        res = {"made": False, "note": f"recovery files not made: {e}"}
+    if r is not None:
+        r["recovery"] = res
+    applog(f"{base}: {res['note']}", "INFO" if res.get("made") else "WARN")
+    return res
 
 
 def make_zip(zip_path, files):
@@ -715,15 +808,19 @@ def mount_test(iso):
     if not hostos.WINDOWS:
         return mount_test_linux(iso)
     script = (
-        f"$i='{iso}'; $m=Mount-DiskImage -ImagePath $i -PassThru -EA Stop; Start-Sleep 2; "
-        "$l=($m | Get-Volume).DriveLetter; "
+        f"$i='{iso}'; try {{ $m=Mount-DiskImage -ImagePath $i -PassThru -EA Stop; Start-Sleep 2; "
+        "$l=($m | Get-Volume).DriveLetter; if (-not $l) { throw 'the mounted image got no drive letter' }; "
         f"function T($r){{ Get-ChildItem \"$r\" -Recurse -Force -File -EA 0 | % {{ $_.FullName.Substring($r.Length).ToUpper() + '|' + $_.Length }} | Sort-Object }}; "
-        f"$a=T '{DRIVE}\\'; $b=T ($l + ':\\'); Dismount-DiskImage -ImagePath $i | Out-Null; "
-        "$d=Compare-Object $a $b; \"FILES=$($a.Count) IMAGE=$($b.Count) DIFF=$(@($d).Count)\"; $d | select -First 5 | % { $_.SideIndicator + $_.InputObject }")
-    out = ps(script)
+        f"$a=T '{DRIVE}\\'; $b=T ($l + ':\\'); "
+        "$d=Compare-Object $a $b; \"FILES=$($a.Count) IMAGE=$($b.Count) DIFF=$(@($d).Count)\"; $d | select -First 5 | % { $_.SideIndicator + $_.InputObject } "
+        "} catch { 'ERROR ' + $_.Exception.Message } finally { Dismount-DiskImage -ImagePath $i -EA 0 | Out-Null }")
+    # listing every file of a slow or scratched disc can take minutes; a killed PowerShell would leave the
+    # image mounted (and its folder locked), so dismount it again here whatever happened
+    out = ps(script, timeout=900)
+    ps(f"Dismount-DiskImage -ImagePath '{iso}' -EA 0 | Out-Null", timeout=60)
     m = re.search(r"FILES=(\d+) IMAGE=(\d+) DIFF=(\d+)", out)
     if not m:
-        return {"ok": False, "summary": "mount test could not run: " + out[:200]}
+        return {"ok": False, "summary": "mount test could not run: " + (out.strip()[:200] or "no output from PowerShell")}
     files, img, diff = (int(x) for x in m.groups())
     ok = diff == 0 and files == img and files > 0
     return {"ok": ok, "summary": (f"mount test passed: all {files} files present with identical sizes" if ok
@@ -881,6 +978,205 @@ def clear_interrupted(ddir, base, pkg, disc):
     return sorted(mine)
 
 
+def drive_read_offset():
+    """This drive's read offset from AccurateRip's list (cached by the app's drive report card), or None."""
+    try:
+        import drivecard
+        import scsi
+        table = drivecard.load_offsets(hostos.STATE)
+        with scsi.Drive(DRIVE) as d:
+            inq = d.inquiry()
+        hit = drivecard.lookup_offset(table, inq.get("vendor", ""), inq.get("product", ""))
+        return hit[0] if hit else None
+    except Exception as e:                       # noqa: BLE001  no table yet or the drive won't say: no offset
+        applog(f"drive read offset not known ({e!r})", "INFO")
+        return None
+
+
+def disc_meta(r):
+    """Facts only the drive can tell, kept with the image because a BIN/CUE cannot hold them: the Media Catalog
+    Number (barcode), each music track's ISRC, CD-Text titles, and how many sessions the disc has. Plain
+    MMC commands, so any drive answers them; a drive that refuses just leaves them out."""
+    import scsi
+    meta = {}
+    try:
+        with scsi.Drive(DRIVE) as d:
+            meta["sessions"] = d.sessions()
+            mcn = d.mcn()
+            if mcn:
+                meta["mcn"] = mcn
+            isrc = {}
+            for t in r.get("toc") or []:
+                if t["n"] != 0xAA and not t["data"]:
+                    v = d.isrc(t["n"])
+                    if v:
+                        isrc[str(t["n"])] = v
+            if isrc:
+                meta["isrc"] = isrc
+            txt = scsi.parse_cd_text(d.cd_text())
+            if txt["album"] or txt["tracks"]:
+                meta["cd_text"] = txt
+    except Exception as e:                       # noqa: BLE001
+        applog(f"disc facts (catalog number, ISRC, CD-Text) not read: {e!r}", "INFO")
+    if meta:
+        r["disc_meta"] = meta
+        if meta.get("sessions", 1) > 1:
+            r.setdefault("notes", []).append(
+                f"the disc has {meta['sessions']} sessions (multisession / CD-Extra): check the image holds every "
+                "session's tracks; a later session's files may be missing from a copy made by a drive that hides them")
+    return meta
+
+
+def write_disc_meta_cue(ddir, base, meta):
+    """Put the catalog number and ISRCs into the CUE the way redump.org's CUEs carry them (CATALOG, ISRC lines), so
+    burners and players see them. Only adds lines; the tracks and indexes stay exactly as written. CD-Text stays in
+    the report and the proof file."""
+    cue = os.path.join(ddir, base + ".cue")
+    if not meta or not os.path.exists(cue):
+        return
+    lines = open(cue, encoding="utf-8").read().splitlines()
+    out = []
+    if meta.get("mcn"):
+        out.append(f"CATALOG {meta['mcn']}")
+    for ln in lines:
+        out.append(ln)
+        m = re.match(r"\s*TRACK\s+(\d+)\s+", ln)
+        if m:
+            n = int(m.group(1))
+            if (meta.get("isrc") or {}).get(str(n)):
+                out.append(f"    ISRC {meta['isrc'][str(n)]}")
+    if out != lines:
+        with open(cue, "w", encoding="utf-8", newline="\r\n") as fo:
+            fo.write("\n".join(out) + "\n")
+
+
+def music_check(ddir, base, r, align):
+    """AccurateRip + CUETools database proof for the music tracks of a read (audioverify.py). On a fresh read
+    (align=True) whose music redump.org didn't offset-correct, the read offset is found from AccurateRip, or the
+    drive's known offset is used, and the music files are corrected before they are hashed. Never fails a read."""
+    import audioverify
+    import tools
+    toc = r.get("toc") or []
+    if not any(not t["data"] for t in toc if t["n"] != 0xAA):
+        return None
+    if "read_offset_samples" in r:               # redump.org already found and applied the offset
+        align = False
+    try:
+        parts = audioverify.parts_from_cue(os.path.join(ddir, base + ".cue"), toc)
+        off = drive_read_offset() if align else None
+        mc = audioverify.check(toc, parts, lambda u: tools._get(u, 30), drive_offset=off, align=align,
+                               progress=lambda m: stage(base, m))
+    except Exception as e:                       # noqa: BLE001
+        applog(f"{base}: music track check failed: {e!r}", "WARN")
+        return None
+    try:
+        with open(os.path.join(ddir, "music_check.json"), "w", encoding="utf-8") as fo:
+            json.dump({**mc, "date": now()}, fo, indent=1)
+    except OSError:
+        pass
+    if mc.get("realigned"):
+        r["read_offset_samples"] = mc["realigned"]
+        r["read_offset_source"] = mc["offset_source"]
+        r["notes"] = [n for n in r.get("notes", []) if not n.startswith("music tracks are not offset-corrected")]
+        r.pop("track_sha1", None)                # the music files changed; the hash list is written after this
+    r["music_check"] = mc
+    applog(f"{base}: {mc.get('summary')}")
+    return mc
+
+
+def cmd_health(a):
+    """Library health check: every saved file against the checksums written when it was read (fixity.py).
+    --repair: damaged discs that have recovery files (recovery.py) are repaired, then the library is checked again."""
+    import fixity
+    roots = [ROOT, FIXED_ROOT, PATCHED_ROOT]
+    res = fixity.check(roots, progress=lambda m: stage("library", m), quick=a.quick)
+    repaired, unrepaired = [], []
+    if getattr(a, "repair", False) and any(not x["ok"] for x in res["discs"]):
+        import recovery
+        import tools
+        try:
+            exe = tools.par2()
+        except Exception as e:                   # noqa: BLE001
+            exe = None
+            applog(f"repair from recovery files not possible: {e}", "WARN")
+        for x in [x for x in res["discs"] if not x["ok"]]:
+            d = os.path.join(LIB, x["dir"])
+            if not exe or not recovery.has(d):
+                unrepaired.append(x["dir"])
+                continue
+            stage("library", f"Repairing {x['dir']} from its recovery files")
+            rr = recovery.repair(d, exe)
+            log_session(f"RECOVERY REPAIR {x['dir']}: {rr['note']}")
+            (repaired if rr["state"] in ("repaired", "ok") else unrepaired).append(x["dir"])
+        if repaired:
+            res = fixity.check(roots, progress=lambda m: stage("library", m), quick=a.quick)
+    res = fixity.save(LIB, res)
+    c = res["counts"]
+    txt = (f"{res['checked']} disc folder(s) checked: " + ("every file unchanged" if not res["damaged"] else
+           f"{res['damaged']} damaged ({c['changed']} changed, {c['size']} different size, {c['missing']} missing): see LIBRARY_HEALTH.md"))
+    if repaired:
+        txt += f"; repaired from recovery files: {', '.join(repaired)}"
+    log_session("HEALTH " + txt)
+    applog(txt, "WARN" if res["damaged"] else "INFO")
+    stage("library", txt)
+    print("RESULT", json.dumps({"summary": txt, "damaged": res["damaged"], "checked": res["checked"],
+                                "repaired": repaired, "not_repaired": unrepaired}), flush=True)
+
+
+def cmd_recovery(a):
+    """Make recovery files for discs saved before 0.10 (or again, after a change): one disc, or --all discs that
+    have none yet."""
+    import recovery
+    if a.all:
+        dirs = sorted(os.path.dirname(m) for root in (ROOT, FIXED_ROOT, PATCHED_ROOT) if os.path.isdir(root)
+                      for m in __import__("fixity").manifests(root))
+        dirs = [d for d in dirs if not recovery.has(d)]
+    else:
+        if not a.package or not a.disc:
+            print("ERROR give --package and --disc, or --all")
+            sys.exit(2)
+        dirs = [os.path.join(ROOT, norm(a.package), f"Disc_{a.disc:02d}")]
+    made = 0
+    for d in dirs:
+        man = sorted(f for f in os.listdir(d) if f.endswith(".hashes.txt")) if os.path.isdir(d) else []
+        if not man:
+            print(f"skipped {d}: no checksum list")
+            continue
+        base = man[0][:-len(".hashes.txt")]
+        rv = make_recovery(d, base)
+        made += bool(rv and rv.get("made"))
+        print(f"{os.path.relpath(d, LIB)}: {rv['note'] if rv else 'recovery files are turned off in Settings'}", flush=True)
+    txt = f"recovery files made for {made} of {len(dirs)} disc folder(s)"
+    stage("library", txt)
+    print("RESULT", json.dumps({"summary": txt, "made": made, "folders": len(dirs)}), flush=True)
+
+
+def cmd_musiccheck(a):
+    """Check the music tracks of a saved disc against AccurateRip and the CUETools database. The saved files are
+    not changed (they are the original); the result says at which read offset they would match."""
+    pkg = norm(a.package)
+    nn = f"{a.disc:02d}"
+    base = f"{pkg}_Disc_{nn}"
+    ddir = os.path.join(ROOT, pkg, f"Disc_{nn}")
+    r = None
+    for name in ("read_result.json", "standard_read.json"):
+        try:
+            r = json.load(open(os.path.join(ddir, name), encoding="utf-8"))
+            break
+        except (OSError, ValueError):
+            continue
+    if not r or not r.get("toc"):
+        print("ERROR this disc has no saved track list (read it with version 0.6 or later)")
+        sys.exit(6)
+    mc = music_check(ddir, base, r, align=False)
+    if not mc:
+        print("ERROR this disc has no music tracks to check")
+        sys.exit(6)
+    log_session(f"MUSIC CHECK {pkg} disc {nn}: {mc['summary']}")
+    stage(base, mc["summary"])
+    print("RESULT", json.dumps(mc), flush=True)
+
+
 def cmd_standard(a):
     """Image with standard reads (ISO + WAV tracks + CUE) for drives that cannot do raw reads."""
     pkg = norm(a.package)
@@ -904,30 +1200,71 @@ def cmd_standard(a):
             return None
         return c[0], redump.load()[0][c[0]]
     cooked.MAP_FILE = os.path.join(LIB, ".readmap.json")
-    r = cooked.image(DRIVE, ddir, base, progress=lambda m: stage(base, m), passes=2, find_game=find_game)
+    try:
+        r = cooked.image(DRIVE, ddir, base, progress=lambda m: stage(base, m), passes=2, find_game=find_game)
+    except Exception as e:
+        import traceback
+        applog(f"{base}: standard read failed: {e!r}\n{traceback.format_exc()}", "ERROR")
+        msg = str(e) if isinstance(e, cooked.UnsupportedDisc) else f"standard read failed: {e}"
+        log_session(f"FAILED standard-read imaging {pkg} disc {nn}: {msg}")
+        stage(base, f"Stopped: {msg}")
+        print(f"ERROR {msg}", flush=True)
+        sys.exit(6)
+    mc = music_check(ddir, base, r, align=True)
+    write_disc_meta_cue(ddir, base, disc_meta(r))
     stage(base, "Hashing and checking the image")
     hs = write_hash_manifest(ddir, base, r["files"], a.title)
     iso = r.get("iso")
+    import iso9660
+    bad = sorted({b for t in r["tracks"] if t["kind"] == "data" for b in t.get("bad_lbas", [])}
+                 | {b for t in r["tracks"] if t["kind"] == "data" for b in t.get("differ_lbas", [])})
+    imp = {"files": [], "outside": 0}
+    if bad and iso:
+        try:
+            imp = iso9660.impact(iso, bad)
+        except Exception as e:                   # noqa: BLE001  the verdict then says nothing about files
+            imp = {"files": [], "outside": len(bad), "error": str(e)}
+    r["impact"] = imp
+    r["nested"], r["nested_notes"] = nested_check(base, iso, bad)
+    stage(base, "Mount test: comparing the ISO's files with the disc")
     mt = mount_test(iso) if iso else {"ok": True, "summary": "no data track"}
+    mt_ok = mt["ok"] or "could not run" in mt["summary"]
     per = r.get("redump_tracks") or []
     exact = bool(per) and all(per)
-    clean = r["verified"] and mt["ok"]
+    clean = r["verified"] and mt_ok
+    data_ok = all(not t["bad_count"] and t["passes_agree"] for t in r["tracks"] if t["kind"] == "data")
+    if not (clean or exact) and mc and mc.get("all_matched") and data_ok and mt_ok:
+        clean = True                             # music proven bit-exact by AccurateRip/CTDB, data read twice the same
     status = "VERIFIED" if (clean or exact) else "COMPLETED_WITH_ERRORS"
     ntr = len([t for t in r["toc"] if t["n"] != 0xAA])
-    notes = ["drive cannot do raw/scrambled reads: imaged with standard reads; raw Mode 1 sectors rebuilt "
+    verdict = ""
+    if bad and iso and "error" not in imp:
+        verdict = _verdict({"bad_sectors": len(bad), "tracks": r["tracks"]}, imp)
+        r["verdict"] = verdict
+    rec = sum(t.get("recovered", 0) for t in r["tracks"])
+    notes = ([verdict] if verdict else []) + r["nested_notes"] + ([f"{rec} sector(s) unreadable in one pass were read in another and kept"] if rec else []) + ["drive cannot do raw/scrambled reads: imaged with standard reads; raw Mode 1 sectors rebuilt "
              "(sync/header/EDC/ECC) and audio read as one stream",
-             "; ".join(f"{'data' if t['n'] == 1 else 'audio'}: " + ("first read proven exact by redump.org (second pass skipped)" if t.get("proven_by_redump")
-                       else f"read {t.get('passes_read', 2)}x, " + ("passes identical" if t["passes_agree"] else "passes DIFFER")) for t in r["tracks"]),
+             "; ".join(f"{t['n'] if isinstance(t['n'], str) else 'data track %02d' % t['n']}: " + ("first read proven exact by redump.org (second pass skipped)" if t.get("proven_by_redump")
+                       else f"read {t.get('passes_read', 2)}x, " + ("passes identical" if t["passes_agree"] else f"passes DIFFER in {t.get('differ_count', '?')} sector(s)")) for t in r["tracks"]),
              mt["summary"]]
     if r.get("redump_game"):
         notes.append(f"redump.org '{r['redump_game']}': {sum(per)}/{len(per)} tracks match exactly"
                      + (f" (drive read offset {r.get('read_offset_samples', 0):+d} samples)" if ntr > 1 else ""))
     else:
         notes.append("not in the redump.org database (no exact-copy proof possible; two-pass check only)")
+    if mc:
+        notes.append(mc["summary"])
     if r["bad_sectors"]:
         notes.append(f"{r['bad_sectors']} unreadable sector(s) zero-filled")
+    notes += r.get("notes", [])
     if a.notes:
         notes.append(a.notes)
+    ps = protection_scan(ddir, base, iso, r)
+    if ps:
+        notes.append(ps["note"])
+    rv = make_recovery(ddir, base, r)
+    if rv:
+        notes.append(rv["note"])
     with open(os.path.join(ddir, "standard_read.json"), "w", encoding="utf-8") as fo:
         json.dump({k: v for k, v in r.items() if k != "files"}, fo, indent=1)
     try:
@@ -937,7 +1274,7 @@ def cmd_standard(a):
     row = {k: "" for k in FIELDS}
     row.update({"software_package": pkg, "title": a.title, "disc_number": a.disc, "disc_kind": a.kind,
                 "volume_label": vi["label"], "volume_serial": vi["serial"], "drive_letter": DRIVE,
-                "image_filename": os.path.basename(r["files"][0]), "image_format": "BIN/CUE (rebuilt) + ISO",
+                "image_filename": os.path.basename(r["files"][0]), "image_format": "BIN/CUE (rebuilt)" + (" + ISO" if iso else ""),
                 "image_size_bytes": sum(os.path.getsize(f) for f in r["files"]),
                 "sha256": hs[os.path.basename(iso)]["sha256"] if iso else "", "imaging_date": now(),
                 "verification_status": status, "read_errors": r["bad_sectors"], "retry_limit": cooked.TRIES,
@@ -991,6 +1328,7 @@ def cmd_refine(a):
     except OSError:
         pass
     deepread.LOG = os.path.join(ddir, "read_log.jsonl")
+    old_nn = set(res.get("nested_notes") or [])
     try:
         r, got = deepread.refine(DRIVE, ddir, base, res, progress=lambda m: stage(base, m), find_games=find_games,
                                  plan=a.plan, budget_min=a.budget)
@@ -1007,6 +1345,7 @@ def cmd_refine(a):
         imp = iso9660.impact(files[1], bad) if bad else {"files": [], "outside": 0}
     except Exception as e:
         imp = {"files": [], "outside": len(bad), "error": str(e)}
+    r["nested"], r["nested_notes"] = nested_check(base, iso, bad)
     mt = mount_test(iso) if os.path.exists(iso) else {"ok": True, "summary": "no data track"}
     r["mount_test"] = mt["summary"]
     mt_ok = mt["ok"] or "could not run" in mt["summary"]
@@ -1025,6 +1364,7 @@ def cmd_refine(a):
         write_submission(ddir, base, old.get("title") or pkg, r, hs, status, vi)
     except Exception as e:
         applog(f"{base}: submission file not written ({e})", "WARN")
+    make_recovery(ddir, base, r)
     write_read_report(ddir, base, old.get("title") or pkg, r, imp, status, verdict)
     if old:
         per = r.get("redump_tracks") or []
@@ -1036,7 +1376,10 @@ def cmd_refine(a):
                     "sha256": hs[os.path.basename(iso)]["sha256"] if os.path.exists(iso) else old.get("sha256", ""),
                     "redump": (f"{r['redump_game']}: {sum(per)}/{len(per)} tracks" if r.get("redump_game") else old.get("redump", "")),
                     "notes": "; ".join([verdict, f"second try: {len(got)} of {len(todo)} damaged sector(s) came back"]
-                                       + [x for x in str(old.get("notes", "")).split("; ")[1:] if x][:6]),
+                                       + r.get("nested_notes", [])
+                                       + [x for x in str(old.get("notes", "")).split("; ")[1:]
+                                          if x and not x.startswith("second try:") and x not in old_nn
+                                          and x not in r.get("nested_notes", [])][:6]),
                     "impact": ("none" if not bad else f"{len(real)} file(s)" if real else "outside files")})
         append_inventory(row)
         update_pkg_md(pkg, old.get("title") or pkg)
@@ -1053,6 +1396,24 @@ def _protected_verdict(p):
             f"{p['unreadable'] + p['not_read']:,} sector(s) in its protection area are unreadable on purpose and are "
             "kept as blanks, so this copy will not match redump.org bit for bit. Installing from the image works; "
             "the game's own disc check may still ask for the original disc.")
+
+
+def nested_check(base, iso, bad):
+    """Disc images stored on the disc (a burned CD holding GAME.ISO): which of their files the damage hits, and
+    whether they are exact copies of a redump.org disc. Returns (items, sentences)."""
+    import nested
+    if not iso or not os.path.exists(iso):
+        return [], []
+
+    def fg(sizes):
+        g = redump.load()[0]
+        return [(c, g[c]) for c in redump.candidates(sizes)]
+    try:
+        items = nested.check(iso, bad, fg, progress=lambda m: stage(base, m))
+    except Exception as e:                       # noqa: BLE001  an odd image on the disc must not lose the read
+        applog(f"{base}: disc images on the disc not checked ({e!r})", "WARN")
+        return [], []
+    return items, nested.notes(items)
 
 
 def _verdict(r, imp):
@@ -1133,7 +1494,21 @@ def write_read_report(ddir, base, title, r, imp, status, verdict):
               f"- Proven by redump.org: {'yes' if t.get('proven_by_redump') else 'no'}",
               f"- Unreadable sectors: {t['bad_count']}, still flagged by C2: {t.get('c2_left', 0)}"]
         if "read_offset_samples" in r:
-            L.append(f"- Drive read offset corrected: {r['read_offset_samples']:+d} samples")
+            L.append(f"- Drive read offset corrected: {r['read_offset_samples']:+d} samples"
+                     + (f" (from {r['read_offset_source']})" if r.get("read_offset_source") else ""))
+    if r.get("music_check"):
+        import audioverify
+        L += ["", "## AccurateRip and CUETools database", ""] + audioverify.report_lines(r["music_check"])
+    dm = r.get("disc_meta") or {}
+    if dm.get("mcn") or dm.get("isrc") or dm.get("cd_text") or dm.get("sessions", 1) > 1:
+        L += ["", "## Disc facts", "", f"- Sessions: {dm.get('sessions', 1)}"]
+        if dm.get("mcn"):
+            L.append(f"- Catalog number (barcode): {dm['mcn']}")
+        if dm.get("isrc"):
+            L.append("- ISRC: " + ", ".join(f"track {k}: {v}" for k, v in dm["isrc"].items()))
+        al = (dm.get("cd_text") or {}).get("album") or {}
+        if al:
+            L.append(f"- CD-Text: {al.get('performer', '')} - {al.get('title', '')}".rstrip(" -"))
     L += ["", "## redump.org", ""]
     if r.get("redump_game"):
         per = r.get("redump_tracks", [])
@@ -1143,9 +1518,29 @@ def write_read_report(ddir, base, title, r, imp, status, verdict):
                      "pressing redump.org does not have yet.")
     else:
         L.append("- No redump.org entry has this track layout.")
+    if r.get("nested_notes"):
+        L += ["", "## Disc images on this disc", ""] + [f"- {n}" for n in r["nested_notes"]]
     if r.get("notes"):
         L += ["", "## Notes", ""] + [f"- {n}" for n in r["notes"]]
     L += ["", "Every step is in `read_log.jsonl`."]
+    ps = r.get("protection_scan")
+    if ps:
+        L += ["", "## Copy-protection scan (BinaryObjectScanner)", ""]
+        if not ps.get("scanned"):
+            L.append(f"- Not scanned: {ps.get('note', '')}")
+        else:
+            L.append("- Protection: " + (", ".join(f"**{x}**" for x in ps["protections"]) if ps.get("protections") else "none found"))
+            if ps.get("other"):
+                L.append("- Installers and packers (not protection): " + ", ".join(ps["other"]))
+            hits = [(f, n) for f, n in sorted(ps.get("files", {}).items())][:40]
+            if hits:
+                L += ["", "| File | Found |", "|---|---|"] + [f"| `{f}` | {', '.join(n)} |" for f, n in hits]
+    rv = r.get("recovery")
+    if rv:
+        L += ["", "## Recovery files", "", f"- {rv.get('note', '')}"]
+        if rv.get("made"):
+            L.append("- If the library health check ever finds this disc's files damaged on disk, "
+                     "**Repair from recovery files** rebuilds them (the files must then match their SHA-256 again).")
     open(os.path.join(ddir, "READ_REPORT.md"), "w", encoding="utf-8").write("\n".join(L) + "\n")
 
 
@@ -1185,20 +1580,26 @@ def cmd_deep(a):
         if got < (8 << 20):
             # The drive (or Windows) refused direct reads before any real data came in: use standard reads instead,
             # so a tester's PC with an unusual drive still gets an image.
+            layout = isinstance(e, deepread.LayoutNotSupported)
             applog(f"{base}: falling back to standard reads ({got} bytes from the deep read)", "WARN")
-            stage(base, "This drive refused direct raw reads: switching to standard reads")
+            stage(base, "Deep read does not handle this disc's track layout: switching to standard reads" if layout
+                  else "This drive refused direct raw reads: switching to standard reads")
             for f in os.listdir(ddir):
                 if f.startswith(base):
                     os.remove(os.path.join(ddir, f))
             if os.path.exists(deepread.LOG):
                 os.replace(deepread.LOG, os.path.join(ddir, "deep_read_attempt.jsonl"))
             a.format, a.deep, a.force = "auto", False, False
-            a.notes = ((a.notes + "; ") if a.notes else "") + f"deep read not possible on this drive ({e}); standard reads used"
+            why = (f"deep read does not handle this track layout ({e})" if layout
+                   else f"deep read not possible on this drive ({e})")
+            a.notes = ((a.notes + "; ") if a.notes else "") + why + "; standard reads used"
             return cmd_standard(a)
         log_session(f"FAILED deep read {pkg} disc {nn}: {e}")
         stage(base, f"Stopped: {e}")
         print(f"ERROR {e}", flush=True)
         sys.exit(6)
+    mc = music_check(ddir, base, r, align=True)
+    write_disc_meta_cue(ddir, base, disc_meta(r))
     stage(base, "Hashing and checking the image")
     hs = write_hash_manifest(ddir, base, r["files"], a.title)
     iso = r.get("iso")
@@ -1208,6 +1609,7 @@ def cmd_deep(a):
         imp = iso9660.impact(bin1, bad) if bad else {"files": [], "outside": 0}
     except Exception as e:
         imp = {"files": [], "outside": len(bad), "error": str(e)}
+    r["nested"], r["nested_notes"] = nested_check(base, iso, bad)
     stage(base, "Mount test: comparing the ISO's files with the disc")
     mt = mount_test(iso) if iso else {"ok": True, "summary": "no data track"}
     r["mount_test"] = mt["summary"]
@@ -1219,9 +1621,15 @@ def cmd_deep(a):
         status = "PROTECTED"      # every file proven; only the protection area's made-unreadable sectors are blank
     else:
         status = "COMPLETED_WITH_ERRORS"
+    if (status == "COMPLETED_WITH_ERRORS" and mc and mc.get("all_matched") and mt_ok and not r["tracks"][0]["bad_count"]
+            and r["tracks"][0]["proven"] == r["tracks"][0]["sectors"]):
+        status = "VERIFIED"                      # data proven sector by sector, music proven by AccurateRip/CTDB
     verdict = _verdict(r, imp)
     rec = sum(t.get("recovered", 0) for t in r["tracks"])
-    notes = [verdict, mt["summary"]] + r.get("notes", []) + ([a.notes] if a.notes else [])
+    notes = [verdict] + r["nested_notes"] + [mt["summary"]] + r.get("notes", []) + ([mc["summary"]] if mc else []) + ([a.notes] if a.notes else [])
+    for extra in (protection_scan(ddir, base, iso, r), make_recovery(ddir, base, r)):
+        if extra:
+            notes.append(extra["note"])
     per = r.get("redump_tracks") or []
     with open(os.path.join(ddir, "read_result.json"), "w", encoding="utf-8") as fo:
         json.dump({**{k: v for k, v in r.items() if k != "files"}, "impact": imp, "status": status, "verdict": verdict}, fo, indent=1, default=str)
@@ -1657,6 +2065,11 @@ def finalize(a, pkg, base, ddir, work, stamp, vi, rc, text, t0):
             notes.append(mt["summary"])
             if not mt["ok"] and status == "VERIFIED" and "could not run" not in mt["summary"]:
                 status = "COMPLETED_WITH_ERRORS"
+        if want != "zip":
+            isop = os.path.join(ddir, base + ".iso")
+            for extra in (protection_scan(ddir, base, isop, {}), make_recovery(ddir, base)):
+                if extra:
+                    notes.append(extra["note"])
         if want == "zip" and fmt == "BIN/CUE":
             stage(base, "Packing ZIP and testing every member CRC")
             members = [os.path.join(ddir, f) for f in [base + ".cue"] + bins]
@@ -1811,6 +2224,10 @@ def close_if_complete(pkg, expected):
 def cmd_finish(a):
     pkg = norm(a.package)
     rs = [r for r in rows() if r["software_package"] == pkg]
+    if not rs and not os.path.isdir(os.path.join(ROOT, pkg)):
+        applog(f"finish refused: no game {pkg} in the library", "WARN")
+        print(f"ERROR there is no game named {pkg} in the library (was it renamed or moved?)", flush=True)
+        sys.exit(6)
     nums = sorted({int(r["disc_number"]) for r in rs})
     missing = [n for n in range(1, (a.expected or max(nums or [0])) + 1) if n not in nums]
     title = rs[0]["title"] if rs else a.package
@@ -1819,6 +2236,81 @@ def cmd_finish(a):
     cmd_report(None)
     print(json.dumps({"package": pkg, "discs": nums, "missing": missing,
                       "statuses": [r["verification_status"] for r in rs]}))
+
+
+def _set_read_args(a, n, mode):
+    """Command line that reads disc n of a set with the chosen engine, ejecting it when saved."""
+    base = ["--package", a.package, "--disc", str(n), "--title", a.title, "--kind", a.kind,
+            "--discs", str(a.discs)] + (["--notes", a.notes] if a.notes else [])
+    if mode == "standard":
+        return ["standard"] + base + ["--eject"]
+    if mode == "raw":
+        return ["image"] + base + ["--eject"]
+    return ["deep"] + base + ["--plan", _cfg.get("read_plan", "deep"), "--budget", str(int(_cfg.get("reread_minutes", 90))), "--eject"]
+
+
+def _wait_for_disc(ask=input, timeout=900):
+    """Wait for a disc after the user says it's in. Returns (label, serial), or None to skip/stop."""
+    while True:
+        ans = ask("  Press Enter when the disc is in and the tray is shut (s = skip this disc, q = stop): ").strip().lower()
+        if ans in ("q", "s"):
+            return ans
+        end = time.time() + timeout
+        while time.time() < end:
+            if media_present():
+                vi = volume_info()
+                if vi:
+                    return vi["label"], vi["serial"]
+            st = tray_state()
+            if st == "open":
+                print("  The tray is still open: " + discset.CLOSE_BY_HAND + ".", flush=True)
+                break
+            time.sleep(3)
+        else:
+            print("  No disc found.", flush=True)
+
+
+def cmd_set(a, ask=input, read=None):
+    """Guided multi-disc game on the command line: for each disc still missing, ask for it, read it into the
+    same game (with the station's read engine), eject it, and close the game after the last one."""
+    if not 2 <= a.discs <= 99:
+        sys.exit("A disc set has 2 to 99 discs; for one disc use the normal read.")
+    a.package = norm(a.package)
+    mode = a.mode or _cfg.get("read_mode", "deep")
+    read = read or (lambda args: subprocess.run([sys.executable, "-u", os.path.abspath(__file__)] + args).returncode)
+    skipped = []
+    log_session(f"SET {a.package}: {a.discs} discs, {mode} reads")
+    while True:
+        st = discset.status({"package": a.package, "title": a.title, "expected": a.discs, "skipped": skipped}, rows())
+        if st["over"]:
+            break
+        n = st["next"]
+        print(f"\nDisc {n} of {a.discs} ({a.title}): put it in the tray and {discset.CLOSE_BY_HAND}.", flush=True)
+        got = _wait_for_disc(ask)
+        if got == "q":
+            print(f"Stopped. Discs read so far: {st['done'] or 'none'}. Run the same command again to carry on.")
+            return
+        if got == "s":
+            skipped.append(n)
+            continue
+        bad = discset.check_disc(st, got[0], got[1], rows())
+        if bad:
+            print("  " + bad[1], flush=True)
+            if bad[0] == "again":
+                cmd_eject(None)
+                continue
+            if ask(f"  Read it as disc {n} anyway? (y/N): ").strip().lower() != "y":
+                continue
+        code = read(_set_read_args(a, n, mode))
+        if code:
+            print(f"  Disc {n} did not save (exit {code}). Clean it and put it back in, or press s to skip it.", flush=True)
+    st = discset.status({"package": a.package, "title": a.title, "expected": a.discs, "skipped": skipped}, rows())
+    if st["complete"]:
+        close_if_complete(a.package, a.discs)
+        print(f"\nAll {a.discs} discs of {a.title} are read: the game is closed.")
+    else:
+        cmd_finish(argparse.Namespace(package=a.package, expected=a.discs))
+        print(f"\n{a.title} is closed without disc(s) {st['missing']} (skipped).")
 
 
 def cmd_move(a):
@@ -1991,14 +2483,28 @@ def main():
     mv = sp.add_parser("move", help="rename a game (no --disc) or move a disc into another game")
     mv.add_argument("--package", required=True); mv.add_argument("--to", required=True)
     mv.add_argument("--disc", type=int); mv.add_argument("--to-disc", type=int); mv.add_argument("--title", default="")
+    hc = sp.add_parser("health", help="check every saved file against its checksums (bit rot)")
+    hc.add_argument("--quick", action="store_true", help="compare file sizes only")
+    hc.add_argument("--repair", action="store_true", help="repair damaged discs from their recovery files")
+    rc_ = sp.add_parser("recovery", help="make PAR2 recovery files for a saved disc (or --all that have none)")
+    rc_.add_argument("--package"); rc_.add_argument("--disc", type=int); rc_.add_argument("--all", action="store_true")
+    mc_ = sp.add_parser("musiccheck", help="check a saved disc's music tracks against AccurateRip and CTDB")
+    mc_.add_argument("--package", required=True); mc_.add_argument("--disc", type=int, required=True)
     for p_ in (i, sv, st, dp):
         p_.add_argument("--discs", type=int, default=0, help="how many discs the game has (closes it after the last)")
+    for p_ in (i, sv, st):
+        p_.add_argument("--eject", action="store_true", help="eject the disc when it's done")
+    gs_ = sp.add_parser("set", help="guided multi-disc game: asks for each disc, reads it, ejects it, closes the game")
+    gs_.add_argument("--package", required=True); gs_.add_argument("--title", required=True)
+    gs_.add_argument("--discs", type=int, required=True, help="how many discs the game has")
+    gs_.add_argument("--kind", default="install"); gs_.add_argument("--notes", default="")
+    gs_.add_argument("--mode", choices=["standard", "deep", "raw"], help="read engine (default: the station's setting)")
     sp.add_parser("report"); sp.add_parser("eject"); sp.add_parser("redump-update")
     a = ap.parse_args()
     fn = {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
-     "finish": cmd_finish, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill,
+     "finish": cmd_finish, "set": cmd_set, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill,
      "deep": cmd_deep, "refine": cmd_refine, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
-     "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
+     "musiccheck": cmd_musiccheck, "health": cmd_health, "recovery": cmd_recovery, "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
     code = 0
     if a.c in AWAKE_COMMANDS:
         keep_awake()
@@ -2008,7 +2514,12 @@ def main():
         code = e.code
         if code not in (0, None):
             raise
-    if getattr(a, "discs", 0) and a.discs > 1:
+    if a.c in ("image", "standard", "salvage") and getattr(a, "eject", False):
+        try:
+            cmd_eject(None)
+        except Exception as e:                  # the disc is saved: a stuck tray is not an error
+            applog(f"eject failed: {e!r}", "WARN")
+    if a.c != "set" and getattr(a, "discs", 0) and a.discs > 1:
         try:
             close_if_complete(norm(a.package), a.discs)
         except Exception as e:                  # never let the bookkeeping spoil a finished read
