@@ -49,9 +49,9 @@ class ImageForFormatTests(unittest.TestCase):
         self.touch("Game.mdf")
         self.assertIsNone(mountplay.image_for(self.root, "Game"))
 
-    def test_ignores_orphan_img_when_no_ccd_or_cue(self):
-        self.touch("Game.img")
-        self.assertIsNone(mountplay.image_for(self.root, "Game"))
+    def test_uses_standalone_img_when_no_descriptor_exists(self):
+        img = self.touch("Game.img")
+        self.assertEqual(mountplay.image_for(self.root, "Game"), img)
 
     def test_prefers_descriptor_order_cue_then_ccd_then_mds_then_nrg(self):
         self.touch("Game.img")
