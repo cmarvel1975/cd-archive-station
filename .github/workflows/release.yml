@@ -46,8 +46,7 @@ jobs:
           for t in python3 sudo gh wixl; do
             command -v "$t" >/dev/null || { echo "::error::$t is missing on this runner"; exit 1; }
           done
-          # This self-hosted runner's system Python has no pip module. Install the distro package
-          # explicitly rather than assuming that a pip executable or ensurepip is present.
+          # This self-hosted runner's system Python has no pip module.
           sudo apt-get update
           sudo apt-get install -y python3-pip
           python3 -m pip --version
@@ -71,6 +70,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="${{ steps.v.outputs.version }}"
-          linux=$(ls dist/cd-archive-station_ "$v"_all.deb dist/cd-archive-station-"$v"-1.noarch.rpm 2>/dev/null)
+          linux=$(ls dist/cd-archive-station_"$v"_all.deb dist/cd-archive-station-"$v"-1.noarch.rpm 2>/dev/null || true)
           gh release create "v$v" "dist/CDArchiveStation-$v.msi" "dist/Install-CDArchiveStation-$v.ps1" $linux \
             --target "$GITHUB_SHA" --title "CD Archive Station $v" --notes-file dist/notes.md --latest
