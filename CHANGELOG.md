@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.15.0] - 2026-12-21
+
+### Added
+- **Patches for every game.** Each game in the Library has a Patches section. When a game is added, its official patches are looked up on their own: PCGamingWiki's Patches section (which version, which release, Windows or Linux), soggi.org's archive of official patches (direct downloads, English or international builds) and the Internet Archive. The newest direct download is fetched, virus-checked (VirusTotal by fingerprint, Windows Defender or ClamAV) and kept in `patches\<game>\files`; a file that fails the check is deleted. Sites with their own download page and terms (Patches-Scrolls, PCGamingWiki's file store) open in your browser: download the patch there, then press **+** to add the file. **Install** runs the patch on Windows, or in the game's own Wine prefix on Linux (the setup program is found inside ZIP/7z patches). **Patched copy** builds a separate patched disc image; the original is never changed. The lookup runs again once a month, or when you press the refresh button.
+- **Movies are saved as AV1 by default.** SVT-AV1 makes files about half the size of H.264 (and much smaller than DivX) at the same picture, and AV1 is royalty-free; output is 10-bit, which avoids banding in dark scenes. HEVC (x265) and H.264 stay as choices under **Video format** for older TVs and players. When the FFmpeg on this PC has no encoder for the chosen format (Fedora's ffmpeg-free has no x265 or x264), the next best one is used and the log says so. The NVIDIA encoder is used when the card supports that format (AV1 needs an RTX 40 card). The Movies list shows each movie's format.
+
+### Improved
+- **Repair finds damaged files inside disc images.** A burned CD that holds a disc image (Dungeon Siege's FLT-DS1.ISO, Vampire's VAMPIR~2.ISO) is opened: the damaged game file inside it (OBJECT_1.DSR) is what gets searched for, proven byte for byte and written back at its place on the disc.
+- **Repair uses whole disc images from the Internet Archive.** A disc image inside an archive.org ZIP (redump sets keep "Game (USA).bin" in a ZIP) is fetched on its own, and whole .7z, .rar or image files up to 800 MB (three per item) are opened. Disc images inside downloaded archives and folders are opened too. The read's redump.org names (the data track, the closest entry, images stored on the disc) are searched as well as the title.
+- **Repair starts on its own after a read that leaves files damaged** (also after Read damaged parts again): it searches online, proves, virus-checks and writes the fixed copy, so a damaged disc ends up complete whenever a matching copy exists. It waits for the last disc of a set and doesn't run after Stop. Settings → "Repair damaged files on their own after a read" turns it off.
+
 ## [0.14.0] - 2026-12-21
 
 ### Improved

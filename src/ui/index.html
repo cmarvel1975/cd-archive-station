@@ -264,6 +264,14 @@ td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 .subform{margin-top:12px;padding:12px;border-radius:12px;border:1px dashed var(--line2);display:none}
 .subform.on{display:block}
 .iares{max-height:220px;overflow:auto;margin-top:8px;font-size:13.5px}
+.patchbox{border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-top:14px;background:var(--panel2)}
+.patchbox h3{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.patchrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 0;border-top:1px solid var(--line)}
+.patchrow:first-of-type{border-top:0}
+.patchrow .pn{flex:1;min-width:200px;font-size:14px}
+.patchrow .pn small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
+.patchbusy .spin{display:inline-block;width:12px;height:12px;border:2px solid var(--line2);border-top-color:var(--accent);border-radius:50%;animation:spin 1s linear infinite;vertical-align:-2px;margin-right:6px}
+.patchbusy{min-height:22px;font-size:13px;color:var(--muted);margin-top:6px}
 .iares label{display:flex;gap:8px;align-items:flex-start;padding:5px 4px;border-bottom:1px solid var(--line);cursor:pointer}
 .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
 .tab{padding:7px 13px;border-radius:10px;border:1px solid var(--line2);background:none;cursor:pointer;font-weight:600;font-size:13.5px;color:var(--text2)}
@@ -557,9 +565,11 @@ body:not(.lx) .lx-only{display:none!important}
             <div class="frow"><div><label class="f" for="mv-title">Movie title (detected from disc when available)</label><input class="in" id="mv-title" placeholder="e.g. Christmas 1994" maxlength="80"></div>
               <div><label class="f" for="mv-disc">Disc</label><input class="in" id="mv-disc" type="number" min="1" max="99" placeholder="auto"></div></div>
             <div class="frow"><div><label class="f" for="mv-encoder">Encoding device</label><select class="in" id="mv-encoder">
-              <option value="auto" selected>Automatic · NVIDIA GPU first, CPU fallback</option><option value="gpu">NVIDIA GPU</option><option value="cpu">CPU · x264</option></select></div>
+              <option value="auto" selected>Automatic · NVIDIA GPU first, CPU fallback</option><option value="gpu">NVIDIA GPU</option><option value="cpu">CPU</option></select></div>
               <div><label class="f" for="mv-quality">Quality</label><select class="in" id="mv-quality">
               <option value="best" selected>Best quality</option><option value="high">High quality</option><option value="good">Balanced</option><option value="small">Smaller files</option></select></div></div>
+            <div class="fone"><label class="f" for="mv-codec">Video format</label><select class="in" id="mv-codec">
+              <option value="av1" selected>AV1 · SVT-AV1 · smallest files, best picture for the size (recommended)</option><option value="hevc">HEVC (H.265) · x265 · small files, plays on most TVs</option><option value="h264">H.264 · x264 · biggest files, plays on every device</option></select></div>
             <div class="fone"><label class="f" for="mv-split">Split into smaller MP4 files (optional)</label><select class="in" id="mv-split">
               <option value="0" selected>Off · one continuous movie</option><option value="680">CD-R · about 680 MB per part</option><option value="1024">1 GB per part</option><option value="2048">2 GB per part</option><option value="4300">DVD-sized · about 4.3 GB per part</option></select></div>
             <p class="muted" style="font-size:13px;margin:10px 0 0">One continuous MP4 is the default. Optional splitting creates numbered MP4 parts. Original disc files are always retained unchanged.</p>
@@ -572,7 +582,7 @@ body:not(.lx) .lx-only{display:none!important}
           <div class="card glass"><h2>In the library <span class="sub" id="mv-count"></span></h2><div id="mv-list" class="muted">No movies yet.</div></div>
           <div class="card glass how"><h2 style="color:var(--text)">How it works</h2>
             <ul><li><span>1</span><div>The disc is copied first, exactly as it is, into <b id="mv-root">movies</b> in your library. Scratched spots are read again and, if they still fail, left blank and noted in the log.</div></li>
-            <li><span>2</span><div>Then the selected title-set segments are combined into one <b>MP4</b> (H.264 + AAC) with FFmpeg, the free video tool (downloaded once, about 90 MB, checked against its checksum). Old interlaced camcorder video is smoothed out.</div></li>
+            <li><span>2</span><div>Then the selected title-set segments are combined into one <b>MP4</b> with FFmpeg, the free video tool (downloaded once, about 90 MB, checked against its checksum). The picture is AV1 by default (SVT-AV1: about half the size of H.264 and much smaller than DivX at the same quality); HEVC and H.264 are there for older players. Sound is AAC. Old interlaced camcorder video is smoothed out.</div></li>
             <li><span>3</span><div>Share movies with family on the <b>Sharing</b> page, like games. They can request the finished MP4.</div></li></ul>
             <p style="margin:10px 0 0">Home recordings only: encrypted commercial DVDs are detected and not copied.</p></div>
         </div>
@@ -696,6 +706,7 @@ body:not(.lx) .lx-only{display:none!important}
         <label class="check" style="margin-bottom:14px"><input type="checkbox" id="c-eject"> Eject the disc when the read is finished</label>
         <div class="grid2" style="margin-bottom:14px"><div><label class="f" for="c-updh" title="The app looks for a new version when it opens and then every this many hours while it stays open. It never installs without your click. 0 = only when you press Check for updates">Check for updates every (hours, 0 = off)</label><input class="in" id="c-updh" type="number" min="0" max="168"></div></div>
         <label class="check" style="margin-bottom:14px" title="After a read, BinaryObjectScanner looks through the saved image's programs and names the copy protection (SafeDisc 2.70, SecuROM, StarForce...)"><input type="checkbox" id="c-prot"> Scan the saved image for copy protection</label>
+        <label class="check" style="margin-bottom:14px" title="When a read leaves game files damaged, the app looks for the same files online (Internet Archive, by the game's title and its redump.org name), uses only a copy that equals every byte the disc gave, virus-checks it and writes a fixed copy. The original image is never changed."><input type="checkbox" id="c-autorep"> Repair damaged files on their own after a read</label>
         <label class="check" style="margin-bottom:14px" title="After a read, also save a MAME CHD next to the CUE/BIN: about half the size and opened directly by emulators. It is kept only when unpacking it gives back exactly the same bytes"><input type="checkbox" id="c-chd"> Also save a compact copy (CHD) for emulators</label>
         <div class="grid2" style="margin-bottom:14px"><div><label class="f" for="c-rec" title="PAR2 recovery files saved next to each image: they repair damage to the saved files on disk (bit rot) without a second copy. 0 = off">Recovery files (% of the image, 0 = off)</label><input class="in" id="c-rec" type="number" min="0" max="30"></div></div>
         <button class="btn primary" id="c-save">Save settings</button>
@@ -785,7 +796,7 @@ async function loadMovies() {
   const n = r.movies.reduce((a, p) => a + p.discs.length, 0);
   $('#mv-count').textContent = n ? n + ' disc' + (n > 1 ? 's' : '') : '';
   $('#mv-list').innerHTML = r.movies.length ? r.movies.map(p => p.discs.map(d => `<div class="mvitem${p.art ? ' hasart' : ''}">${p.art ? `<img class="cover" alt="" src="${artUrl('movies', p.package, p.art)}">` : ''}<div style="min-width:0"><b>${esc(p.title)}</b> <span class="muted">disc ${d.disc}</span>
-      <div class="copies" style="margin-top:6px"><span class="cp movie on">MP4 · ${fmtB(d.sizes.movie)}</span>${d.original ? ` <span class="cp original on">original · ${fmtB(d.sizes.original)}</span>` : ''}${d.unreadable ? ` <span class="badge b-warn">${d.unreadable} blank spot(s)</span>` : ''}</div>
+      <div class="copies" style="margin-top:6px"><span class="cp movie on">MP4${d.codec ? ' ' + esc(d.codec) : ''} · ${fmtB(d.sizes.movie)}</span>${d.original ? ` <span class="cp original on">original · ${fmtB(d.sizes.original)}</span>` : ''}${d.unreadable ? ` <span class="badge b-warn">${d.unreadable} blank spot(s)</span>` : ''}</div>
       ${d.movies.map(m => `<div class="muted" style="font-size:13px;margin-top:4px"><a href="#" data-mvplay="${esc(p.package)}|${d.disc}|${esc(m.file)}">▶ ${esc(m.file)}</a>${m.seconds ? ' · ' + fmtDur(m.seconds) : ''}</div>`).join('')}</div>
       <div class="artacts"><button class="iconbtn" data-mvart="${esc(p.package)}" data-title="${esc(p.title)}" title="Cover picture" aria-label="Cover picture"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg></button><button class="iconbtn" data-mvopen="${esc(p.package)}|${d.disc}" title="Open the folder" aria-label="Open the folder"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></div></div>`).join('')).join('') : 'No movies yet.';
   document.querySelectorAll('[data-mvplay]').forEach(a => a.onclick = e => { e.preventDefault(); const [package, disc, file] = a.dataset.mvplay.split('|'); mvOp({op:'play', package, disc, file}).catch(x => toast(x.message)); });
@@ -815,7 +826,7 @@ $('#mv-go').onclick = async () => {
   if (!MV.scan) return;
   const items = [...document.querySelectorAll('#mv-items input:checked')].map(x => x.value);
   if (!items.length) { toast('Tick at least one video.'); return; }
-  try { await mvOp({op:'start', source:MV.scan.source, items, title:$('#mv-title').value, disc:$('#mv-disc').value, quality:$('#mv-quality').value, encoder:$('#mv-encoder').value, split_mb:Number($('#mv-split').value || 0)});
+  try { await mvOp({op:'start', source:MV.scan.source, items, title:$('#mv-title').value, disc:$('#mv-disc').value, quality:$('#mv-quality').value, encoder:$('#mv-encoder').value, codec:$('#mv-codec').value, split_mb:Number($('#mv-split').value || 0)});
     MV.watch = true; $('#mv-setup').style.display = 'none'; }
   catch (e) { toast(e.message); }
 };
@@ -1390,6 +1401,7 @@ async function openPkg(name) {
     </div>
     ${p.state === 'COMPLETE' ? '' : `<div class="verdict" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:10px 0"><span style="flex:1;min-width:220px">Still open: ${discs.length} of ${p.expected || discs.length} disc${(p.expected || discs.length) === 1 ? '' : 's'} read. Close it once every disc is read: only closed games can be shared.</span><button class="btn primary" id="dr-close">Close game</button></div>`}
     <div id="dr-art"></div>
+    <div id="dr-patches" class="patchbox"><h3>Patches</h3><div class="muted" style="font-size:13px">Loading…</div></div>
     ${discs.length ? discs.map(n => discBox(name, n, infos[n], p.discs.find(d => String(+d.disc_number) === n))).join('') : '<p class="muted">No disc yet.</p>'}
     ${COPIES.map(c => (t[c] || []).length ? `<h3 style="margin:24px 0 8px;display:flex;align-items:center;gap:10px"><span class="cp ${c} on">${c}</span><span class="muted" style="font-size:13px;font-weight:400">${COPY_TXT[c]}</span>
       <button class="iconbtn" data-open="1" data-pkg="${esc(name)}" data-root="${c}" data-rel="" title="${FM}" aria-label="${FM}" style="margin-left:auto"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></h3>
@@ -1399,6 +1411,38 @@ async function openPkg(name) {
     try { await api('/api/run', {action:'finish', package:name, title:p.title, expected:String(p.expected || '')}); toast('Closing ' + p.title); setTimeout(async () => { await loadLibrary(); openPkg(name); }, 2500); } catch (e) { toast(e.message); }
   };
   artPanel($('#dr-art'), 'games', name, p.title, p.art);
+  patchPanel(name, discs[0] || '1');
+}
+let PATCH_TIMER = null;
+async function patchOp(body) { return (await api('/api/patches', body)).result; }
+async function patchPanel(pkg, disc) {
+  const el = document.getElementById('dr-patches'); if (!el || !DR || DR.name !== pkg) return;
+  let st; try { st = await patchOp({op:'list', package:pkg}); } catch (e) { el.querySelector('div').textContent = e.message; return; }
+  const ico = d => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const files = st.files || [], links = (st.found || []).filter(f => !files.some(x => x.url && x.url === f.url));
+  const sep = (st.dir || '').includes('\\') ? '\\' : '/';
+  el.innerHTML = `<h3>Patches <span class="muted" style="font-size:13px;font-weight:400">${st.looked_up ? 'looked up ' + esc(st.looked_up.slice(0, 10)) : 'not looked up yet'}</span>
+      <button class="iconbtn" style="margin-left:auto" data-pop="lookup" title="Look for patches online again" aria-label="Look for patches online again" ${st.busy ? 'disabled' : ''}>${ico('<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>')}</button>
+      <button class="iconbtn" data-pop="add" title="Add a patch file you downloaded" aria-label="Add a patch file you downloaded">${ico('<path d="M12 5v14M5 12h14"/>')}</button>
+      <button class="iconbtn" data-pop="open" title="Open the patch folder" aria-label="Open the patch folder">${ico('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>')}</button></h3>
+    <div class="patchbusy">${st.busy ? `<span class="spin"></span> ${esc(st.busy.message || 'Working…')}` : (files.length ? `${files.length} patch file${files.length === 1 ? '' : 's'} in the library, each virus-checked.` : 'No patch file in the library yet.')}</div>
+    ${files.map(f => `<div class="patchrow"><div class="pn"><b>${esc(f.name || f.file)}</b>${f.version ? ` <span class="badge b-ok">v${esc(f.version)}</span>` : ''}
+        <small>${esc(f.file)} · ${fmtB(f.size)} · ${esc(f.source || '')} · virus check: ${esc(f.virus_check || '')}${(f.installed || []).length ? ` · installed ${esc(f.installed[f.installed.length - 1].when.slice(0, 10))}` : ''}</small></div>
+        <button class="btn" data-pinst="${esc(f.id)}" title="${st.linux ? 'Runs the patch in the game\'s Wine prefix' : 'Runs the patch; point it at the installed game'}">Install</button>
+        <button class="btn" data-ppatch="${esc(f.file)}" title="A separate patched disc image (patched folder); the original stays as it is">Patched copy</button>
+        <button class="iconbtn" data-prm="${esc(f.id)}" title="Remove this patch file" aria-label="Remove this patch file">${ico('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>')}</button></div>`).join('')}
+    ${links.length ? `<div class="muted" style="font-size:13px;margin-top:10px">Found online${links.some(f => f.kind === 'page') ? ' (pages that need their own download click: download it, then press + to add the file)' : ''}:</div>
+      ${links.map(f => `<div class="patchrow"><div class="pn">${esc(f.name)}${f.version ? ` <span class="badge">v${esc(f.version)}</span>` : ''}${f.system && f.system !== 'windows' ? ` <span class="badge">${esc(f.system)}</span>` : ''}
+        <small>${esc(f.source)}${f.note ? ' · ' + esc(f.note) : ''}${f.refused ? ' · <b>not used: ' + esc(f.refused) + '</b>' : ''}</small></div>
+        <button class="btn" data-purl="${esc(f.url)}">Open page</button></div>`).join('')}` : (st.looked_up && !files.length ? '<div class="muted" style="font-size:13px;margin-top:8px">No patch was found online for this title. If the game has one, download it and press + to add it.</div>' : '')}`;
+  el.querySelectorAll('[data-pop]').forEach(b => b.onclick = async () => {
+    try { const r = await patchOp({op:b.dataset.pop, package:pkg}); if (b.dataset.pop !== 'open') { if (!(r && r.cancelled)) toast(typeof r === 'string' ? r : 'Done'); patchPanel(pkg, disc); } } catch (e) { toast(e.message); } });
+  el.querySelectorAll('[data-pinst]').forEach(b => b.onclick = async () => { try { toast(await patchOp({op:'install', package:pkg, id:b.dataset.pinst}) || 'Started'); patchPanel(pkg, disc); } catch (e) { toast(e.message); } });
+  el.querySelectorAll('[data-prm]').forEach(b => b.onclick = async () => { if (!confirm('Remove this patch file from the library?')) return; try { await patchOp({op:'remove', package:pkg, id:b.dataset.prm}); patchPanel(pkg, disc); } catch (e) { toast(e.message); } });
+  el.querySelectorAll('[data-purl]').forEach(b => b.onclick = async () => { try { await patchOp({op:'url', package:pkg, url:b.dataset.purl}); } catch (e) { toast(e.message); } });
+  el.querySelectorAll('[data-ppatch]').forEach(b => b.onclick = () => doAction('patch', pkg, disc, {patch: st.dir + sep + b.dataset.ppatch}));
+  clearTimeout(PATCH_TIMER);
+  if (st.busy) PATCH_TIMER = setTimeout(() => patchPanel(pkg, disc), 1500);
 }
 function discBox(pkg, n, info, row) {
   const cs = Object.keys(info.copies || {}); const st = row ? row.verification_status : info.status;
@@ -1856,7 +1900,7 @@ $('#scrim').onclick = closeDrawer; addEventListener('keydown', e => { if (e.key 
 /* settings */
 function fillSettings() {
   if (!S) return; const c = S.config;
-  $('#c-lib').value = c.library_root; $('#c-mode').value = c.read_mode; $('#c-plan').value = c.read_plan; $('#c-min').value = c.reread_minutes; $('#c-eject').checked = !!c.eject_after; $('#c-prot').checked = c.protection_scan !== false; $('#c-chd').checked = !!c.chd_copy; $('#c-rec').value = c.recovery_percent ?? 5; $('#c-updh').value = c.update_check_hours ?? 6;
+  $('#c-lib').value = c.library_root; $('#c-mode').value = c.read_mode; $('#c-plan').value = c.read_plan; $('#c-min').value = c.reread_minutes; $('#c-eject').checked = !!c.eject_after; $('#c-prot').checked = c.protection_scan !== false; $('#c-autorep').checked = c.auto_repair !== false; $('#c-chd').checked = !!c.chd_copy; $('#c-rec').value = c.recovery_percent ?? 5; $('#c-updh').value = c.update_check_hours ?? 6;
   const ds = new Set([...(S.drive.drives || []), c.drive]);
   const virt = new Set(S.drive.virtual || []);
   $('#c-drive').innerHTML = [...ds].map(d => `<option value="${esc(d)}" ${d === c.drive ? 'selected' : ''}>${esc(d)}${virt.has(d) ? ' (virtual drive, for mounted images)' : ''}</option>`).join('');
@@ -1940,7 +1984,7 @@ function renderUpdate(u) {
   if (u.stage === 'installing' && !updClosing) { updClosing = true; toast(u.message); setTimeout(() => window.close(), 3500); }
   if (u.stage === 'error') $('#u-install').style.display = '';
 }
-$('#c-save').onclick = async () => { try { await api('/api/config', {library_root:$('#c-lib').value, drive:$('#c-drive').value, read_mode:$('#c-mode').value, read_plan:$('#c-plan').value, reread_minutes:$('#c-min').value, eject_after:$('#c-eject').checked, protection_scan:$('#c-prot').checked, chd_copy:$('#c-chd').checked, recovery_percent:$('#c-rec').value, update_check_hours:$('#c-updh').value}); toast('Settings saved'); } catch (e) { toast(e.message); } };
+$('#c-save').onclick = async () => { try { await api('/api/config', {library_root:$('#c-lib').value, drive:$('#c-drive').value, read_mode:$('#c-mode').value, read_plan:$('#c-plan').value, reread_minutes:$('#c-min').value, eject_after:$('#c-eject').checked, protection_scan:$('#c-prot').checked, auto_repair:$('#c-autorep').checked, chd_copy:$('#c-chd').checked, recovery_percent:$('#c-rec').value, update_check_hours:$('#c-updh').value}); toast('Settings saved'); } catch (e) { toast(e.message); } };
 
 fit(); poll();
 if (location.hash) { const b = document.querySelector(`.nav[data-view="${location.hash.slice(1)}"]`); if (b) setTimeout(() => b.click(), 300); }

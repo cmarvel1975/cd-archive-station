@@ -291,14 +291,71 @@ def cdxa_to_mpeg(src, dst):
 # ---------------------------------------------------------------- encoding
 QUALITY = {"best": ("16", "slow"), "high": ("18", "slow"), "good": ("21", "medium"), "small": ("24", "medium")}
 NVENC_CQ = {"best": "19", "high": "21", "good": "23", "small": "25"}
+# SVT-AV1 CRF (0-63) and preset (lower = slower, better): CRF 24 keeps DVD grain and edges; preset 6 is the
+# usual quality/speed balance and runs faster than real time on a 4-core PC at DVD size.
+AV1_QUALITY = {"best": ("24", "6"), "high": ("27", "6"), "good": ("30", "7"), "small": ("35", "8")}
+X265_QUALITY = {"best": ("18", "slow"), "high": ("20", "slow"), "good": ("23", "medium"), "small": ("26", "medium")}
+NVENC_AV1_CQ = {"best": "26", "high": "29", "good": "32", "small": "36"}
+# Video codecs, best first: AV1 is about half the size of H.264 (DivX-era MPEG-4 is bigger still) at the same
+# picture, and royalty-free; HEVC is close to AV1 and plays on older TVs; H.264 plays everywhere.
+CODECS = {
+    "av1": {"cpu": "libsvtav1", "gpu": "av1_nvenc", "name": "SVT-AV1", "label": "AV1"},
+    "hevc": {"cpu": "libx265", "gpu": "hevc_nvenc", "name": "x265", "label": "HEVC (H.265)"},
+    "h264": {"cpu": "libx264", "gpu": "h264_nvenc", "name": "x264", "label": "H.264"},
+}
+CODEC_ORDER = ("av1", "hevc", "h264")
+PIX_FMT = {"av1": "yuv420p10le", "hevc": "yuv420p", "h264": "yuv420p"}   # 10-bit AV1 avoids banding, costs nothing
 
 
-def _encoder_args(mode, quality):
+def _encoder_args(mode, quality, codec="h264"):
+    codec = codec if codec in CODECS else "h264"
     if mode == "gpu":
-        return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq:v",
-                NVENC_CQ.get(quality, NVENC_CQ["best"]), "-b:v", "0"]
+        cq = (NVENC_AV1_CQ if codec == "av1" else NVENC_CQ).get(quality, NVENC_CQ["best"])
+        a = ["-c:v", CODECS[codec]["gpu"], "-preset", "p5", "-rc", "vbr", "-cq:v", cq, "-b:v", "0"]
+        return a + (["-tag:v", "hvc1"] if codec == "hevc" else [])
+    if codec == "av1":
+        crf, preset = AV1_QUALITY.get(quality, AV1_QUALITY["best"])
+        return ["-c:v", "libsvtav1", "-crf", crf, "-preset", preset, "-g", "240"]
+    if codec == "hevc":
+        crf, preset = X265_QUALITY.get(quality, X265_QUALITY["best"])
+        return ["-c:v", "libx265", "-crf", crf, "-preset", preset, "-tag:v", "hvc1",
+                "-x265-params", "log-level=error"]
     crf, preset = QUALITY.get(quality, QUALITY["best"])
     return ["-c:v", "libx264", "-crf", crf, "-preset", preset]
+
+
+_ENCODERS = {}
+
+
+def encoders(ff):
+    """The video encoders this FFmpeg build has, from `ffmpeg -encoders` (cached per run; empty when unknown)."""
+    if ff in _ENCODERS:
+        return _ENCODERS[ff]
+    names = set()
+    try:
+        r = subprocess.run([ff, "-hide_banner", "-encoders"], capture_output=True, text=True, errors="replace",
+                           timeout=30, creationflags=NO_WINDOW)
+        for line in (r.stdout or "").splitlines():
+            m = re.match(r"\s*V\S*\s+(\S+)", line)
+            if m:
+                names.add(m.group(1))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    _ENCODERS[ff] = names
+    return names
+
+
+def pick_codec(codec, available):
+    """(codec, why): the chosen codec when this FFmpeg can encode it, else the best one it can (why says so).
+    Unknown names (an old "divx" setting) mean AV1. With an unknown encoder list the choice is kept."""
+    codec = codec if codec in CODECS else "av1"
+    if not available or CODECS[codec]["cpu"] in available:
+        return codec, ""
+    for other in CODEC_ORDER:
+        if other != codec and CODECS[other]["cpu"] in available:
+            return other, (f"This FFmpeg has no {CODECS[codec]['name']} encoder, so the movie is made with "
+                           f"{CODECS[other]['name']} ({CODECS[other]['label']}) instead.")
+    return codec, ""
 
 
 def _split_mp4(ff, out, target_mb, log=print):
@@ -358,15 +415,18 @@ def _split_mp4(ff, out, target_mb, log=print):
 _NVENC = {}
 
 
-def nvenc_ready(ff):
+def nvenc_ready(ff, codec="h264"):
     """(True, "") when this PC can really encode with NVIDIA NVENC: a one-second test encode, because
     the encoder is listed in every FFmpeg build even when there is no NVIDIA card or the driver is too
-    old for it (a GTX 10-series on its last driver, 58x, can't run FFmpeg 9's NVENC). Cached per run."""
-    if ff in _NVENC:
-        return _NVENC[ff]
+    old for it (a GTX 10-series on its last driver, 58x, can't run FFmpeg 9's NVENC). AV1 needs an RTX 40
+    or newer and HEVC a GTX 900 or newer, so each codec is tested on its own. Cached per run."""
+    codec = codec if codec in CODECS else "h264"
+    key = (ff, codec)
+    if key in _NVENC:
+        return _NVENC[key]
     try:
         r = subprocess.run([ff, "-hide_banner", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=320x240:duration=1",
-                            "-c:v", "h264_nvenc", "-f", "null", "-"], capture_output=True, text=True,
+                            "-c:v", CODECS[codec]["gpu"], "-f", "null", "-"], capture_output=True, text=True,
                            errors="replace", timeout=60, creationflags=NO_WINDOW)
         err = r.stderr or ""
         if r.returncode == 0:
@@ -375,26 +435,31 @@ def nvenc_ready(ff):
             m = re.search(r"minimum required Nvidia driver for nvenc is ([\d.]+)", err)
             res = (False, "The NVIDIA driver is too old for GPU encoding" + (f" (needs {m.group(1)} or newer)." if m else "."))
         else:
-            res = (False, "No NVIDIA GPU encoder is available on this PC.")
+            res = (False, f"No NVIDIA GPU encoder for {CODECS[codec]['label']} is available on this PC.")
     except (OSError, subprocess.SubprocessError):
         res = (False, "The NVIDIA GPU encoder could not be checked.")
-    _NVENC[ff] = res
+    _NVENC[key] = res
     return res
 
 
 def encode(ff, inputs, out, quality="best", progress=None, log=print, duration=None,
-           encoder="auto", split_mb=0):
-    """Encode one continuous H.264/AAC MP4; Automatic prefers NVENC and falls back to x264."""
+           encoder="auto", split_mb=0, codec="av1"):
+    """Encode one continuous MP4 (AV1, HEVC or H.264 video + AAC audio). Automatic prefers the NVIDIA encoder
+    for the codec and falls back to the CPU encoder; a codec this FFmpeg lacks falls back to the next best."""
     src = inputs[0] if len(inputs) == 1 else "concat:" + "|".join(inputs)
+    codec, why = pick_codec(codec, encoders(ff))
+    if why:
+        log(why)
+    cpu_name = CODECS[codec]["name"]
     modes = ["cpu"]
     if encoder in ("auto", "gpu"):
-        ok, why = nvenc_ready(ff)
+        ok, why = nvenc_ready(ff, codec)
         if ok:
             modes = ["gpu", "cpu"] if encoder == "auto" else ["gpu"]
         elif encoder == "gpu":
             raise RuntimeError(why + " Choose Automatic or CPU.")
         else:
-            log(why + " Using the CPU (x264).")
+            log(why + f" Using the CPU ({cpu_name}).")
     import threading
     temp = out + ".part.mp4"
     last_error = "unknown FFmpeg error"
@@ -406,8 +471,8 @@ def encode(ff, inputs, out, quality="best", progress=None, log=print, duration=N
         cmd = [ff, "-hide_banner", "-nostdin", "-y", "-fflags", "+genpts+discardcorrupt",
                "-err_detect", "ignore_err", "-i", src, "-map", "0:v:0", "-map", "0:a?",
                "-sn", "-dn", "-vf", "bwdif=mode=send_frame:deint=interlaced"]
-        cmd += _encoder_args(mode, quality)
-        cmd += ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+        cmd += _encoder_args(mode, quality, codec)
+        cmd += ["-pix_fmt", PIX_FMT[codec] if mode == "cpu" else "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
                 "-progress", "pipe:1", "-nostats", "-loglevel", "error", temp]
         process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                    errors="replace", creationflags=NO_WINDOW)
@@ -424,7 +489,7 @@ def encode(ff, inputs, out, quality="best", progress=None, log=print, duration=N
             log("ffmpeg: " + line)
         if code == 0 and _size(temp) >= 1024:
             os.replace(temp, out)
-            log("encoded with " + ("NVIDIA NVENC" if mode == "gpu" else "CPU x264"))
+            log(f"encoded {CODECS[codec]['label']} with " + ("NVIDIA NVENC" if mode == "gpu" else f"the CPU ({cpu_name})"))
             break
         last_error = errors[-1] if errors else f"exit {code}"
         try:
@@ -432,7 +497,7 @@ def encode(ff, inputs, out, quality="best", progress=None, log=print, duration=N
         except OSError:
             pass
         if mode == "gpu" and "cpu" in modes:
-            log("NVIDIA encoding failed; retrying with CPU x264.")
+            log(f"NVIDIA encoding failed; retrying with the CPU ({cpu_name}).")
             continue
         raise RuntimeError("FFmpeg could not encode this video: " + last_error)
     else:
@@ -459,7 +524,7 @@ def next_disc(movies_root, package):
 
 
 def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=True, quality="best",
-           log=print, status=print, app_version="", encoder="auto", split_mb=0):
+           log=print, status=print, app_version="", encoder="auto", split_mb=0, codec="av1"):
     """Copy and encode, always retaining originals. keep_original remains for API compatibility only.
 
     status(text, fraction 0..1) drives the progress bar. Returns the movie.json dict.
@@ -536,9 +601,10 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         source_duration = probe(ins[0] if len(ins) == 1 else "concat:" + "|".join(ins))
         L(f"encoding {len(items)} selected title set(s) as one continuous MP4" +
           (f" ({source_duration // 60} min)" if source_duration else ""))
+        made = pick_codec(codec, encoders(ff))[0]
         parts = encode(ff, ins, out, quality,
                        lambda x: status(f"Encoding movie: {int(x * 100)}%", 0.45 + 0.5 * x),
-                       L, source_duration, encoder=encoder, split_mb=split_mb)
+                       L, source_duration, encoder=encoder, split_mb=split_mb, codec=codec)
         for part in parts:
             outs.append({"file": os.path.basename(part), "source": ", ".join(i["name"] for i in items),
                          "seconds": probe(part), "bytes": _size(part)})
@@ -562,7 +628,7 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
                 "original_kept": True, "unreadable_sectors": bad,
                 "integrity_status": "COMPLETED_WITH_READ_ERRORS" if bad else "COPIED_UNVERIFIED",
                 "recovery_log": "recovery.jsonl", "quality": quality,
-                "encoder": encoder, "split_mb": int(split_mb or 0),
+                "encoder": encoder, "codec": made, "split_mb": int(split_mb or 0),
                 "created": datetime.datetime.now().isoformat(timespec="seconds"), "app_version": app_version}
         with open(os.path.join(dest, "movie.json"), "w", encoding="utf-8") as f:
             json.dump(meta, f, indent=1)

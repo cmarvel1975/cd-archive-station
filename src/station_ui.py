@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.14.0"
+APP_VERSION = "0.15.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -378,6 +378,25 @@ def done_message(action, code, stopped, meta):
     return f"{what} stopped with an error", (f"{game}: " if game else "") + "open CD Archive Station to see what happened."
 
 
+def auto_repair_plan(action, code, stopped, meta, r, c):
+    """The repair command to start on its own after a read (image or "Read damaged parts again") that left real
+    files damaged, or None. Not mid-set (the next disc goes in first), not after Stop or an error, and not
+    when only run-out or non-file sectors are unproven. cfg auto_repair False switches it off."""
+    meta = meta or {}
+    if action not in ("image", "refine") or code != 0 or stopped or not c.get("auto_repair", True):
+        return None
+    disc, of = str(meta.get("disc", "")), meta.get("set_of")
+    if not disc.isdigit() or (of and int(disc) < int(of)):
+        return None
+    if not r or r.get("status") != "COMPLETED_WITH_ERRORS":
+        return None
+    files = list((r.get("impact") or {}).get("files") or [])
+    files += [f for it in r.get("nested") or [] for f in it.get("damaged_files") or []]
+    if not files:
+        return None
+    return ["repair", "--package", norm_name(meta.get("package", "")), "--disc", disc, "--auto"]
+
+
 def balloon_script(title, text):
     q = lambda x: "'" + str(x).replace("'", "''") + "'"
     return ("Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; "
@@ -462,6 +481,38 @@ class Job:
         msg = done_message(action, p.returncode, stopped, self.info.get("meta"))
         if msg:
             notify_done(*msg)
+        self._auto_patches(action, p.returncode, stopped)
+        self._auto_repair(action, p.returncode, stopped)
+
+    def _auto_patches(self, action, code, stopped):
+        """A game added (or read again): look its patches up when that hasn't been done this month."""
+        meta = self.info.get("meta") or {}
+        if action != "image" or code != 0 or stopped or not cfg().get("patch_lookup", True):
+            return
+        pkg = norm_name(meta.get("package", ""))
+        try:
+            import patches
+            if pkg and patches.due(library_root(), pkg):
+                start_patch_lookup(pkg, meta.get("title") or None)
+        except Exception as e:                       # noqa: BLE001
+            applog_ui(f"patch lookup {pkg}: {e}")
+
+    def _auto_repair(self, action, code, stopped):
+        """After a read with damaged files, look for proven copies of them online and build the fixed copy."""
+        meta = dict(self.info.get("meta") or {})
+        try:
+            nn = f"{int(meta.get('disc') or 0):02d}"
+            r = json.load(open(os.path.join(copy_root("original"), norm_name(meta.get("package", "")), f"Disc_{nn}",
+                                            "read_result.json"), encoding="utf-8"))
+        except (OSError, ValueError):
+            r = None
+        args = auto_repair_plan(action, code, stopped, meta, r, cfg())
+        if not args:
+            return
+        self.log.append("< files are damaged: looking for proven copies online to build the fixed copy")
+        ok, why = self.start("repair", args, dict(meta, auto=True), env={"CDAS_VT_KEY": get_secret("virustotal_key")})
+        if not ok:
+            self.log.append("< automatic repair not started: " + why)
 
     def finish_now(self):
         """Ask a running disc read to stop retrying and save what is proven (it checks for this file)."""
@@ -962,6 +1013,7 @@ def state():
                                                "reread_minutes": c.get("reread_minutes", 90),
                                                "eject_after": c.get("eject_after", True),
                                                "protection_scan": c.get("protection_scan", True),
+                                               "auto_repair": c.get("auto_repair", True),
                                                "recovery_percent": c.get("recovery_percent", 5),
                                                "chd_copy": bool(c.get("chd_copy", False)),
                                                "update_check_hours": c.get("update_check_hours", UPDATE_EVERY_H),
@@ -1564,6 +1616,101 @@ def movie_busy():
     return MOVIE_STATE.get("stage") == "working"
 
 
+PATCH_BUSY = {}      # package -> what the patch lookup is doing now
+
+
+def _patch_check():
+    import safety
+    key = get_secret("virustotal_key")
+    return lambda path, label: safety.check(path, key)
+
+
+def _game_title(pkg):
+    return next((r.get("title") for r in inventory() if r.get("software_package") == pkg and r.get("title")),
+                pkg.replace("_", " "))
+
+
+def start_patch_lookup(pkg, title=None):
+    """Look the game's patches up in the background (a network task: it doesn't hold the drive)."""
+    import patches
+    if pkg in PATCH_BUSY:
+        return False
+    PATCH_BUSY[pkg] = {"message": "Looking up patches…", "started": time.time()}
+
+    def run():
+        try:
+            patches.lookup(library_root(), pkg, title or _game_title(pkg), check=_patch_check(),
+                           say=lambda m: PATCH_BUSY.get(pkg, {}).update(message=m))
+        except Exception as e:                       # noqa: BLE001  logged, the section shows the old list
+            applog_ui(f"patch lookup {pkg}: {e}")
+        finally:
+            PATCH_BUSY.pop(pkg, None)
+    threading.Thread(target=run, daemon=True).start()
+    return True
+
+
+def pick_patch_file():
+    """The system's Open dialog for a downloaded patch (EXE/MSI or the archive it came in). Returns a path or ''."""
+    exts = ["exe", "msi", "zip", "7z", "rar", "lzh", "cab"]
+    title = "Pick the patch you downloaded"
+    if hostos.LINUX:
+        return hostos.pick_file_linux(title, [f"*.{e}" for e in exts] + [f"*.{e.upper()}" for e in exts],
+                                      start=os.path.join(os.path.expanduser("~"), "Downloads"))
+    ps = ("Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}; "
+          f"$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = '{title}'; "
+          f"$d.Filter = 'Patches|{';'.join('*.' + e for e in exts)}|All files (*.*)|*.*'; "
+          "$d.InitialDirectory = [Environment]::GetFolderPath('UserProfile') + '\\Downloads'; "
+          "if ($d.ShowDialog($f) -eq 'OK') { $d.FileName }")
+    r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
+                       timeout=900, creationflags=NO_WINDOW)
+    return r.stdout.strip()
+
+
+def applog_ui(msg):
+    try:
+        import cdarchive
+        cdarchive.applog(msg, "WARN")
+    except Exception:                                # noqa: BLE001
+        pass
+
+
+def patch_op(d):
+    import patches
+    pkg = str(d.get("package") or "")
+    if not pkg or any(ch in pkg for ch in "\\/:") or pkg.startswith("."):
+        return False, "Choose a game first."
+    op, root = d.get("op"), library_root()
+    if op == "list":
+        st = patches.state(root, pkg)
+        return True, {**st, "busy": PATCH_BUSY.get(pkg), "linux": hostos.LINUX,
+                      "dir": os.path.join(patches.game_dir(root, pkg), "files")}
+    if op == "lookup":
+        return (True, "Looking up patches…") if start_patch_lookup(pkg) else (False, "Already looking.")
+    if op == "add":
+        path = str(d.get("path") or "") or pick_patch_file()
+        if not path:
+            return True, {"cancelled": True}
+        patches.add_file(root, pkg, path, check=_patch_check())
+        return True, "Patch added."
+    if op == "install":
+        return True, patches.install(root, pkg, str(d.get("id") or ""))
+    if op == "remove":
+        patches.remove_file(root, pkg, str(d.get("id") or ""))
+        return True, "Patch removed."
+    if op == "open":
+        os.makedirs(os.path.join(patches.game_dir(root, pkg), "files"), exist_ok=True)
+        hostos.open_path(os.path.join(patches.game_dir(root, pkg), "files"))
+        return True, "Opened."
+    if op == "url":
+        u = str(d.get("url") or "")
+        if not u.startswith(("https://", "http://")):
+            return False, "Not a web link."
+        import webbrowser
+        webbrowser.open(u)
+        return True, "Opened in the browser."
+    return False, "Unknown patch action."
+
+
 def movie_op(d):
     import movies
     op = d.get("op")
@@ -1573,6 +1720,7 @@ def movie_op(d):
                                    "discs": [{"disc": x["disc"], "movies": x["meta"].get("movies", []),
                                               "kind": x["meta"].get("kind"), "created": x["meta"].get("created"),
                                               "unreadable": x["meta"].get("unreadable_sectors", 0),
+                                              "codec": movies.CODECS.get(x["meta"].get("codec") or "h264", {}).get("label", ""),
                                               "original": bool(x["original_dir"]), "sizes": x["sizes"]}
                                              for x in p["discs"]]} for p in lib],
                       "drives": DRIVE.state.get("drives", []), "root": movies_root()}
@@ -1607,6 +1755,7 @@ def movie_op(d):
         keep = True
         quality = d.get("quality") if d.get("quality") in ("best", "high", "good", "small") else "best"
         encoder = d.get("encoder") if d.get("encoder") in ("auto", "gpu", "cpu") else "auto"
+        codec = d.get("codec") if d.get("codec") in movies.CODECS else "av1"
         try:
             split_mb = int(d.get("split_mb") or 0)
         except (TypeError, ValueError):
@@ -1621,7 +1770,7 @@ def movie_op(d):
                 meta = movies.backup(r, ids, movies_root(), title, disc, keep, quality,
                                      log=lambda m: None,
                                      status=lambda m, f: MOVIE_STATE.update(message=m, fraction=f),
-                                     app_version=APP_VERSION, encoder=encoder, split_mb=split_mb)
+                                     app_version=APP_VERSION, encoder=encoder, split_mb=split_mb, codec=codec)
                 n = len(meta["movies"])
                 MOVIE_STATE.update(stage="done", fraction=1, package=meta["package"],
                                    message=f"{meta['title']} disc {meta['disc']} saved: {n} movie{'s' if n != 1 else ''}"
@@ -2422,6 +2571,12 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                    # noqa: BLE001  shown to the user
                 ok, msg = False, str(e)
             return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
+        if p == "/api/patches":
+            try:
+                ok, msg = patch_op(d)
+            except Exception as e:                    # noqa: BLE001  shown to the user
+                ok, msg = False, str(e)
+            return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
         if p == "/api/movies":
             try:
                 ok, msg = movie_op(d)
@@ -2497,6 +2652,8 @@ class H(BaseHTTPRequestHandler):
                 c["eject_after"] = bool(d["eject_after"])
             if "protection_scan" in d:
                 c["protection_scan"] = bool(d["protection_scan"])
+            if "auto_repair" in d:
+                c["auto_repair"] = bool(d["auto_repair"])
             if "chd_copy" in d:
                 c["chd_copy"] = bool(d["chd_copy"])
             if str(d.get("update_check_hours", "")).isdigit():
