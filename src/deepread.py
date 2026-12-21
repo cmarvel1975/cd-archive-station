@@ -39,7 +39,10 @@ MARGIN = 12          # audio sectors read before/after the audio area, for offse
 
 GOOD, RECOVERED, BAD, TODO = 1, 2, 3, 0
 PROTECTED, SKIPPED = 4, 5
-PROTECTION_RETRIES = 1        # read retry count asked of the drive inside copy-protection areas     # copy-protection area: read and unreadable / predicted unreadable, not read
+# PROTECTED, SKIPPED: copy-protection area: read and unreadable / predicted unreadable, not read
+PROTECTION_RETRIES = 1        # read retry count asked of the drive inside copy-protection areas
+# Measured Dec 21 on the GT50N with Mafia CD 1: retries 1 or 30, a SafeDisc sector still fails in ~11 s, so this
+# drive ignores the count for these sectors. Kept for drives that honour it; it is always put back.
 
 # Drive time allowed for copy-protection areas, per plan. Their unreadable sectors are made that way on
 # purpose; every failed read costs the drive ~10 s of internal retries, so they are never re-read in rounds.

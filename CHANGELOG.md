@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.13.4] - 2026-12-21
+
+### Added
+- **"Read again later with a better drive" label.** The copy is still made as completely as the drive allows. The label only marks discs worth reading again later. It appears on the disc's page, in a "Read again later" section of the archival report, and in `RESCAN_LIST.md`, a checklist in the library folder. It's based on each disc's saved results, so discs already in the library are labelled too. A disc gets it when:
+  - its copy-protection sectors are blank (SafeDisc, LaserLock), or
+  - it has SecuROM or StarForce, which is in the disc's physical layout, or
+  - damaged sectors were left unread.
+  A disc that matches redump.org exactly never gets it.
+
+### Measured on the GT50N (DigiDesktop, Mafia CD 1, SafeDisc 2.70.030)
+- Each protected sector fails in about 11 s whether the drive is set to 1 retry or 30, so 0.13.2's lower retries don't speed up this drive. The setting is kept for drives that honour it, and the drive card now says so.
+- The drive refuses those sectors every way it can be asked: raw, as audio, as Mode 2, and with "transfer the block anyway" (TB) on. It hands back no bytes, so only a drive that reads data as audio can copy them. That's why those discs get the label.
+
 ## [0.13.3] - 2026-12-21
 
 ### Improved
