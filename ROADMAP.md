@@ -8,15 +8,27 @@ Preserve every reasonably recoverable optical disc the user owns, regardless of 
 
 Scope includes commercial and home-authored DVD movies, home videos, wedding/funeral/memorial and family keepsakes, photo slideshows, PC games and software, installers/drivers/utilities, audio CDs, mixed-mode discs, VCD/SVCD, CD-ROM, DVD-ROM, and unknown/hybrid media.
 
-## Existing project baseline
+## Status at 0.16.0 (2026-12-21)
 
-The repository already has Windows data-disc imaging/recovery and inventory functionality, plus a Movies workflow that preserves readable DVD source files and generates H.264/AAC access copies. Those are existing starting points, not proof that all optical formats are supported.
+What the app does today, and how far each part has been proven. "Real media" means checked on a real disc in a real drive (DigiDesktop's LG GT50N unless noted); "tests" means automated tests only.
 
-- Existing data-disc work includes raw/deep-read paths, redumper integration on supported drives, recovery/repair derivatives, hashes/reports, mounting, and game-oriented workflows.
-- Existing Movies work includes DVD source-file copying and video encoding. Main-feature selection still uses a VOB-size heuristic rather than full IFO title/program-chain analysis.
-- Existing movie-copy logic can substitute zero bytes for persistently unreadable sectors. v0.13.0 adds per-file JSONL records for failed ranges, retry outcomes, substitutions, and expected/actual sizes; equivalent structured coverage across every imaging/recovery engine remains outstanding.
-- Audio CD, mixed-mode, VCD/SVCD, universal media classification, and complete package-level multi-disc orchestration are not yet established as fully supported capabilities.
-- Do not advertise a feature as complete without implementation, automated tests, and representative real-media validation.
+| Area | State | Proof |
+|---|---|---|
+| Data CD-ROM imaging (raw BIN/CUE or ISO, C2 + EDC/ECC deep read, redumper on supported drives, standard reads) | Supported | Tests + real media (many game discs) |
+| Damaged data discs (damage skip, re-read by disc turn, run-out sectors, per-file damage list) | Supported | Tests + real media (Games Disk v1/v2, Dungeon Siege, Icewind Dale, Soldier of Fortune, Vampire) |
+| Repair of damaged files from proven online/local copies (fixed copy, original kept) | Supported, results depend on a matching copy existing online | Tests + live Internet Archive and soggi.org lookups |
+| Identification against redump.org, AccurateRip and the CUETools database | Supported | Tests + real media |
+| Music tracks on CD (track-aware BIN/CUE, offset, Q subchannel, MusicBrainz names, FLAC copies proven lossless) | Supported | Tests + real media (mixed-mode game discs); FLAC export tests only |
+| Copy-protected game discs (SafeDisc, LaserLock areas read as the disc has them; no decryption) | Supported for reading | Real media (Mafia, SafeDisc 2.70) |
+| Multi-disc sets (guided "disc N of M", eject, set state) | Supported | Tests + real media |
+| DVD-Video access copies (AV1 / HEVC / H.264 from readable, unencrypted VOBs; main feature and chapters from the IFO) | Supported for unencrypted discs; CSS discs are refused | Tests + an authored DVD (dvdauthor) |
+| VCD / SVCD access copies | Partial | Tests only |
+| Patches per game (PCGamingWiki, soggi.org, Internet Archive; virus check; install on Windows or in Wine) | Supported | Tests + live lookups |
+| Import of downloaded images (CUE/BIN, ISO, CCD, MDS, NRG, ECM, CHD, archives) | Supported (not CDI/MDX/B5T) | Tests |
+| Linux (Ubuntu 24.04/26.04, Debian 13, Fedora 45: .deb/.rpm, Wine runner, CDEmu) | Supported | Package tests in fresh containers + Fedora PC install |
+| Library sharing (friends, search, segmented resumable downloads, direct station-to-station) | Supported | Tests |
+| Audio CD as its own media type (pregap/hidden-track handling, FLAC set, per-track AccurateRip result in the UI) | Not yet | — |
+| Blu-ray, DVD-Audio, multisession CD-Extra beyond the first session | Not supported | — |
 
 ## Delivery phases
 
@@ -25,14 +37,14 @@ The repository already has Windows data-disc imaging/recovery and inventory func
 - [x] Document the difference between preservation masters and access/derived copies.
 - [x] Identify media classes and their appropriate preservation representations.
 - [ ] Audit every UI action and backend path against the preservation contract.
-- [ ] Publish a tested capability matrix: supported, partial, unsupported, and hardware-dependent.
+- [x] Publish a tested capability matrix: supported, partial, unsupported, and hardware-dependent.
 - [ ] Ensure no UI option can silently delete or overwrite a preservation master.
 
 ### Phase 2 — Integrity and damage-recovery foundation
-- [ ] Add structured JSONL recovery records for each failed read range/sector, retry, and substitution decision.
+- [x] Add structured JSONL recovery records for each failed read range/sector, retry, and substitution decision.
 - [ ] Record expected/actual size, SHA-256, per-file bad-sector counts, and whole-disc integrity status.
-- [ ] Propagate COMPLETED_WITH_READ_ERRORS whenever bytes are substituted or unrecovered.
-- [ ] Keep partial results and diagnostics when safe; never label a damaged copy VERIFIED.
+- [x] Propagate COMPLETED_WITH_READ_ERRORS whenever bytes are substituted or unrecovered.
+- [x] Keep partial results and diagnostics when safe; never label a damaged copy VERIFIED.
 - [ ] Add deterministic tests for transient and persistent read failures, offsets, output size, manifest consistency, and temporary-file cleanup.
 - [ ] Ensure encode failure never deletes the preserved original; allow retry from the retained archive without requiring the disc again where feasible.
 
@@ -53,8 +65,8 @@ The repository already has Windows data-disc imaging/recovery and inventory func
 - [ ] Record every limitation imposed by the drive, disc condition, or chosen image format.
 
 ### Phase 5 — DVD/video access-copy quality
-- [ ] Parse IFO metadata for title sets, program chains, chapters, durations, and stream relationships.
-- [ ] Replace largest-VOB-only main-feature selection with evidence-based title selection and a clear user override.
+- [x] Parse IFO metadata for title sets, program chains, chapters, durations, and stream relationships.
+- [x] Replace largest-VOB-only main-feature selection with evidence-based title selection and a clear user override.
 - [ ] Preview runtime, resolution, frame rate, video/audio codecs, languages, and subtitles.
 - [ ] Offer explicit audio and subtitle stream selection; preserve all selected streams in the derivative.
 - [ ] Validate multi-segment VOB continuity, audio sync, chapter mapping, and output playback.
@@ -63,17 +75,17 @@ The repository already has Windows data-disc imaging/recovery and inventory func
 
 
 ### Phase 6 — Audio CD and mixed-mode
-- [ ] Capture track-aware disc images such as BIN/CUE where supported.
+- [x] Capture track-aware disc images such as BIN/CUE where supported.
 - [ ] Preserve track order, pregaps/gaps, offsets, and layout metadata to the extent the drive exposes them.
-- [ ] Extract lossless FLAC/WAV access tracks.
+- [x] Extract lossless FLAC/WAV access tracks.
 - [ ] Record metadata source/confidence and audio verification results where available.
 - [ ] Test audio discs and mixed-mode discs on representative drives, including read-error cases.
 
 ### Phase 7 — Multi-disc package orchestration
-- [ ] Start or resume a package and record expected disc count when known.
+- [x] Start or resume a package and record expected disc count when known.
 - [ ] Identify each disc and suggest package/disc names from labels and content; allow manual correction.
 - [ ] Preserve and verify each disc before requesting the next.
-- [ ] Automatically eject and prompt for the next disc in the same package.
+- [x] Automatically eject and prompt for the next disc in the same package.
 - [ ] Prevent accidental transition to a new package while the current one is incomplete; allow pause or explicit missing-disc status.
 - [ ] Keep package-level metadata, per-disc reports, and cross-disc relationships together.
 - [ ] Add safe resume/retry using retained archives where possible.
@@ -100,14 +112,17 @@ The repository already has Windows data-disc imaging/recovery and inventory func
 | 0.3.0 | Shipped | Output choice (ISO / BIN+CUE / ZIP), preflight, deep recovery, hash manifests, mount test |
 | 0.4.x | Shipped | Standard-read imager, file salvage, installer |
 | 0.5.x | Shipped | Modern UI, GitHub Releases, in-app updater |
-| 0.6.0 | Existing work | Deep read (C2 + EDC/ECC repair), repair/patch, Mount & Play, logs |
+| 0.6.0 | Shipped | Deep read (C2 + EDC/ECC repair), repair/patch, Mount & Play, logs |
+| 0.7.x-0.8.x | Shipped | SafeDisc reads, recovery rounds, Linux .deb/.rpm, Wine runner, library sharing, image import |
+| 0.9.x-0.13.x | Shipped | AccurateRip/CTDB proof, disc sets, MusicBrainz, CHD, drive report, recovery JSONL |
+| 0.14.0-0.16.0 | Shipped | Run-out sectors, automatic repair, patches per game, AV1 movies, DVD titles and chapters |
 | 1.0.0 | Future goal | Reliable universal optical-media preservation foundation, with an honest supported-format matrix |
 
 ## Existing deep-read / repair backlog
 
 - [ ] Sub-channel (Q) capture into .sub where supported and lawful.
 - [ ] Second-drive recovery: merge independent reads from multiple drives.
-- [ ] Known official patch catalogue per game, with source and checksum.
+- [x] Known official patch catalogue per game, with source and checksum.
 - [ ] Drive health panel and speed history.
 - [ ] Library cover/box photos and exportable inventory.
 - [ ] Batch queue improvements after multi-disc package workflow is reliable.

@@ -4,7 +4,7 @@
 
 **Preserve, verify, and make usable the contents of optical discs—one disc and multi-disc package at a time.**
 
-![version](https://img.shields.io/badge/version-0.15.1-4F8CFF) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-deep%20read%20%2B%20redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E) ![license](https://img.shields.io/badge/license-MIT-F59E0B)
+![version](https://img.shields.io/badge/version-0.16.0-4F8CFF) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-deep%20read%20%2B%20redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E) ![license](https://img.shields.io/badge/license-MIT-F59E0B)
 
 </div>
 
@@ -52,6 +52,9 @@ The detailed product requirements and staged delivery plan are in [docs/UNIVERSA
 | 🩺 **Drive health check** | Test read before each dump; stops when the drive is crawling and names CPU hogs. |
 | 🗺️ **Damage impact** | Names every file an unproven sector touches, in plain English. |
 | 💿 **Disc sets** | Say up front how many discs a game has. The station asks for each disc, reads it into the same game as soon as it goes in, ejects it, refuses a disc it already read, and closes the game after the last one. Also on the command line: `cdarchive.py set --package P --title T --discs N`. |
+| 🩹 **Patches** | Each game's official patches looked up when it is added (PCGamingWiki, soggi.org, archive.org), virus-checked, installed on Windows or in the game's Wine prefix on Linux. |
+| 🎶 **Music as FLAC** | Music tracks of a disc saved as FLAC files with names from MusicBrainz and a playlist; every file decoded again and proven identical to the disc. |
+| 🎬 **Movies** | Home DVDs, VCDs and SVCDs to AV1 (or HEVC / H.264) MP4s; the main feature and its chapters come from the DVD's own menus. Encrypted (CSS) discs are refused. |
 | 📦 **Output choices** | Auto · ISO (+WAV) · BIN/CUE · ZIP |
 | 🖥️ **GUI** | Dark theme, live progress, speed, ETA, error tiles, disc map, inventory, archive browser. |
 | 🧾 **Records** | `INVENTORY.csv`, `ARCHIVAL_REPORT.md`, `SESSION_LOG.md`, `READ_REPORT.md`, `read_log.jsonl`, daily app logs. |
@@ -105,9 +108,11 @@ iso_and_files/
 ├── patched/<Package>/Disc_01/    only if you build a patched copy (PATCHED.md)
 ├── files/<Package>/              only if no image was possible
 ├── play/<Package>/C/             DOSBox C: drive for installs (archive copies untouched)
+├── patches/<Package>/files/     official patches found for the game (patches.json lists them)
+├── music/<Package>/Disc_01/      FLAC copies of the disc's music tracks + playlist + music.json
 └── movies/<Title>/Disc_01/       home videos (Movies page)
     ├── original/                 the disc's files exactly as read (VIDEO_TS, MPEGAV, ...)
-    ├── movie/<Title>_Disc_01.mp4 H.264 + AAC, plays anywhere (or numbered parts when split is enabled)
+    ├── movie/<Title>_Disc_01.mp4 AV1 (or HEVC / H.264) + AAC, with chapters (or numbered parts when split is enabled)
     └── <Title>_Disc_01.hashes.txt · <Title>_Disc_01.log · movie.json
 ```
 

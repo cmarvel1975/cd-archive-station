@@ -463,6 +463,17 @@ def write_launcher(pkg, disc, title, apps_dir=None, icon="cd-archive-station"):
     return p
 
 
+def rename_launcher(src, dst, title, apps_dir=None):
+    """After a game is renamed in the library: its menu entry (if it has one) plays the new name. Returns the
+    new entry's path, or None when the game had no entry."""
+    old = launcher_path(src, apps_dir)
+    if not os.path.exists(old):
+        return None
+    m = re.search(r"^Exec=.*\s(\d+)\s*$", open(old, encoding="utf-8", errors="replace").read(), re.M)
+    os.remove(old)
+    return write_launcher(dst, m.group(1) if m else 1, title, apps_dir)
+
+
 def remove_launcher(pkg, apps_dir=None):
     p = launcher_path(pkg, apps_dir)
     if os.path.exists(p):

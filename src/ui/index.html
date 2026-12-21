@@ -808,8 +808,10 @@ function mvShow(r) {
   MV.scan = r;
   const kind = {dvd:'DVD-Video', vcd:'Video CD', svcd:'Super Video CD', files:'video files'}[r.kind] || r.kind;
   $('#mv-found').innerHTML = `Found <b>${esc(kind)}</b> in <code>${esc(r.source)}</code>${r.whole_disc ? ' (the whole disc is copied as the original)' : ''}.`;
-  const big = r.items.reduce((a, i) => i.size > a.size ? i : a, r.items[0]);
-  $('#mv-items').innerHTML = '<label class="f">Choose the movie title set or segments to combine into one MP4</label>' + r.items.map(i => `<label class="check" style="font-size:14px;padding:3px 0"><input type="checkbox" value="${esc(i.id)}" ${i === big ? 'checked' : ''}> ${esc(i.name)} <span class="muted">· ${fmtB(i.size)}</span></label>`).join('');
+  // the main feature: the longest title by the DVD's own menus (IFO), else the biggest
+  const big = r.items.find(i => i.main) || r.items.reduce((a, i) => i.size > a.size ? i : a, r.items[0]);
+  $('#mv-items').innerHTML = '<label class="f">Choose the movie title set or segments to combine into one MP4</label>' + r.items.map(i => `<label class="check" style="font-size:14px;padding:3px 0"><input type="checkbox" value="${esc(i.id)}" ${i === big ? 'checked' : ''}> ${esc(i.name)} <span class="muted">· ${fmtB(i.size)}${i.main ? ' · main feature' : ''}</span></label>`).join('')
+    + (r.items.some(i => (i.chapters || []).length > 1) ? '<p class="muted" style="font-size:13px;margin:6px 0 0">One title set chosen: its DVD chapters go into the MP4, and every audio language is kept.</p>' : '');
   if (!$('#mv-title').value) $('#mv-title').value = /^[A-Z]:\\?$/i.test(r.label) ? '' : r.label.replace(/_/g, ' ');
   $('#mv-setup').style.display = '';
 }
@@ -987,7 +989,7 @@ function render(s) {
   document.getElementById('app').classList.toggle('running', !!run);
   let title, sub;
   if (run) {
-    title = {identify:'Identifying the disc…', image:'Reading the disc', refine:'Trying the damaged sectors again', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', musiccheck:'Checking the music tracks online', health:'Checking the library for damaged files', prove:'Re-checking saved discs', recovery:'Making recovery files', chd:'Making compact copies (CHD)', salvage:'Copying every file', eject:'Ejecting…', finish:'Closing the game', report:'Updating reports'}[job.action] || 'Working…';
+    title = {identify:'Identifying the disc…', image:'Reading the disc', refine:'Trying the damaged sectors again', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', musiccheck:'Checking the music tracks online', music:'Saving the music as FLAC', health:'Checking the library for damaged files', prove:'Re-checking saved discs', recovery:'Making recovery files', chd:'Making compact copies (CHD)', salvage:'Copying every file', eject:'Ejecting…', finish:'Closing the game', report:'Updating reports'}[job.action] || 'Working…';
     const mm = txt.match(/^(.*?), pass (\d) of (\d) (\d+)%/);
     if (!mm && /^data track, reading/i.test(txt)) { sub = txt; }
     else sub = mm ? `Reading the ${mm[1].toLowerCase()} · pass ${mm[2]} of ${mm[3]} · ${mm[4]}%` : (txt || 'Starting…');
@@ -1454,11 +1456,13 @@ function discBox(pkg, n, info, row) {
     ${v ? `<div class="verdict ${['VERIFIED', 'FILES_VERIFIED'].includes(st) ? 'ok' : 'warn'}" style="font-size:13.5px">${esc(v)}</div>` : ''}
     ${impactHtml(info.impact)}
     ${info.music ? `<div class="verdict ${info.music.all_matched ? 'ok' : 'warn'}" style="font-size:13.5px">🎵 ${esc(info.music.summary || '')}</div>` : ''}
+    ${info.flac ? `<div class="verdict ok" style="font-size:13.5px">🎶 ${esc(info.flac.note || '')}</div>` : ''}
     ${(info.rescan || []).length ? `<div class="verdict warn" style="font-size:13.5px" title="Listed in RESCAN_LIST.md in the library folder">🔁 <b>Read again later with a better drive:</b> ${info.rescan.map(esc).join('; ')}</div>` : ''}
     <div class="acts">
       <button class="btn" onclick="goPlay('${esc(pkg)}','${n}')">▶ Mount &amp; Play</button>
       ${info.refinable && cs.includes('original') ? `<button class="btn" onclick="toggleForm('${id}t')">💿 Read damaged parts again</button>` : ''}
       ${info.has_music && cs.includes('original') ? `<button class="btn" onclick="doAction('musiccheck','${esc(pkg)}','${n}',{})" title="Compare the music tracks with AccurateRip and the CUETools database">🎵 Check music online</button>` : ''}
+      ${info.has_music && cs.includes('original') ? (info.flac ? `<button class="btn" onclick="openPath('${esc(pkg)}','music','Disc_${String(n).padStart(2, '0')}')" title="Open the folder with this disc's music as FLAC files">🎶 Open music (FLAC)</button>` : `<button class="btn" onclick="doAction('music','${esc(pkg)}','${n}',{})" title="Save every music track as a FLAC file that plays anywhere, proven identical to the disc">🎶 Save music as FLAC</button>`) : ''}
       ${cs.includes('original') ? `<button class="btn" onclick="toggleForm('${id}r')">🛠 Repair</button><button class="btn" onclick="toggleForm('${id}p')">⬆ Patch</button>
       <button class="btn" onclick="doAction('extract','${esc(pkg)}','${n}',{copy:'${cs.includes('patched') ? 'patched' : cs.includes('fixed') ? 'fixed' : 'original'}'})">🗂 Copy files out</button>` : ''}
       <button class="iconbtn" onclick="logsFor('${esc(pkg)}','${n}')" title="Read the log" aria-label="Read the log"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h7"/></svg></button>

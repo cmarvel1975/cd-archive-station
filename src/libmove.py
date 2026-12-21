@@ -14,6 +14,8 @@ import secrets
 import shutil
 
 COPIES = ("original", "fixed", "patched", "files")
+GAME_SIDE = ("play", "patches", "music")   # per-game folders outside the copies: installed game, patches, FLAC music
+DISC_SIDE = ("music",)                     # per-disc folders among them (music/<Game>/Disc_NN)
 TEXT_EXT = (".cue", ".dat", ".txt", ".md", ".json")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_\-]{0,99}")
 
@@ -169,9 +171,32 @@ def move_disc(lib, src, n, dst, m, title=None, _src_dir=None):
                     os.path.join("", src, f"Disc_{n:02d}"), os.path.join("", dst, f"Disc_{m:02d}"))
         _write_inv(lib, fields, rs)
     _write_state(lib, dst, title)
+    _move_side(lib, DISC_SIDE, src, dst, f"Disc_{n:02d}", f"Disc_{m:02d}")
     if _src_dir is None and not any(os.path.isdir(os.path.join(lib, c, src)) for c in COPIES):
         _move_cover(lib, src, dst)
     return copies
+
+
+SIDE_ERRORS = []                              # side folders that could not follow (a file was open): told to the user
+
+
+def _move_side(lib, sides, src, dst, sub_src="", sub_dst=""):
+    """Move per-game or per-disc folders outside the copies after the disc or game itself has moved. Never over a
+    folder the target already has; a folder that can't be moved (a player has a file open) stays where it is and
+    is listed in SIDE_ERRORS, the move itself is not undone."""
+    for side in sides:
+        sd = os.path.join(lib, side, src, sub_src)
+        dd = os.path.join(lib, side, dst, sub_dst)
+        if not os.path.isdir(sd) or (os.path.exists(dd) and sd.lower() != dd.lower()) or sd == dd:
+            continue
+        try:
+            _rename(sd.rstrip("\\/"), dd.rstrip("\\/"))
+        except OSError as e:
+            SIDE_ERRORS.append(f"{side}{os.sep}{src}{os.sep + sub_src if sub_src else ''} stayed where it was ({e})")
+            continue
+        pd = os.path.join(lib, side, src)
+        if sub_src and os.path.isdir(pd) and not os.listdir(pd):
+            os.rmdir(pd)
 
 
 def _drop_empty_game(pd):
@@ -239,3 +264,4 @@ def rename_game(lib, src, dst, title):
         _write_inv(lib, fields, rs)
     _write_state(lib, dst, title)
     _move_cover(lib, src, dst)
+    _move_side(lib, GAME_SIDE, src, dst)

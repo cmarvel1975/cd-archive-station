@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.16.0] - 2026-12-21
+
+### Added
+- **Save a disc's music as FLAC.** A disc with music tracks (game soundtracks on mixed-mode CDs, music CDs) has **🎶 Save music as FLAC** on its disc card. Every music track becomes a FLAC file that plays anywhere, named from MusicBrainz when the disc is known there (else "02 - Track 02"), with an .m3u8 playlist. Each file is decoded again and its samples compared with the disc's; a file that isn't identical is deleted, and nothing is kept unless every track is proven. When the saved disc isn't offset-corrected yet but the music check found its read offset in AccurateRip, the FLAC files get the corrected samples (the disc image is never changed). The files go in `music\<game>\Disc_NN`; `music.json` lists each track's sample checksum and AccurateRip result. Also `cdarchive.py music --package <game> --disc N`.
+
+### Improved
+- **Movies pick the main feature from the DVD's own menus.** The IFO file of each title set is read (it is never encrypted): how long each title plays, where its chapters start, and which audio and subtitle languages it has. The longest title is ticked as the main feature, where before the biggest file was, which on a home-made DVD is often a looping menu or the extras. Each title set is listed with its length, chapters and languages, for example "Title set 2 · 1:35:12 · 24 chapters · English AC-3 5.1 · subtitles: Spanish".
+- **DVD chapters go into the MP4.** When one title set is made into a movie and it plays as one stretch, its chapter marks are written into the MP4, so players can jump between chapters. Every audio language is kept.
+- The movie log no longer fills with SVT-AV1's start-up lines; only its errors are logged.
+
+### Fixed
+- **Renaming a game kept its installed copy, patches and music under the old name.** The game's `play` folder (installed Windows game, its settings), its `patches` folder and its FLAC music now move with it, and moving one disc into another game takes that disc's music along. A folder the new name already has is never overwritten. On Linux the game's app-menu entry follows the new name.
+- From an independent review of this release before it shipped:
+  - A music, patches or installed-game folder that can't be moved (a player has a file open) no longer leaves a disc half-moved: the disc and its inventory row move first, the folder stays where it was and the move message says so.
+  - A FLAC save that fails part-way (a read error, a full disk, the track list can't be written) leaves no files behind, and FFmpeg is always stopped first so Windows can delete its unfinished file. FFmpeg's own error message is shown instead of "Invalid argument".
+  - A program with an empty product name no longer gives repair a junk search term.
+  - Chapter times on DVDs with camera angles no longer drift: the other angles of a scene are not counted twice.
+- **Repair searches by each game's real name.** On a disc that holds several games, a damaged file is searched for under the name of the game it belongs to, read from that folder's program (its version information, or its long file name), so "\BATTLE" is searched as "Battle Realms" and "\AOE2AOK" as "Age of Empires II" instead of the disc's own title.
+
+### Tested
+- A DVD authored with dvdauthor (two title sets, chapters at 0:00, 0:30 and 1:10, English audio, Spanish subtitles) was scanned and encoded to AV1: the 1:35 title was picked over the 0:20 one and the MP4 has the three chapters.
+- FLAC music: two synthetic music tracks behind a data track were saved with the real command and FFmpeg 6.1; both decoded back to the same samples (SHA-256), a +10 sample offset moved the samples as expected, and a forced mismatch left no files behind. The disc card button was checked at 1400, 900 and 520 px wide in dark and light.
+- On the real Games Disk v1 disc 1 image the two game folders were named "Battle Realms" (from Battle_Realms_F.exe, which has no version information) and "Age of Empires II" (from its program's ProductName).
+
 ## [0.15.1] - 2026-12-21
 
 ### Improved
