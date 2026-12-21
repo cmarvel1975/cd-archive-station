@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.16.2"
+APP_VERSION = "0.16.3"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -1097,6 +1097,7 @@ def _bg_tool(name, fn):
             tools.PROGRESS = None
             TOOLS_STATE.update(got=0, total=0)
             _HELPERS["t"] = 0
+            TOOLS_STATUS.refresh_now(wait=30)            # the helper list shows the new tool when seq moves
             TOOLS_STATE["seq"] = TOOLS_STATE.get("seq", 0) + 1
     if TOOLS_STATE.get("stage") == "working":
         return False
@@ -1311,8 +1312,65 @@ def play_from_menu(pkg, disc):
         return 1
 
 
+class Slow:
+    """The answer of a slow system query (PowerShell, WMI, anything that can wait on a busy CD drive), kept and
+    refreshed in a background thread, so a page never waits long for it: get() gives the last answer (or the
+    default) when a fresh one isn't ready within `wait` seconds. One query runs at a time; a failing one keeps
+    the last answer."""
+
+    def __init__(self, fn, max_age, default):
+        self.fn, self.max_age, self.default = fn, max_age, default
+        self.lock = threading.Lock()
+        self.reset()
+
+    def reset(self):
+        self.value, self.at, self.known, self.worker, self.started = self.default, 0.0, False, None, 0.0
+
+    def _run(self):
+        try:
+            v = self.fn()
+            with self.lock:
+                self.value, self.known = v, True
+        except Exception:                                # noqa: BLE001  keep the last answer
+            pass
+        finally:
+            with self.lock:
+                self.at, self.worker = time.monotonic(), None
+
+    def get(self, wait=None):
+        """wait: how long to wait for a fresh answer; default 0.3 s, or 5 s while there is no answer at all yet
+        (the first page after start, so it doesn't show a wrong 'not installed')."""
+        with self.lock:
+            now = time.monotonic()
+            fresh = self.known and now - self.at < self.max_age
+            if not fresh and self.worker is None:
+                self.worker = threading.Thread(target=self._run, daemon=True)
+                self.started = now
+                self.worker.start()
+            w = self.worker
+            if wait is None:                             # the first answer: 5 s from when its query started
+                wait = 0.3 if self.known else max(0.0, self.started + 5 - now)
+        if not fresh and w is not None:
+            w.join(wait)
+        with self.lock:
+            return self.value
+
+    def refresh_now(self, wait=30):
+        """After a change (mount, unmount, a tool installed): the new answer, waiting up to `wait` seconds."""
+        with self.lock:
+            self.at = 0.0
+            self.known = False if self.worker is None else self.known
+        return self.get(wait)
+
+
+MOUNTED = Slow(lambda: __import__("mountplay").mounted(), max_age=15, default=[])
+TOOLS_STATUS = Slow(lambda: __import__("tools").status(), max_age=60, default={})
+
+
 def play_info(pkg, disc):
     import mountplay, tools
+    MOUNTED.get(wait=0)                                  # both slow answers are asked for at the same time
+    TOOLS_STATUS.get(wait=0)
     info = disc_info(pkg, disc)
     lib = library_root()
     imgs = {}
@@ -1336,14 +1394,11 @@ def play_info(pkg, disc):
         info["wine_versions"] = list(winerun.VERSIONS)
         import wineextras
         info["wine_extras"] = sorted(wineextras.enabled(os.path.join(lib, "play", pkg, "wine")))
-    info["tools"] = tools.status()
+    info["tools"] = dict(TOOLS_STATUS.get())
     if hostos.LINUX:
         info["tools"]["cdemu"] = mountplay.cdemu_ready()
         info["tools"]["cdemu_installed"] = bool(shutil.which("cdemu"))
-    try:
-        info["mounted"] = mountplay.mounted()
-    except Exception:
-        info["mounted"] = []
+    info["mounted"] = list(MOUNTED.get())
     return info
 
 
@@ -1383,10 +1438,12 @@ def play_op(d):
     iso = img[:-4] + ".iso" if img.endswith(".cue") else img
     if op == "mount":
         letter = mountplay.mount(img, music=bool(d.get("music")))
+        MOUNTED.refresh_now()
         hostos.open_path(letter if hostos.LINUX else letter + "\\")
         return True, (f"Mounted at {letter}" if hostos.LINUX else f"Mounted as {letter}")
     if op == "unmount" and hostos.LINUX:
         mountplay.unmount_all([lib] + [copy_root(c) for c in ("original", "fixed", "patched")])
+        MOUNTED.refresh_now()
         return True, "Unmounted"
     if op == "unmount":
         mountplay.unmount_all_wincdemu()
@@ -1395,6 +1452,7 @@ def play_op(d):
                 mountplay.unmount_iso(m["image"])
             except Exception:
                 pass
+        MOUNTED.refresh_now()
         return True, "Unmounted"
     if op in ("dosbox_shell", "dosbox_install", "dosbox_play"):
         if not tools.status()["dosbox"]:
@@ -2514,8 +2572,7 @@ class H(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "bad package"})
             return self._send(200, {c: tree(os.path.join(copy_root(c), pkg), 3) for c in COPIES})
         if u.path == "/api/tools":
-            import tools
-            return self._send(200, tools.status())
+            return self._send(200, TOOLS_STATUS.refresh_now(wait=10))
         if u.path == "/api/disc":
             pkg, disc = q.get("package", [""])[0], q.get("disc", ["1"])[0]
             if not pkg or any(ch in pkg for ch in "\\/:") or not disc.isdigit():
@@ -2545,8 +2602,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, drive_card(letter))
         if u.path == "/api/share":
             v = _share().owner_view()
-            import tools
-            v["tool_ready"] = tools.status().get("cloudflared", False)
+            v["tool_ready"] = TOOLS_STATUS.get().get("cloudflared", False)
             hidden = []
             v["games"] = [{"package": p["package"], "title": ("Movie: " if p.get("kind") == "movie" else "") + p["title"]}
                           for p in share_catalogue(hidden)]
@@ -3039,6 +3095,8 @@ def main():
     with open(PORT_FILE, "w") as f:
         f.write(f"{port} {TOKEN}")
     url = f"http://127.0.0.1:{port}/?t={TOKEN}"
+    MOUNTED.get(wait=0)                                  # warm the slow answers while the window opens
+    TOOLS_STATUS.get(wait=0)
     DRIVE.start()
     threading.Thread(target=command_watch, daemon=True).start()
     threading.Thread(target=refresh_redump, daemon=True).start()

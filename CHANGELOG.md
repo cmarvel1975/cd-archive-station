@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.16.3] - 2026-12-21
+
+### Improved
+- **The Library opens games quickly while a disc is being read.** Opening a game asked Windows, every time, which disc images are mounted (PowerShell) and whether DirectX, DirectPlay and WinCDEmu are installed: about 3 seconds on DigiDesktop when idle, and much longer while the drive was busy reading, because Windows waits on the busy drive to answer. Those answers are now kept and refreshed in the background; a game opens with the last answer at once. After you mount, unmount or install a tool, the app asks again before it answers, so what you see stays right.
+
+### Tested
+- Measured on DigiDesktop during a read: the game page's request took 1.4 s, of which 2.1 s (first call) was the helper check and 1.15 s the mount list; the game data itself takes 0.01 s.
+- Tests with queries that never answer: a game page answers within 5 s the first time after start and at once after that.
+
 ## [0.16.2] - 2026-12-21
 
 ### Fixed
