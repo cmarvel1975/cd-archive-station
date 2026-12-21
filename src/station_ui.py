@@ -505,6 +505,43 @@ class Job:
             notify_done(*msg)
         self._auto_patches(action, p.returncode, stopped)
         self._auto_repair(action, p.returncode, stopped)
+        self._problem_report(action, p.returncode, stopped)
+
+    def job_lines(self):
+        """The last task's own output (from its "> action" line on)."""
+        lines = list(self.log)
+        start = max((i for i, l in enumerate(lines) if l.startswith("> ")), default=0)
+        return lines[start:][-300:]
+
+    def _problem_report(self, action, code, stopped):
+        """A failed task can be reported to GitHub; an app crash (a Python traceback) is sent on its own when
+        Settings has a GitHub token and "Send crash reports" is on."""
+        import bugreport
+        self.info.pop("report", None)
+        if stopped or code == 0:
+            return
+        lines = self.job_lines()
+        crash = bugreport.has_crash(lines)
+        found = job_diagnosis(self.info.get("meta"), lines)
+        r = bugreport.build(action, APP_VERSION, lines, note=diagnosis_note(found), meta=self.info.get("meta"))
+        self.info["report"] = {"crash": crash, "fingerprint": r["fingerprint"], "title": r["title"],
+                               "kinds": sorted({f["kind"] for f in found}),
+                               "worth": crash or any(f["report"] for f in found) or not found}
+        tok = github_token()
+        if not (crash and tok and cfg().get("auto_report", True)):
+            return
+        info = self.info
+
+        def go():
+            try:
+                out = bugreport.send(cfg().get("update_repo") or UPDATE_REPO, r, tok, STATE)
+                if out.get("url"):
+                    info.setdefault("report", {})["url"] = out["url"]
+                    self.log.append(f"< problem report: {out['url']}" + (" (already reported today)" if out.get("skipped") else ""))
+            except Exception as e:                   # noqa: BLE001 (no network, token without issue rights)
+                info.setdefault("report", {})["error"] = str(e)[:200]
+                applog_ui(f"problem report not sent: {e}")
+        threading.Thread(target=go, daemon=True, name="problem-report").start()
 
     def _auto_patches(self, action, code, stopped):
         """A game added (or read again): look its patches up when that hasn't been done this month."""
@@ -917,6 +954,8 @@ def disc_info(pkg, disc):
         import cdarchive
         out["rescan"] = cdarchive.rescan_reasons(r)
         out["seconds"] = r.get("seconds")
+        import diagnose
+        out["diagnosis"] = diagnose.disc(r)
     except (OSError, ValueError):
         pass
     od = os.path.join(copy_root("original"), pkg, f"Disc_{nn}")
@@ -1051,6 +1090,7 @@ def state():
                                                "chd_copy": bool(c.get("chd_copy", False)),
                                                "update_check_hours": c.get("update_check_hours", UPDATE_EVERY_H),
                                                "github_token_set": bool(c.get("github_token_dpapi") or c.get("github_token")),
+                                               "auto_report": c.get("auto_report", True),
                                                "virustotal_key_set": has_secret(c, "virustotal_key"),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
             "update": dict(UPDATE), "update_auto": {k: AUTO_UPDATE.get(k) for k in ("checked", "latest", "newer", "name", "url", "notes")},
@@ -2323,6 +2363,51 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def job_diagnosis(meta, lines):
+    """What caused the last task's trouble: the app, copy protection or the disc (diagnose.disc)."""
+    import diagnose
+    meta = meta or {}
+    r = {}
+    try:
+        if meta.get("package") and str(meta.get("disc", "")).isdigit():
+            r = json.load(open(os.path.join(copy_root("original"), norm_name(meta["package"]),
+                                            f"Disc_{int(meta['disc']):02d}", "read_result.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        r = {}
+    return diagnose.disc(r, lines)
+
+
+def diagnosis_note(found):
+    import diagnose
+    return (diagnose.summary(found) + ". " + " ".join(f["cause"] for f in found)) if found else ""
+
+
+def report_problem(d):
+    """Report the last failed task: send it with the token from Settings when asked and possible, else open
+    GitHub's new-issue page filled in (you press Submit there). Returns (http status, reply)."""
+    import bugreport
+    if JOB.running() or not JOB.info.get("report"):
+        return 409, {"ok": False, "message": "There is no failed task to report."}
+    lines = JOB.job_lines()
+    note = " ".join(x for x in (str(d.get("note") or "")[:2000], diagnosis_note(job_diagnosis(JOB.info.get("meta"), lines))) if x)
+    r = bugreport.build(JOB.info.get("action") or "task", APP_VERSION, lines, note=note, meta=JOB.info.get("meta"))
+    repo = cfg().get("update_repo") or UPDATE_REPO
+    tok = github_token()
+    if tok and d.get("send", True):
+        try:
+            out = bugreport.send(repo, r, tok, STATE)
+            JOB.info["report"]["url"] = out.get("url")
+            return 200, {"ok": True, "url": out.get("url"), "message": "Already reported today." if out.get("skipped")
+                         else "Reported as a new issue." if out.get("new") else "Added to the issue already open for it."}
+        except Exception as e:                       # noqa: BLE001 falls back to the browser page
+            applog_ui(f"problem report not sent: {e}")
+    url = bugreport.issue_url(repo, r)
+    import webbrowser
+    webbrowser.open(url)
+    return 200, {"ok": True, "url": url, "opened": True,
+                 "message": "GitHub's new-issue page opened, filled in: press Submit there (you need to be signed in)."}
+
+
 def vtuple(v):
     return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3]) or (0,)
 
@@ -2649,6 +2734,8 @@ class H(BaseHTTPRequestHandler):
         except ValueError:
             return self._send(400, {"error": "bad json"})
         p = self.path
+        if p == "/api/report":
+            return self._send(*report_problem(d))
         if p == "/api/run":
             ok, msg = run_action(d)
             return self._send(200 if ok else 409, {"ok": ok, "message": msg})
@@ -2758,6 +2845,8 @@ class H(BaseHTTPRequestHandler):
                 c["protection_scan"] = bool(d["protection_scan"])
             if "auto_repair" in d:
                 c["auto_repair"] = bool(d["auto_repair"])
+            if "auto_report" in d:
+                c["auto_report"] = bool(d["auto_report"])
             if "chd_copy" in d:
                 c["chd_copy"] = bool(d["chd_copy"])
             if str(d.get("update_check_hours", "")).isdigit():

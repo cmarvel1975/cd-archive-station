@@ -1779,6 +1779,11 @@ def write_read_report(ddir, base, title, r, imp, status, verdict):
             L += [f"- `{f['path']}`: {f['sectors']} sector(s)" for f in imp["files"]]
         if imp.get("outside"):
             L.append(f"- {imp['outside']} sector(s) outside every file ({imp.get('past_end', 0)} after the end of the file system)")
+    import diagnose
+    found = diagnose.disc(r)
+    if found:                                     # the disc, copy protection or the app: what to do next differs
+        L += ["", "## What caused the errors", "", f"- {diagnose.summary(found)}"]
+        L += [f"- **{f['cause']}** {f['detail']}" for f in found]
     p = r.get("protection")
     if p:
         L += ["", "## Copy protection", "", f"- Found: **{p['name']}** (files: {', '.join(p.get('markers', [])[:8])})"]

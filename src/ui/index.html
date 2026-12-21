@@ -454,6 +454,7 @@ body:not(.lx) .lx-only{display:none!important}
             </div>
             <button class="btn" id="b-finishnow" style="width:100%;margin-top:8px;display:none" title="Stop retrying damaged sectors and save what is proven now" aria-label="Stop retrying damaged sectors and save what is proven now">Finish now and save</button>
             <button class="btn danger" id="b-cancel" style="width:100%;margin-top:8px;display:none">Stop current task</button>
+            <button class="btn" id="b-report" style="width:100%;margin-top:8px;display:none" title="Send this problem to the developers as a GitHub issue. User and PC names, home folders, addresses and keys are removed first; the issue is public." aria-label="Report this problem to the developers">📨 Report this problem</button>
           </div>
           <details class="card glass how" id="howbox">
             <summary>How it works</summary>
@@ -707,6 +708,7 @@ body:not(.lx) .lx-only{display:none!important}
         <div class="grid2" style="margin-bottom:14px"><div><label class="f" for="c-updh" title="The app looks for a new version when it opens and then every this many hours while it stays open. It never installs without your click. 0 = only when you press Check for updates">Check for updates every (hours, 0 = off)</label><input class="in" id="c-updh" type="number" min="0" max="168"></div></div>
         <label class="check" style="margin-bottom:14px" title="After a read, BinaryObjectScanner looks through the saved image's programs and names the copy protection (SafeDisc 2.70, SecuROM, StarForce...)"><input type="checkbox" id="c-prot"> Scan the saved image for copy protection</label>
         <label class="check" style="margin-bottom:14px" title="When a read leaves game files damaged, the app looks for the same files online (Internet Archive, by the game's title and its redump.org name), uses only a copy that equals every byte the disc gave, virus-checks it and writes a fixed copy. The original image is never changed."><input type="checkbox" id="c-autorep"> Repair damaged files on their own after a read</label>
+        <label class="check" style="margin-bottom:14px" title="When the app itself crashes during a task, it files the problem as a GitHub issue (or adds to the one already open for it), at most once a day per problem. Needs a GitHub token in Settings that may write issues on the app's repository. User and PC names, home folders, addresses and keys are removed first; the issue is public. Without a token, the Station page offers a Report button that opens the issue page for you to submit."><input type="checkbox" id="c-autoreport"> Send crash reports to the developers on their own</label>
         <label class="check" style="margin-bottom:14px" title="After a read, also save a MAME CHD next to the CUE/BIN: about half the size and opened directly by emulators. It is kept only when unpacking it gives back exactly the same bytes"><input type="checkbox" id="c-chd"> Also save a compact copy (CHD) for emulators</label>
         <div class="grid2" style="margin-bottom:14px"><div><label class="f" for="c-rec" title="PAR2 recovery files saved next to each image: they repair damage to the saved files on disk (bit rot) without a second copy. 0 = off">Recovery files (% of the image, 0 = off)</label><input class="in" id="c-rec" type="number" min="0" max="30"></div></div>
         <button class="btn primary" id="c-save">Save settings</button>
@@ -988,6 +990,9 @@ function render(s) {
   ['#b-image','#b-ident','#b-salv','#b-eject','#b-finish'].forEach(b => $(b).disabled = run || (nodrive && b !== '#b-finish'));
   renderSet(s.game_set);
   $('#b-cancel').style.display = run && !job.stopping ? 'flex' : 'none';
+  const rp = !run && job.report && job.report.worth && job.exit && job.ended && Date.now() / 1000 - job.ended < 3600 ? job.report : null, rb = $('#b-report');
+  rb.style.display = rp ? 'flex' : 'none';
+  if (rp) { rb.textContent = rp.url ? '📨 Reported: open the issue' : '📨 Report this problem'; rb.dataset.url = rp.url || ''; }
   $('#b-finishnow').style.display = run && job.action === 'image' && job.engine === 'deep' && !job.stopping && !job.finishing ? 'flex' : 'none';
   // status
   const p = s.progress, txt = p ? p.text : '';
@@ -1245,6 +1250,12 @@ $('#b-image').onclick = () => {
 $('#b-salv').onclick = () => { const f = form(); if (!f.title || !f.package) return toast('Enter the title first (or press Identify).'); run('salvage'); };
 $('#b-eject').onclick = () => run('eject');
 $('#b-finish').onclick = () => { const f = form(); if (!f.package) return toast('Enter the folder name of the game to close.'); run('finish', {}); };
+$('#b-report').onclick = async () => {
+  const b = $('#b-report');
+  if (b.dataset.url) { window.open(b.dataset.url, '_blank', 'noopener'); return; }
+  try { b.disabled = true; const r = await api('/api/report', {}); toast(r.message || 'Reported'); if (r.url && !r.opened) b.dataset.url = r.url; }
+  catch (e) { toast(e.message); } finally { b.disabled = false; }
+};
 $('#b-finishnow').onclick = async () => { if (!confirm('Stop retrying the damaged spots and save the image now? Everything proven so far is kept; the damaged sectors stay marked so Repair can fill them later.')) return; try { await api('/api/finish_now', {}); toast('Finishing: saving what is proven'); } catch (e) { toast(e.message); } };
 $('#b-cancel').onclick = async () => { if (!confirm('Stop the current task? Nothing is marked as saved.')) return; await api('/api/cancel', {}); toast('Stopping…'); try { S = await api('/api/state'); render(S); } catch (e) { } };
 try { $('#howbox').open = localStorage.getItem('howOpen') === '1'; } catch (e) {}
@@ -1453,6 +1464,10 @@ async function patchPanel(pkg, disc) {
   clearTimeout(PATCH_TIMER);
   if (st.busy) PATCH_TIMER = setTimeout(() => patchPanel(pkg, disc), 1500);
 }
+const DIAG_ICON = {software: '🐞', protection: '🔒', media: '💿'};
+function diagnosisHtml(list) {
+  return (list || []).map(f => `<div class="verdict ${f.kind === 'protection' && !f.report ? 'ok' : 'warn'}" style="font-size:13.5px" title="${esc(f.detail || '')}">${DIAG_ICON[f.kind] || '🔎'} <b>${f.kind === 'media' ? 'Disc damage' : f.kind === 'protection' ? 'Copy protection' : 'App problem'}:</b> ${esc(f.cause)}${f.report ? ' <b>Worth a report.</b>' : ''}</div>`).join('');
+}
 function lastRepairHtml(r) {
   if (!r) return '';
   const left = (r.still_damaged || []).length, how = r.auto ? ' (with an Internet Archive search)' : '';
@@ -1472,6 +1487,7 @@ function discBox(pkg, n, info, row) {
     ${impactHtml(info.impact)}
     ${info.music ? `<div class="verdict ${info.music.all_matched ? 'ok' : 'warn'}" style="font-size:13.5px">🎵 ${esc(info.music.summary || '')}</div>` : ''}
     ${info.flac ? `<div class="verdict ok" style="font-size:13.5px">🎶 ${esc(info.flac.note || '')}</div>` : ''}
+    ${diagnosisHtml(info.diagnosis)}
     ${lastRepairHtml(info.last_repair)}
     ${(info.rescan || []).length ? `<div class="verdict warn" style="font-size:13.5px" title="Listed in RESCAN_LIST.md in the library folder">🔁 <b>Read again later with a better drive:</b> ${info.rescan.map(esc).join('; ')}</div>` : ''}
     <div class="acts">
@@ -1921,7 +1937,7 @@ $('#scrim').onclick = closeDrawer; addEventListener('keydown', e => { if (e.key 
 /* settings */
 function fillSettings() {
   if (!S) return; const c = S.config;
-  $('#c-lib').value = c.library_root; $('#c-mode').value = c.read_mode; $('#c-plan').value = c.read_plan; $('#c-min').value = c.reread_minutes; $('#c-eject').checked = !!c.eject_after; $('#c-prot').checked = c.protection_scan !== false; $('#c-autorep').checked = c.auto_repair !== false; $('#c-chd').checked = !!c.chd_copy; $('#c-rec').value = c.recovery_percent ?? 5; $('#c-updh').value = c.update_check_hours ?? 6;
+  $('#c-lib').value = c.library_root; $('#c-mode').value = c.read_mode; $('#c-plan').value = c.read_plan; $('#c-min').value = c.reread_minutes; $('#c-eject').checked = !!c.eject_after; $('#c-prot').checked = c.protection_scan !== false; $('#c-autorep').checked = c.auto_repair !== false; $('#c-autoreport').checked = c.auto_report !== false; $('#c-chd').checked = !!c.chd_copy; $('#c-rec').value = c.recovery_percent ?? 5; $('#c-updh').value = c.update_check_hours ?? 6;
   const ds = new Set([...(S.drive.drives || []), c.drive]);
   const virt = new Set(S.drive.virtual || []);
   $('#c-drive').innerHTML = [...ds].map(d => `<option value="${esc(d)}" ${d === c.drive ? 'selected' : ''}>${esc(d)}${virt.has(d) ? ' (virtual drive, for mounted images)' : ''}</option>`).join('');
@@ -2005,7 +2021,7 @@ function renderUpdate(u) {
   if (u.stage === 'installing' && !updClosing) { updClosing = true; toast(u.message); setTimeout(() => window.close(), 3500); }
   if (u.stage === 'error') $('#u-install').style.display = '';
 }
-$('#c-save').onclick = async () => { try { await api('/api/config', {library_root:$('#c-lib').value, drive:$('#c-drive').value, read_mode:$('#c-mode').value, read_plan:$('#c-plan').value, reread_minutes:$('#c-min').value, eject_after:$('#c-eject').checked, protection_scan:$('#c-prot').checked, auto_repair:$('#c-autorep').checked, chd_copy:$('#c-chd').checked, recovery_percent:$('#c-rec').value, update_check_hours:$('#c-updh').value}); toast('Settings saved'); } catch (e) { toast(e.message); } };
+$('#c-save').onclick = async () => { try { await api('/api/config', {library_root:$('#c-lib').value, drive:$('#c-drive').value, read_mode:$('#c-mode').value, read_plan:$('#c-plan').value, reread_minutes:$('#c-min').value, eject_after:$('#c-eject').checked, protection_scan:$('#c-prot').checked, auto_repair:$('#c-autorep').checked, auto_report:$('#c-autoreport').checked, chd_copy:$('#c-chd').checked, recovery_percent:$('#c-rec').value, update_check_hours:$('#c-updh').value}); toast('Settings saved'); } catch (e) { toast(e.message); } };
 
 fit(); poll();
 if (location.hash) { const b = document.querySelector(`.nav[data-view="${location.hash.slice(1)}"]`); if (b) setTimeout(() => b.click(), 300); }
