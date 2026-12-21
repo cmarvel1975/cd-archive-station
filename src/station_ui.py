@@ -356,7 +356,7 @@ class DriveWatch(threading.Thread):
 
 
 DONE_TITLES = {"image": "Disc read", "refine": "Second try at damaged sectors", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
-               "extract": "File copy", "musiccheck": "Music track check", "health": "Library health check",
+               "extract": "File copy", "musiccheck": "Music track check", "music": "Music saved as FLAC", "health": "Library health check",
                "recovery": "Recovery files", "chd": "Compact copies", "prove": "Re-check of saved discs"}
 
 
@@ -735,6 +735,10 @@ def run_action(d):
         if not (pkg and disc.isdigit()):
             return False, "Choose a disc first."
         return JOB.start("musiccheck", ["musiccheck", "--package", pkg, "--disc", disc], meta)
+    if a == "music":
+        if not (pkg and disc.isdigit()):
+            return False, "Choose a disc first."
+        return JOB.start("music", ["music", "--package", pkg, "--disc", disc], meta)
     if a == "patch":
         if not (pkg and disc.isdigit() and str(d.get("patch", "")).strip()):
             return False, "Choose the patch file or folder."
@@ -901,6 +905,11 @@ def disc_info(pkg, disc):
     try:
         mc = json.load(open(os.path.join(od, "music_check.json"), encoding="utf-8"))
         out["music"] = {"summary": mc.get("summary"), "all_matched": mc.get("all_matched"), "date": mc.get("date")}
+    except (OSError, ValueError):
+        pass
+    try:
+        mf = json.load(open(os.path.join(library_root(), "music", pkg, f"Disc_{nn}", "music.json"), encoding="utf-8"))
+        out["flac"] = {"tracks": len(mf.get("tracks") or []), "note": mf.get("note"), "date": mf.get("date")}
     except (OSError, ValueError):
         pass
     return out
@@ -2688,6 +2697,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send(400, {"ok": False})
             root = d.get("root") if d.get("root") in COPIES else ("files" if d.get("root") == "files" else "original")
             target = os.path.join(copy_root(root), pkg, str(d.get("rel", "")))
+            if d.get("root") == "music":
+                target = os.path.join(library_root(), "music", pkg, str(d.get("rel", "")))
             if d.get("root") == "logs":
                 target = os.path.join(library_root(), "logs")
             if not inside_roots(target) or not os.path.exists(target):

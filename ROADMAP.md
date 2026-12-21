@@ -18,7 +18,7 @@ What the app does today, and how far each part has been proven. "Real media" mea
 | Damaged data discs (damage skip, re-read by disc turn, run-out sectors, per-file damage list) | Supported | Tests + real media (Games Disk v1/v2, Dungeon Siege, Icewind Dale, Soldier of Fortune, Vampire) |
 | Repair of damaged files from proven online/local copies (fixed copy, original kept) | Supported, results depend on a matching copy existing online | Tests + live Internet Archive and soggi.org lookups |
 | Identification against redump.org, AccurateRip and the CUETools database | Supported | Tests + real media |
-| Music tracks on CD (track-aware BIN/CUE, offset, Q subchannel, WAV, MusicBrainz names) | Partial: no FLAC access copies yet | Tests + real media (mixed-mode game discs) |
+| Music tracks on CD (track-aware BIN/CUE, offset, Q subchannel, MusicBrainz names, FLAC copies proven lossless) | Supported | Tests + real media (mixed-mode game discs); FLAC export tests only |
 | Copy-protected game discs (SafeDisc, LaserLock areas read as the disc has them; no decryption) | Supported for reading | Real media (Mafia, SafeDisc 2.70) |
 | Multi-disc sets (guided "disc N of M", eject, set state) | Supported | Tests + real media |
 | DVD-Video access copies (AV1 / HEVC / H.264 from readable, unencrypted VOBs; main feature and chapters from the IFO) | Supported for unencrypted discs; CSS discs are refused | Tests + an authored DVD (dvdauthor) |
@@ -77,7 +77,7 @@ What the app does today, and how far each part has been proven. "Real media" mea
 ### Phase 6 — Audio CD and mixed-mode
 - [x] Capture track-aware disc images such as BIN/CUE where supported.
 - [ ] Preserve track order, pregaps/gaps, offsets, and layout metadata to the extent the drive exposes them.
-- [ ] Extract lossless FLAC/WAV access tracks.
+- [x] Extract lossless FLAC/WAV access tracks.
 - [ ] Record metadata source/confidence and audio verification results where available.
 - [ ] Test audio discs and mixed-mode discs on representative drives, including read-error cases.
 

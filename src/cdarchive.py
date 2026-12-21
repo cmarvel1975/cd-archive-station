@@ -57,6 +57,7 @@ ROOT = os.path.join(LIB, "original")      # unaltered images, exactly as read fr
 FIXED_ROOT = os.path.join(LIB, "fixed")   # only when a damaged file was repaired from another copy
 PATCHED_ROOT = os.path.join(LIB, "patched")  # only when an official patch was applied
 FILES_ROOT = os.path.join(LIB, "files")   # only when no image could be made
+MUSIC_ROOT = os.path.join(LIB, "music")   # FLAC copies of a disc's music tracks (the image stays the original)
 RETRIES = 20
 INV = os.path.join(LIB, "INVENTORY.csv")
 SESSION = os.path.join(LIB, "SESSION_LOG.md")
@@ -1261,6 +1262,60 @@ def cmd_chd(a):
     txt = f"compact copies made for {made} of {len(dirs)} disc folder(s)"
     stage("library", txt)
     print("RESULT", json.dumps({"summary": txt, "made": made, "folders": len(dirs)}), flush=True)
+
+
+def cmd_music(a):
+    """Save the music tracks of a saved disc as FLAC files (musicflac.py), each proven identical to the disc.
+    Names come from MusicBrainz when the disc is known there; the read offset AccurateRip found is applied when
+    the saved files aren't offset-corrected yet."""
+    import musicflac
+    import audioverify
+    import tools
+    pkg = norm(a.package)
+    nn = f"{a.disc:02d}"
+    base = f"{pkg}_Disc_{nn}"
+    ddir = os.path.join(ROOT, pkg, f"Disc_{nn}")
+    r = None
+    for name in ("read_result.json", "standard_read.json"):
+        try:
+            r = json.load(open(os.path.join(ddir, name), encoding="utf-8"))
+            break
+        except (OSError, ValueError):
+            continue
+    if not r or not r.get("toc"):
+        print("ERROR this disc has no saved track list (read it with version 0.6 or later)")
+        sys.exit(6)
+    toc = r["toc"]
+    parts = audioverify.parts_from_cue(os.path.join(ddir, base + ".cue"), toc)
+    if not parts:
+        print("ERROR this disc has no music tracks saved as their own files")
+        sys.exit(6)
+
+    def load(name):
+        try:
+            return json.load(open(os.path.join(ddir, name), encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+    mc = load("music_check.json") or {}
+    shift = 0 if (mc.get("realigned") or "read_offset_samples" in r) else int(mc.get("shift") or 0)
+    ar = {t["n"]: (f"AccurateRip confidence {t['accuraterip']}" if t.get("accuraterip") else
+                   f"CTDB confidence {t['ctdb_match']}" if t.get("ctdb_match") else
+                   "not in AccurateRip or CTDB" if t.get("accuraterip") is None and t.get("ctdb_match") is None else
+                   "does not match AccurateRip/CTDB")
+          for t in mc.get("tracks") or [] if isinstance(t, dict) and "n" in t} or None
+    mb = load("musicbrainz.json")
+    row = next((x for x in rows() if x.get("software_package") == pkg), {})
+    title = str(row.get("title") or r.get("title") or pkg.replace("_", " ")).strip()
+    out = os.path.join(MUSIC_ROOT, pkg, f"Disc_{nn}")
+    ff = tools.ffmpeg(log=lambda m: stage(base, m))
+    res = musicflac.export(ff, toc, parts, out, album=title, source=base, shift=shift, mb=mb, accuraterip=ar,
+                           progress=lambda m: stage(base, m))
+    log_session(f"MUSIC FLAC {pkg} disc {nn}: {res['note']}")
+    stage(base, res["note"])
+    print("RESULT", json.dumps({"summary": res["note"], "ok": res["ok"], "folder": out,
+                                "tracks": len(res["tracks"])}), flush=True)
+    if not res["ok"]:
+        sys.exit(7)
 
 
 def cmd_musiccheck(a):
@@ -2796,6 +2851,8 @@ def main():
     hc.add_argument("--repair", action="store_true", help="repair damaged discs from their recovery files")
     rc_ = sp.add_parser("recovery", help="make PAR2 recovery files for a saved disc (or --all that have none)")
     rc_.add_argument("--package"); rc_.add_argument("--disc", type=int); rc_.add_argument("--all", action="store_true")
+    mu_ = sp.add_parser("music", help="save the music tracks of a saved disc as FLAC files, proven lossless")
+    mu_.add_argument("--package", required=True); mu_.add_argument("--disc", type=int, required=True)
     ch_ = sp.add_parser("chd", help="make a compact CHD copy of a saved disc (or --all that have none)")
     ch_.add_argument("--package"); ch_.add_argument("--disc", type=int); ch_.add_argument("--all", action="store_true")
     mc_ = sp.add_parser("musiccheck", help="check a saved disc's music tracks against AccurateRip and CTDB")
@@ -2814,7 +2871,7 @@ def main():
     fn = {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
      "finish": cmd_finish, "set": cmd_set, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill,
      "deep": cmd_deep, "refine": cmd_refine, "prove": cmd_prove, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
-     "musiccheck": cmd_musiccheck, "health": cmd_health, "recovery": cmd_recovery, "chd": cmd_chd, "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
+     "musiccheck": cmd_musiccheck, "music": cmd_music, "health": cmd_health, "recovery": cmd_recovery, "chd": cmd_chd, "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
     code = 0
     if a.c in AWAKE_COMMANDS:
         keep_awake()
