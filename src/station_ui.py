@@ -481,7 +481,21 @@ class Job:
         msg = done_message(action, p.returncode, stopped, self.info.get("meta"))
         if msg:
             notify_done(*msg)
+        self._auto_patches(action, p.returncode, stopped)
         self._auto_repair(action, p.returncode, stopped)
+
+    def _auto_patches(self, action, code, stopped):
+        """A game added (or read again): look its patches up when that hasn't been done this month."""
+        meta = self.info.get("meta") or {}
+        if action != "image" or code != 0 or stopped or not cfg().get("patch_lookup", True):
+            return
+        pkg = norm_name(meta.get("package", ""))
+        try:
+            import patches
+            if pkg and patches.due(library_root(), pkg):
+                start_patch_lookup(pkg, meta.get("title") or None)
+        except Exception as e:                       # noqa: BLE001
+            applog_ui(f"patch lookup {pkg}: {e}")
 
     def _auto_repair(self, action, code, stopped):
         """After a read with damaged files, look for proven copies of them online and build the fixed copy."""
@@ -1602,6 +1616,101 @@ def movie_busy():
     return MOVIE_STATE.get("stage") == "working"
 
 
+PATCH_BUSY = {}      # package -> what the patch lookup is doing now
+
+
+def _patch_check():
+    import safety
+    key = get_secret("virustotal_key")
+    return lambda path, label: safety.check(path, key)
+
+
+def _game_title(pkg):
+    return next((r.get("title") for r in inventory() if r.get("software_package") == pkg and r.get("title")),
+                pkg.replace("_", " "))
+
+
+def start_patch_lookup(pkg, title=None):
+    """Look the game's patches up in the background (a network task: it doesn't hold the drive)."""
+    import patches
+    if pkg in PATCH_BUSY:
+        return False
+    PATCH_BUSY[pkg] = {"message": "Looking up patches…", "started": time.time()}
+
+    def run():
+        try:
+            patches.lookup(library_root(), pkg, title or _game_title(pkg), check=_patch_check(),
+                           say=lambda m: PATCH_BUSY.get(pkg, {}).update(message=m))
+        except Exception as e:                       # noqa: BLE001  logged, the section shows the old list
+            applog_ui(f"patch lookup {pkg}: {e}")
+        finally:
+            PATCH_BUSY.pop(pkg, None)
+    threading.Thread(target=run, daemon=True).start()
+    return True
+
+
+def pick_patch_file():
+    """The system's Open dialog for a downloaded patch (EXE/MSI or the archive it came in). Returns a path or ''."""
+    exts = ["exe", "msi", "zip", "7z", "rar", "lzh", "cab"]
+    title = "Pick the patch you downloaded"
+    if hostos.LINUX:
+        return hostos.pick_file_linux(title, [f"*.{e}" for e in exts] + [f"*.{e.upper()}" for e in exts],
+                                      start=os.path.join(os.path.expanduser("~"), "Downloads"))
+    ps = ("Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}; "
+          f"$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = '{title}'; "
+          f"$d.Filter = 'Patches|{';'.join('*.' + e for e in exts)}|All files (*.*)|*.*'; "
+          "$d.InitialDirectory = [Environment]::GetFolderPath('UserProfile') + '\\Downloads'; "
+          "if ($d.ShowDialog($f) -eq 'OK') { $d.FileName }")
+    r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
+                       timeout=900, creationflags=NO_WINDOW)
+    return r.stdout.strip()
+
+
+def applog_ui(msg):
+    try:
+        import cdarchive
+        cdarchive.applog(msg, "WARN")
+    except Exception:                                # noqa: BLE001
+        pass
+
+
+def patch_op(d):
+    import patches
+    pkg = str(d.get("package") or "")
+    if not pkg or any(ch in pkg for ch in "\\/:") or pkg.startswith("."):
+        return False, "Choose a game first."
+    op, root = d.get("op"), library_root()
+    if op == "list":
+        st = patches.state(root, pkg)
+        return True, {**st, "busy": PATCH_BUSY.get(pkg), "linux": hostos.LINUX,
+                      "dir": os.path.join(patches.game_dir(root, pkg), "files")}
+    if op == "lookup":
+        return (True, "Looking up patches…") if start_patch_lookup(pkg) else (False, "Already looking.")
+    if op == "add":
+        path = str(d.get("path") or "") or pick_patch_file()
+        if not path:
+            return True, {"cancelled": True}
+        patches.add_file(root, pkg, path, check=_patch_check())
+        return True, "Patch added."
+    if op == "install":
+        return True, patches.install(root, pkg, str(d.get("id") or ""))
+    if op == "remove":
+        patches.remove_file(root, pkg, str(d.get("id") or ""))
+        return True, "Patch removed."
+    if op == "open":
+        os.makedirs(os.path.join(patches.game_dir(root, pkg), "files"), exist_ok=True)
+        hostos.open_path(os.path.join(patches.game_dir(root, pkg), "files"))
+        return True, "Opened."
+    if op == "url":
+        u = str(d.get("url") or "")
+        if not u.startswith(("https://", "http://")):
+            return False, "Not a web link."
+        import webbrowser
+        webbrowser.open(u)
+        return True, "Opened in the browser."
+    return False, "Unknown patch action."
+
+
 def movie_op(d):
     import movies
     op = d.get("op")
@@ -2459,6 +2568,12 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/art":
             try:
                 ok, msg = art_op(d)
+            except Exception as e:                    # noqa: BLE001  shown to the user
+                ok, msg = False, str(e)
+            return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
+        if p == "/api/patches":
+            try:
+                ok, msg = patch_op(d)
             except Exception as e:                    # noqa: BLE001  shown to the user
                 ok, msg = False, str(e)
             return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})

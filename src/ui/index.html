@@ -264,6 +264,14 @@ td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 .subform{margin-top:12px;padding:12px;border-radius:12px;border:1px dashed var(--line2);display:none}
 .subform.on{display:block}
 .iares{max-height:220px;overflow:auto;margin-top:8px;font-size:13.5px}
+.patchbox{border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-top:14px;background:var(--panel2)}
+.patchbox h3{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.patchrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 0;border-top:1px solid var(--line)}
+.patchrow:first-of-type{border-top:0}
+.patchrow .pn{flex:1;min-width:200px;font-size:14px}
+.patchrow .pn small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
+.patchbusy .spin{display:inline-block;width:12px;height:12px;border:2px solid var(--line2);border-top-color:var(--accent);border-radius:50%;animation:spin 1s linear infinite;vertical-align:-2px;margin-right:6px}
+.patchbusy{min-height:22px;font-size:13px;color:var(--muted);margin-top:6px}
 .iares label{display:flex;gap:8px;align-items:flex-start;padding:5px 4px;border-bottom:1px solid var(--line);cursor:pointer}
 .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
 .tab{padding:7px 13px;border-radius:10px;border:1px solid var(--line2);background:none;cursor:pointer;font-weight:600;font-size:13.5px;color:var(--text2)}
@@ -1393,6 +1401,7 @@ async function openPkg(name) {
     </div>
     ${p.state === 'COMPLETE' ? '' : `<div class="verdict" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:10px 0"><span style="flex:1;min-width:220px">Still open: ${discs.length} of ${p.expected || discs.length} disc${(p.expected || discs.length) === 1 ? '' : 's'} read. Close it once every disc is read: only closed games can be shared.</span><button class="btn primary" id="dr-close">Close game</button></div>`}
     <div id="dr-art"></div>
+    <div id="dr-patches" class="patchbox"><h3>Patches</h3><div class="muted" style="font-size:13px">Loading…</div></div>
     ${discs.length ? discs.map(n => discBox(name, n, infos[n], p.discs.find(d => String(+d.disc_number) === n))).join('') : '<p class="muted">No disc yet.</p>'}
     ${COPIES.map(c => (t[c] || []).length ? `<h3 style="margin:24px 0 8px;display:flex;align-items:center;gap:10px"><span class="cp ${c} on">${c}</span><span class="muted" style="font-size:13px;font-weight:400">${COPY_TXT[c]}</span>
       <button class="iconbtn" data-open="1" data-pkg="${esc(name)}" data-root="${c}" data-rel="" title="${FM}" aria-label="${FM}" style="margin-left:auto"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></h3>
@@ -1402,6 +1411,38 @@ async function openPkg(name) {
     try { await api('/api/run', {action:'finish', package:name, title:p.title, expected:String(p.expected || '')}); toast('Closing ' + p.title); setTimeout(async () => { await loadLibrary(); openPkg(name); }, 2500); } catch (e) { toast(e.message); }
   };
   artPanel($('#dr-art'), 'games', name, p.title, p.art);
+  patchPanel(name, discs[0] || '1');
+}
+let PATCH_TIMER = null;
+async function patchOp(body) { return (await api('/api/patches', body)).result; }
+async function patchPanel(pkg, disc) {
+  const el = document.getElementById('dr-patches'); if (!el || !DR || DR.name !== pkg) return;
+  let st; try { st = await patchOp({op:'list', package:pkg}); } catch (e) { el.querySelector('div').textContent = e.message; return; }
+  const ico = d => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const files = st.files || [], links = (st.found || []).filter(f => !files.some(x => x.url && x.url === f.url));
+  const sep = (st.dir || '').includes('\\') ? '\\' : '/';
+  el.innerHTML = `<h3>Patches <span class="muted" style="font-size:13px;font-weight:400">${st.looked_up ? 'looked up ' + esc(st.looked_up.slice(0, 10)) : 'not looked up yet'}</span>
+      <button class="iconbtn" style="margin-left:auto" data-pop="lookup" title="Look for patches online again" aria-label="Look for patches online again" ${st.busy ? 'disabled' : ''}>${ico('<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>')}</button>
+      <button class="iconbtn" data-pop="add" title="Add a patch file you downloaded" aria-label="Add a patch file you downloaded">${ico('<path d="M12 5v14M5 12h14"/>')}</button>
+      <button class="iconbtn" data-pop="open" title="Open the patch folder" aria-label="Open the patch folder">${ico('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>')}</button></h3>
+    <div class="patchbusy">${st.busy ? `<span class="spin"></span> ${esc(st.busy.message || 'Working…')}` : (files.length ? `${files.length} patch file${files.length === 1 ? '' : 's'} in the library, each virus-checked.` : 'No patch file in the library yet.')}</div>
+    ${files.map(f => `<div class="patchrow"><div class="pn"><b>${esc(f.name || f.file)}</b>${f.version ? ` <span class="badge b-ok">v${esc(f.version)}</span>` : ''}
+        <small>${esc(f.file)} · ${fmtB(f.size)} · ${esc(f.source || '')} · virus check: ${esc(f.virus_check || '')}${(f.installed || []).length ? ` · installed ${esc(f.installed[f.installed.length - 1].when.slice(0, 10))}` : ''}</small></div>
+        <button class="btn" data-pinst="${esc(f.id)}" title="${st.linux ? 'Runs the patch in the game\'s Wine prefix' : 'Runs the patch; point it at the installed game'}">Install</button>
+        <button class="btn" data-ppatch="${esc(f.file)}" title="A separate patched disc image (patched folder); the original stays as it is">Patched copy</button>
+        <button class="iconbtn" data-prm="${esc(f.id)}" title="Remove this patch file" aria-label="Remove this patch file">${ico('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>')}</button></div>`).join('')}
+    ${links.length ? `<div class="muted" style="font-size:13px;margin-top:10px">Found online${links.some(f => f.kind === 'page') ? ' (pages that need their own download click: download it, then press + to add the file)' : ''}:</div>
+      ${links.map(f => `<div class="patchrow"><div class="pn">${esc(f.name)}${f.version ? ` <span class="badge">v${esc(f.version)}</span>` : ''}${f.system && f.system !== 'windows' ? ` <span class="badge">${esc(f.system)}</span>` : ''}
+        <small>${esc(f.source)}${f.note ? ' · ' + esc(f.note) : ''}${f.refused ? ' · <b>not used: ' + esc(f.refused) + '</b>' : ''}</small></div>
+        <button class="btn" data-purl="${esc(f.url)}">Open page</button></div>`).join('')}` : (st.looked_up && !files.length ? '<div class="muted" style="font-size:13px;margin-top:8px">No patch was found online for this title. If the game has one, download it and press + to add it.</div>' : '')}`;
+  el.querySelectorAll('[data-pop]').forEach(b => b.onclick = async () => {
+    try { const r = await patchOp({op:b.dataset.pop, package:pkg}); if (b.dataset.pop !== 'open') { if (!(r && r.cancelled)) toast(typeof r === 'string' ? r : 'Done'); patchPanel(pkg, disc); } } catch (e) { toast(e.message); } });
+  el.querySelectorAll('[data-pinst]').forEach(b => b.onclick = async () => { try { toast(await patchOp({op:'install', package:pkg, id:b.dataset.pinst}) || 'Started'); patchPanel(pkg, disc); } catch (e) { toast(e.message); } });
+  el.querySelectorAll('[data-prm]').forEach(b => b.onclick = async () => { if (!confirm('Remove this patch file from the library?')) return; try { await patchOp({op:'remove', package:pkg, id:b.dataset.prm}); patchPanel(pkg, disc); } catch (e) { toast(e.message); } });
+  el.querySelectorAll('[data-purl]').forEach(b => b.onclick = async () => { try { await patchOp({op:'url', package:pkg, url:b.dataset.purl}); } catch (e) { toast(e.message); } });
+  el.querySelectorAll('[data-ppatch]').forEach(b => b.onclick = () => doAction('patch', pkg, disc, {patch: st.dir + sep + b.dataset.ppatch}));
+  clearTimeout(PATCH_TIMER);
+  if (st.busy) PATCH_TIMER = setTimeout(() => patchPanel(pkg, disc), 1500);
 }
 function discBox(pkg, n, info, row) {
   const cs = Object.keys(info.copies || {}); const st = row ? row.verification_status : info.status;
