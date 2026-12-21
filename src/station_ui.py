@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.15.0"
+APP_VERSION = "0.15.1"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -1692,6 +1692,21 @@ def patch_op(d):
             return True, {"cancelled": True}
         patches.add_file(root, pkg, path, check=_patch_check())
         return True, "Patch added."
+    if op == "fetch":
+        if pkg in PATCH_BUSY:
+            return False, "Already working on this game's patches."
+        url = str(d.get("url") or "")
+        PATCH_BUSY[pkg] = {"message": "Downloading and virus-checking the patch…", "started": time.time()}
+
+        def run():
+            try:
+                patches.fetch(root, pkg, url, check=_patch_check())
+            except Exception as e:                   # noqa: BLE001  saved on the link as its reason
+                applog_ui(f"patch fetch {pkg}: {e}")
+            finally:
+                PATCH_BUSY.pop(pkg, None)
+        threading.Thread(target=run, daemon=True).start()
+        return True, "Downloading…"
     if op == "install":
         return True, patches.install(root, pkg, str(d.get("id") or ""))
     if op == "remove":

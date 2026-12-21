@@ -185,3 +185,26 @@ class StoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FetchOneTests(unittest.TestCase):
+    def test_owner_fetches_a_listed_direct_download(self):
+        with tempfile.TemporaryDirectory() as root:
+            patches._save(root, "G", {"found": [{"name": "Extra", "version": "", "url": "https://www.soggi.org/x.7z",
+                                                 "kind": "direct", "source": "soggi.org", "system": "windows"},
+                                                {"name": "Page", "url": "https://www.patches-scrolls.de/p/1", "kind": "page",
+                                                 "source": "PCGamingWiki"}]})
+
+            def fetch(url, dest_dir, max_bytes=0):
+                os.makedirs(dest_dir, exist_ok=True)
+                p = os.path.join(dest_dir, "x.7z")
+                open(p, "wb").write(b"7z")
+                return p
+            ok = lambda p, label: {"ok": True, "verdict": "clean", "sha256": "cd"}     # noqa: E731
+            with patch.object(patches.repair, "url_fetch", fetch):
+                st = patches.fetch(root, "G", "https://www.soggi.org/x.7z", check=ok)
+                self.assertEqual(st["files"][0]["name"], "Extra")
+                with self.assertRaises(RuntimeError):                 # a page link is never fetched by the app
+                    patches.fetch(root, "G", "https://www.patches-scrolls.de/p/1", check=ok)
+                with self.assertRaises(RuntimeError):                 # nor a link that wasn't found by the lookup
+                    patches.fetch(root, "G", "https://evil.example/x.exe", check=ok)

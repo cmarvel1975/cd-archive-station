@@ -289,6 +289,32 @@ def lookup(root, pkg, title, check=None, say=lambda m: None, fetch_max=AUTO_FETC
     return _save(root, pkg, st)
 
 
+def fetch(root, pkg, url, check=None):
+    """Download one direct link the lookup found (the owner pressed Download), virus-check it and keep it."""
+    st = state(root, pkg)
+    f = next((x for x in st["found"] if x.get("url") == url), None)
+    if not f or f.get("kind") != "direct":
+        raise RuntimeError("Only a direct download that the lookup found can be fetched here; open the page instead.")
+    work = repair._work("cdas_patch_")
+    try:
+        try:
+            path = repair.url_fetch(url, work, max_bytes=MAX_PATCH)
+        except Exception as e:                       # noqa: BLE001  shown on the link
+            f["refused"] = f"download failed: {e}"
+            _save(root, pkg, st)
+            raise RuntimeError(f["refused"])
+        entry, why = _store(root, pkg, st, path, check, source=f["source"], url=url, name=f["name"],
+                            version=f.get("version", ""), system=f.get("system", "windows"))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if why:
+        f["refused"] = why
+        _save(root, pkg, st)
+        raise RuntimeError("Refused by the virus check: " + why)
+    f.pop("refused", None)
+    return _save(root, pkg, st)
+
+
 def add_file(root, pkg, path, check=None, name=""):
     """A patch file the owner downloaded (from a page that needs its own click): checked and copied in."""
     path = path.strip().strip('"')
