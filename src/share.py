@@ -103,7 +103,7 @@ def code_hash(c):
 
 
 # The owner's logs, hash lists and read-recovery reports stay on this PC.
-PRIVATE_SUFFIXES = (".log", ".hashes.txt", "read_report.md", "read_log.jsonl", "read_result.json", ".part.mp4", ".mpg.tmp")
+PRIVATE_SUFFIXES = (".log", ".hashes.txt", "read_report.md", "read_log.jsonl", "read_result.json", "repair_result.json", ".part.mp4", ".mpg.tmp")
 
 
 # ---------------------------------------------------------------------- resumable ZIP (segmented downloads)

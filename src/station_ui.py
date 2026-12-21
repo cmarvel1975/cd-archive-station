@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.16.3"
+APP_VERSION = "0.16.4"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -31,22 +31,35 @@ SERVER = None
 
 
 def cfg():
-    try:
-        return json.load(open(CONFIG, encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return {}
+    """The settings (hostos.read_config: waits out a save in progress, then falls back to the last saved copy)."""
+    return hostos.read_config(CONFIG)
+
+
+def _write_private(path, c):
+    if hostos.LINUX:                              # may hold a key when there is no keyring: owner-only
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(c, f, indent=2)
+    else:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(c, f, indent=2)
 
 
 def save_cfg(c):
     tmp = CONFIG + ".tmp"
-    if hostos.LINUX:                              # may hold a key when there is no keyring: owner-only
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(c, f, indent=2)
-    else:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(c, f, indent=2)
-    os.replace(tmp, CONFIG)
+    _write_private(tmp, c)
+    for i in range(10):                           # Windows refuses the swap while a reader has the file open
+        try:
+            os.replace(tmp, CONFIG)
+            break
+        except PermissionError:
+            if i == 9:
+                raise
+            time.sleep(0.05 * (i + 1))
+    try:                                          # the fallback mirrors this save: a removed key stays removed
+        _write_private(CONFIG + ".bak", c)
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------- GitHub token (stored with Windows DPAPI)
@@ -483,6 +496,48 @@ class Job:
             notify_done(*msg)
         self._auto_patches(action, p.returncode, stopped)
         self._auto_repair(action, p.returncode, stopped)
+        self._problem_report(action, p.returncode, stopped)
+
+    def job_lines(self):
+        """The last task's own output (from its "> action" line on)."""
+        lines = list(self.log)
+        start = max((i for i, l in enumerate(lines) if l.startswith("> ")), default=0)
+        return lines[start:][-300:]
+
+    def _problem_report(self, action, code, stopped):
+        """A failed task can be reported to GitHub; an app crash (a Python traceback) is sent on its own when
+        Settings has a GitHub token and "Send crash reports" is on."""
+        import bugreport
+        self.info.pop("report", None)
+        if stopped or code == 0:
+            return
+        lines = self.job_lines()
+        crash = bugreport.has_crash(lines)
+        found = job_diagnosis(self.info.get("meta"), lines)
+        r = bugreport.build(action, APP_VERSION, lines, note=diagnosis_note(found), meta=self.info.get("meta"))
+        disc_task = action in ("image", "refine", "repair")       # the disc's diagnosis speaks for these only
+        worth = crash or (any(f["report"] for f in found) or not found if disc_task
+                          else action not in ("identify", "eject", "finish"))
+        self.info["report"] = {"crash": crash, "fingerprint": r["fingerprint"], "title": r["title"],
+                               "kinds": sorted({f["kind"] for f in found}), "worth": worth}
+        tok = github_token()
+        if not (crash and tok and cfg().get("auto_report", False)):      # off until switched on in Settings
+            return
+        info = self.info
+        info["report"]["sending"] = True
+
+        def go():
+            try:
+                out = bugreport.send(cfg().get("update_repo") or UPDATE_REPO, r, tok, STATE)
+                if out.get("url"):
+                    info.setdefault("report", {})["url"] = out["url"]
+                    self.log.append(f"< problem report: {out['url']}" + (" (already reported today)" if out.get("skipped") else ""))
+            except Exception as e:                   # noqa: BLE001 (no network, token without issue rights)
+                info.setdefault("report", {})["error"] = str(e)[:200]
+                applog_ui(f"problem report not sent: {e}")
+            finally:
+                info.setdefault("report", {})["sending"] = False
+        threading.Thread(target=go, daemon=True, name="problem-report").start()
 
     def _auto_patches(self, action, code, stopped):
         """A game added (or read again): look its patches up when that hasn't been done this month."""
@@ -805,6 +860,8 @@ def command_watch():
                         notify_done("CD Archive Station is busy",
                                     "Finish or stop the active operation before exiting.")
                     elif SERVER is not None:
+                        if NETWORK:                  # paused downloads finish saving where they stopped
+                            NETWORK.stop_all(wait=3)
                         SHUTDOWN.set()
                         SERVER.shutdown()
                 elif action != "message":
@@ -895,9 +952,13 @@ def disc_info(pkg, disc):
         import cdarchive
         out["rescan"] = cdarchive.rescan_reasons(r)
         out["seconds"] = r.get("seconds")
+        import diagnose
+        out["diagnosis"] = diagnose.disc(r)
     except (OSError, ValueError):
         pass
     od = os.path.join(copy_root("original"), pkg, f"Disc_{nn}")
+    import repair
+    out["last_repair"] = repair.last_result(od)
     try:
         out["has_music"] = "AUDIO" in open(os.path.join(od, base + ".cue"), encoding="utf-8", errors="replace").read().upper()
     except OSError:
@@ -1027,6 +1088,7 @@ def state():
                                                "chd_copy": bool(c.get("chd_copy", False)),
                                                "update_check_hours": c.get("update_check_hours", UPDATE_EVERY_H),
                                                "github_token_set": bool(c.get("github_token_dpapi") or c.get("github_token")),
+                                               "auto_report": c.get("auto_report", False),
                                                "virustotal_key_set": has_secret(c, "virustotal_key"),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
             "update": dict(UPDATE), "update_auto": {k: AUTO_UPDATE.get(k) for k in ("checked", "latest", "newer", "name", "url", "notes")},
@@ -2299,6 +2361,60 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def job_diagnosis(meta, lines):
+    """What caused the last task's trouble: the app, copy protection or the disc (diagnose.disc)."""
+    import diagnose
+    meta = meta or {}
+    r = {}
+    try:
+        if meta.get("package") and str(meta.get("disc", "")).isdigit():
+            r = json.load(open(os.path.join(copy_root("original"), norm_name(meta["package"]),
+                                            f"Disc_{int(meta['disc']):02d}", "read_result.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        r = {}
+    return diagnose.disc(r, lines)
+
+
+def diagnosis_note(found):
+    import diagnose
+    return (diagnose.summary(found) + ". " + " ".join(f["cause"] for f in found)) if found else ""
+
+
+def report_problem(d):
+    """Report the last failed task. {"preview": true} returns exactly what would be sent (scrubbed), so the
+    person sees it first; {"send": true} files it with the token from Settings; without a token the reply
+    carries a filled-in GitHub new-issue link for the page to open (you press Submit there).
+    Returns (http status, reply)."""
+    import bugreport
+    rp = JOB.info.get("report")
+    if JOB.running() or not rp:
+        return 409, {"ok": False, "message": "There is no failed task to report."}
+    if rp.get("sending"):
+        return 409, {"ok": False, "message": "This problem is being sent right now."}
+    lines = JOB.job_lines()
+    note = " ".join(x for x in (str(d.get("note") or "")[:2000], diagnosis_note(job_diagnosis(JOB.info.get("meta"), lines))) if x)
+    r = bugreport.build(JOB.info.get("action") or "task", APP_VERSION, lines, note=note, meta=JOB.info.get("meta"))
+    repo = cfg().get("update_repo") or UPDATE_REPO
+    tok = github_token()
+    if d.get("preview"):
+        return 200, {"ok": True, "title": r["title"], "body": r["body"], "can_send": bool(tok)}
+    if tok and d.get("send"):
+        try:
+            rp["sending"] = True
+            out = bugreport.send(repo, r, tok, STATE)
+            rp["url"] = out.get("url")
+            return 200, {"ok": True, "url": out.get("url"), "message": "Already reported today." if out.get("skipped")
+                         else "Reported as a new issue." if out.get("new") else "Added to the issue already open for it."}
+        except Exception as e:                       # noqa: BLE001 falls back to the browser page
+            applog_ui(f"problem report not sent: {e}")
+        finally:
+            rp["sending"] = False
+    url = bugreport.issue_url(repo, r)
+    rp["url"] = url
+    return 200, {"ok": True, "url": url, "open": True,
+                 "message": "GitHub's new-issue page opens, filled in: press Submit there (you need to be signed in)."}
+
+
 def vtuple(v):
     return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3]) or (0,)
 
@@ -2625,6 +2741,8 @@ class H(BaseHTTPRequestHandler):
         except ValueError:
             return self._send(400, {"error": "bad json"})
         p = self.path
+        if p == "/api/report":
+            return self._send(*report_problem(d))
         if p == "/api/run":
             ok, msg = run_action(d)
             return self._send(200 if ok else 409, {"ok": ok, "message": msg})
@@ -2734,6 +2852,8 @@ class H(BaseHTTPRequestHandler):
                 c["protection_scan"] = bool(d["protection_scan"])
             if "auto_repair" in d:
                 c["auto_repair"] = bool(d["auto_repair"])
+            if "auto_report" in d:
+                c["auto_report"] = bool(d["auto_report"])
             if "chd_copy" in d:
                 c["chd_copy"] = bool(d["chd_copy"])
             if str(d.get("update_check_hours", "")).isdigit():

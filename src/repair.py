@@ -18,6 +18,7 @@ Internet Archive item (archive.org; files inside ZIPs are fetched one by one, no
 import hashlib
 import json
 import os
+import time
 import re
 import shutil
 import tempfile
@@ -121,10 +122,17 @@ def _walk_files(folder):
             yield os.path.join(dp, f)
 
 
+def _inner_label(path, root):
+    """A file's name inside an unpacked image or archive, without the temp folder it was unpacked to."""
+    rel = path[len(root):] if path.lower().startswith(root.lower()) else os.path.basename(path)
+    return "\\" + rel.replace("/", "\\").lstrip("\\")
+
+
 def local_candidates(source, want_names, want_sizes, work):
     """Yield (label, path) of files in source that could be one of the wanted files."""
     names = {n.lower() for n in want_names}
     src = source.strip().strip('"')
+    unpacked = None           # the temp folder an image or archive was unpacked to (labels drop it)
     if os.path.isdir(src):
         pool = list(_walk_files(src))
     elif src.lower().endswith(IMAGE_EXT) or src.lower().endswith(".cue"):
@@ -138,6 +146,7 @@ def local_candidates(source, want_names, want_sizes, work):
                     (os.path.basename(e["path"]).lower() in names or e["size"] in want_sizes)]
         iso9660.extract(img_path, out, only={e["path"] for e in ents})
         pool = list(_walk_files(out))
+        unpacked = out
     elif os.path.isfile(src):
         pool = [src]
         low = src.lower()
@@ -145,6 +154,7 @@ def local_candidates(source, want_names, want_sizes, work):
             try:
                 out = tools.extract_archive(src, os.path.join(work, "arc_" + hashlib.md5(src.encode()).hexdigest()[:8]))
                 pool += list(_walk_files(out))
+                unpacked = out
             except Exception:
                 pass
     else:
@@ -155,7 +165,8 @@ def local_candidates(source, want_names, want_sizes, work):
         except OSError:
             continue
         if os.path.basename(p).lower() in names or sz in want_sizes:
-            yield (os.path.relpath(p, src) if os.path.isdir(src) else p), p
+            yield (os.path.relpath(p, src) if os.path.isdir(src) else p if p == src
+                   else _inner_label(p, unpacked) if unpacked else p), p
         # a disc image in a folder or archive (a redump-style "Game (USA).bin"): the damaged files may be inside
         if p != src and p.lower().endswith(IMAGE_EXT) and sz >= 18 * 2048 and sz not in want_sizes:
             try:
@@ -211,20 +222,41 @@ def ia_zip_listing(identifier, zip_name):
     return out
 
 
+def _length(r):
+    try:
+        return int(r.headers.get("Content-Length") or 0) or None
+    except (AttributeError, ValueError):
+        return None
+
+
+_DL_SAY = [None]      # make_fixed points this at its progress line while it runs, so downloads count their MB
+
+
+def _copy_download(r, fo, max_bytes, total, say=None, every=1.0):
+    """Copy a download to fo in 1 MB blocks, refusing past max_bytes; tell say "12 of 300 MB" about once a second."""
+    got, last = 0, 0.0
+    while True:
+        b = r.read(1 << 20)
+        if not b:
+            break
+        got += len(b)
+        if got > max_bytes:
+            raise RuntimeError("download larger than the limit")
+        fo.write(b)
+        if say and time.monotonic() - last >= every:
+            last = time.monotonic()
+            say(f"downloaded {got >> 20} of {total >> 20} MB" if total else f"downloaded {got >> 20} MB")
+    if say and total:
+        say(f"downloaded {got >> 20} of {total >> 20} MB")
+    return got
+
+
 def ia_fetch(identifier, path, dest_dir, max_bytes=800 << 20):
     url = f"https://archive.org/download/{urllib.parse.quote(identifier)}/{urllib.parse.quote(path)}"
     os.makedirs(dest_dir, exist_ok=True)
     out = os.path.join(dest_dir, re.sub(r"[^\w.\-]+", "_", path)[-120:])
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r, open(out, "wb") as fo:
-        got = 0
-        while True:
-            b = r.read(1 << 20)
-            if not b:
-                break
-            got += len(b)
-            if got > max_bytes:
-                raise RuntimeError("download larger than the limit")
-            fo.write(b)
+        _copy_download(r, fo, max_bytes, _length(r), say=_DL_SAY[0])
     return out
 
 
@@ -280,15 +312,7 @@ def url_fetch(url, dest_dir, max_bytes=800 << 20):
     name = os.path.basename(urllib.parse.urlparse(url).path) or "download"
     out = os.path.join(dest_dir, re.sub(r"[^\w.\-]+", "_", urllib.parse.unquote(name))[-120:])
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r, open(out, "wb") as fo:
-        got = 0
-        while True:
-            b = r.read(1 << 20)
-            if not b:
-                break
-            got += len(b)
-            if got > max_bytes:
-                raise RuntimeError("download larger than the limit")
-            fo.write(b)
+        _copy_download(r, fo, max_bytes, _length(r), say=_DL_SAY[0])
     return out
 
 
@@ -457,6 +481,24 @@ def auto_items(title, limit=8):
     return ids[:limit]
 
 
+STRONG_BYTES = 64 << 10      # proven bytes that make a file's match evidence on their own (or a tenth of a small file)
+
+
+def _leaf(label):
+    """The file name at the end of a source label or disc path (archive.org/x/Disc1/GAME.DAT, MW3.BIN:\\DATA1.CAB,
+    https://host/a/GAME.DAT?dl=1, \\DIR\\GAME.DAT)."""
+    return re.split(r"[\\/>:]", re.split(r"[?#]", str(label))[0].rstrip("\\/"))[-1].lower()
+
+
+def _container(label):
+    """Which image, archive or folder a candidate came from: files backed by "the same source proved another
+    file" must come out of the same one (an archive.org item can hold several versions)."""
+    label = str(label)
+    if ":\\" in label:
+        return label.rsplit(":\\", 1)[0]
+    return re.split(r"[\\/]", label.rsplit("/", 1)[0] if "/" in label else os.path.dirname(label))[-1] if label else ""
+
+
 def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None, ia_items=(), check=None):
     """Try every source for every damaged file; write the fixed image if anything was repaired.
     Returns a report dict (also written to FIXES.json / FIXES.md in fixed_dir)."""
@@ -472,8 +514,23 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
         return report
     want_names = {os.path.basename(d["path"]) for d in dmg}
     want_sizes = {d["size"] for d in dmg}
+    total = len(sources) + len(ia_items)
+    at = [0, ""]                   # source number, and the last thing said: "Source 2 of 5 · …" drives the progress bar
+    outer = say
+
+    def say(m):                    # noqa: F811 (every message of this repair names its source number)
+        at[1] = m
+        outer(f"Source {at[0]} of {total} · {m}" if at[0] else m)
+
+    def step(m):
+        at[0] += 1
+        say(m)
+
+    def dl(m):                     # a download in progress: "Source 2 of 5 · archive.org: fetching X · 12 of 300 MB"
+        outer((f"Source {at[0]} of {total} · " if at[0] else "") + f"{at[1]} · {m}")
     work = _work("cdas_repair_")
     fills = {}     # lba -> 2048 bytes
+    _DL_SAY[0] = dl
     try:
         with iso9660.Image(src_img) as img:
             known = {d["path"]: known_bytes(img, d, bad) for d in dmg}
@@ -489,6 +546,9 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
                 if len(cand) != d["size"]:
                     continue
                 ok, nproven = proves(cand, data, kn)
+                strong = nproven >= min(STRONG_BYTES, max(2048, d["size"] // 10))
+                if ok and not strong and _leaf(label) != _leaf(p):
+                    continue    # the disc gave (almost) none of this file's bytes: a same-size file of another name proves nothing
                 vc = None
                 if ok and check:
                     say(f"Virus check: {os.path.basename(p)} from {label}")
@@ -503,6 +563,8 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
                         fills[lba] = cand[i * 2048:(i + 1) * 2048].ljust(2048, b"\0")
                     report["repaired"].append({"path": p, "source": label, "sha256": hashlib.sha256(cand).hexdigest(),
                                                "proven_bytes": nproven, "filled_sectors": len(d["bad"]),
+                                               "proof": "bytes" if strong else "name and size",
+                                               "_src": (at[0], _container(label)),
                                                **({"virus_check": vc.get("verdict")} if vc else {})})
                     say(f"Repaired {p} from {label} ({nproven:,} known bytes all match)")
                     del todo[p]
@@ -514,7 +576,7 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
         for s in sources:
             if not todo:
                 break
-            say(f"Looking for the damaged files in {s}")
+            step(f"Looking for the damaged files in {s}")
             if "://" in s or s.strip().lower().startswith(("magnet:", "javascript:")):
                 ok, why = safety.allowed_url(s)
                 if not ok:
@@ -535,7 +597,7 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
         for item in ia_items:
             if not todo:
                 break
-            say(f"Looking inside archive.org item {item}")
+            step(f"Looking inside archive.org item {item}")
             try:
                 for label, path in ia_candidates(item, want_names, want_sizes, work, say):
                     consider(label, path)
@@ -544,6 +606,16 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
             except Exception as e:
                 report["rejected"].append({"path": "*", "source": f"archive.org/{item}", "reason": str(e)})
         report["still_damaged"] = sorted(todo)
+        # a whole-unreadable file copied by name and size is backed when the same source proved another file byte
+        # for byte (the same disc image or item); otherwise it stays "unproven" and the disc is not called Repaired
+        proven_src = {r["_src"] for r in report["repaired"] if r["proof"] == "bytes"}
+        for r in report["repaired"]:
+            if r["proof"] != "bytes" and r["_src"] in proven_src:
+                r["proof"] = "name and size, same source proved " + next(
+                    x["path"] for x in report["repaired"] if x["proof"] == "bytes" and x["_src"] == r["_src"])
+        for r in report["repaired"]:
+            r.pop("_src", None)
+        report["unproven_fills"] = [r["path"] for r in report["repaired"] if r["proof"] == "name and size"]
         if not fills:
             report["message"] = "no source held a provably identical copy of a damaged file"
             return report
@@ -572,14 +644,52 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
         with open(os.path.join(fixed_dir, "FIXES.md"), "w", encoding="utf-8") as f:
             f.write(f"# Fixed copy of {base}\n\nThe original image is in the `original` folder and was not changed.\n\n"
                     "Every repair below copies bytes from a source file that equals the disc's file in **every byte "
-                    "that could be read**; only the unreadable sectors were filled in. Every source file was virus-checked first.\n\n| File | Source | Proven bytes | Sectors filled | Virus check |\n|---|---|---|---|---|\n")
+                    "that could be read**; only the unreadable sectors were filled in. Every source file was virus-checked first. "
+                    "A file the disc gave **none** of the bytes of can't be proven that way: it is only taken from a file of the "
+                    "same name and size, and the Proof column says so.\n\n| File | Source | Proof | Proven bytes | Sectors filled | Virus check |\n|---|---|---|---|---|---|\n")
             for r in report["repaired"]:
-                f.write(f"| `{r['path']}` | {r['source']} | {r['proven_bytes']:,} | {r['filled_sectors']} | {r.get('virus_check', 'not checked')} |\n")
+                f.write(f"| `{r['path']}` | {r['source']} | {r['proof']} | {r['proven_bytes']:,} | {r['filled_sectors']} | {r.get('virus_check', 'not checked')} |\n")
             if report["still_damaged"]:
                 f.write("\n## Still damaged\n\n" + "\n".join(f"- `{p}`" for p in report["still_damaged"]) + "\n")
         return report
     finally:
+        _DL_SAY[0] = None
         shutil.rmtree(work, ignore_errors=True)
+
+
+RESULT_FILE = "repair_result.json"     # the last repair of a disc, kept beside its read_result.json
+
+
+def save_result(orig_dir, rep, auto=False):
+    """Keep what the last repair did (also when it repaired nothing) so the Library can show it."""
+    rec = {"time": time.strftime("%Y-%m-%d %H:%M"), "auto": bool(auto),
+           "repaired": len(rep.get("repaired", [])),
+           "files": [{"path": r["path"], "source": r["source"]} for r in rep.get("repaired", [])],
+           "still_damaged": list(rep.get("still_damaged", [d["path"] for d in rep.get("damaged", [])]
+                                         if not rep.get("repaired") else [])),
+           "unproven": len(rep.get("unproven_fills", [])),
+           "rejected": len(rep.get("rejected", [])), "sources": len(rep.get("sources", [])),
+           "message": rep.get("message", ""), "error": rep.get("error", "")}
+    tmp = os.path.join(orig_dir, RESULT_FILE + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(rec, f, indent=1)
+    for i in range(10):                    # Windows refuses the swap while the Library is reading the file
+        try:
+            os.replace(tmp, os.path.join(orig_dir, RESULT_FILE))
+            break
+        except PermissionError:
+            if i == 9:
+                raise
+            time.sleep(0.05 * (i + 1))
+    return rec
+
+
+def last_result(orig_dir):
+    try:
+        with open(os.path.join(orig_dir, RESULT_FILE), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
 
 
 # ---------------------------------------------------------------- build the patched copy

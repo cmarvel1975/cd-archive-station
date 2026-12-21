@@ -24,7 +24,7 @@ import cooked
 import discset
 
 CONFIG = os.path.join(hostos.STATE, "config.json")
-_cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) else {}
+_cfg = hostos.read_config(CONFIG)
 DRIVE = _cfg.get("drive", hostos.default_drive())
 REDUMPER = _cfg.get("redumper", (shutil.which("redumper") or "redumper") if hostos.LINUX else
                     r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
@@ -39,7 +39,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.16.3"
+APP_VERSION = "0.16.4"
 
 
 def library_root(c):
@@ -1779,6 +1779,11 @@ def write_read_report(ddir, base, title, r, imp, status, verdict):
             L += [f"- `{f['path']}`: {f['sectors']} sector(s)" for f in imp["files"]]
         if imp.get("outside"):
             L.append(f"- {imp['outside']} sector(s) outside every file ({imp.get('past_end', 0)} after the end of the file system)")
+    import diagnose
+    found = diagnose.disc(r)
+    if found:                                     # the disc, copy protection or the app: what to do next differs
+        L += ["", "## What caused the errors", "", f"- {diagnose.summary(found)}"]
+        L += [f"- **{f['cause']}** {f['detail']}" for f in found]
     p = r.get("protection")
     if p:
         L += ["", "## Copy protection", "", f"- Found: **{p['name']}** (files: {', '.join(p.get('markers', [])[:8])})"]
@@ -2026,8 +2031,8 @@ def cmd_repair(a):
         products = repair.folder_titles(img, tops) if tops else {}   # "\\BATTLE" -> "Battle Realms" from its program
         titles = repair.search_titles(title, paths, products)[:6]   # a disc of many games: each damaged file's game too
         titles += [n for n in repair.redump_names(res) if n not in titles]    # redump.org names archive.org uses
-        for t in titles:
-            stage(base, f"Searching the Internet Archive for {t}")
+        for k, t in enumerate(titles, 1):
+            stage(base, f"Searching the Internet Archive for {t} ({k} of {len(titles)})")
             items += [i for i in repair.auto_items(t, limit=4 if len(titles) > 1 else 8) if i not in items]
     vt_key = os.environ.get("CDAS_VT_KEY") or None      # from Settings; passed in the environment, never on the command line
 
@@ -2036,20 +2041,35 @@ def cmd_repair(a):
         applog(f"virus check {label}: {r['verdict']} (sha256 {r['sha256']})", "INFO" if r["ok"] else "WARN")
         return r
     log_session(f"START repair {pkg} disc {a.disc:02d}: {len(bad)} unproven sectors; sources {a.source + ['archive.org/' + i for i in items]}")
-    rep = repair.make_fixed(odir, fdir, base, bad, a.source, say=lambda m: stage(base, m), ia_items=items, check=check)
+    try:
+        rep = repair.make_fixed(odir, fdir, base, bad, a.source, say=lambda m: stage(base, m), ia_items=items, check=check)
+    except Exception as e:                        # the Library still shows that this repair ran and why it stopped
+        try:
+            repair.save_result(odir, {"error": f"{type(e).__name__}: {e}"[:300],
+                                      "sources": a.source + ['archive.org/' + i for i in items]}, auto=a.auto)
+        except OSError:
+            pass                                  # keep the repair's own error, not this one
+        raise
+    try:
+        repair.save_result(odir, rep, auto=a.auto)
+    except OSError as e:                          # the fixed copy is written: don't lose its status over this
+        applog(f"repair result not saved: {e}", "WARN")
     n = len(rep.get("repaired", []))
     if n:
         row = next((r for r in rows() if r["software_package"] == pkg and str(r["disc_number"]) == str(a.disc)), None)
         if row:
             row["copies"] = ",".join(sorted(set((row.get("copies") or "original").split(",")) | {"fixed"}))
             row["notes"] = (row.get("notes") or "") + f"; fixed copy: {n} file(s) repaired from proven sources"
-            if not rep.get("still_damaged"):
+            if not rep.get("still_damaged") and not rep.get("unproven_fills"):
                 row["verification_status"] = "REPAIRED"
+            elif row.get("verification_status") == "REPAIRED":      # an earlier repair claimed more than this one proves
+                row["verification_status"] = res.get("status") or "COMPLETED_WITH_ERRORS"
             append_inventory(row)
             update_pkg_md(pkg, row["title"])
             cmd_report(None)
     log_session(f"END repair {pkg} disc {a.disc:02d}: {n} repaired, still damaged {rep.get('still_damaged', [])}")
-    stage(base, f"Finished: repair, {n} file(s) repaired" + (f", {len(rep.get('still_damaged', []))} still damaged" if rep.get("still_damaged") else ""))
+    stage(base, f"Finished: repair, {n} file(s) repaired" + (f", {len(rep.get('still_damaged', []))} still damaged" if rep.get("still_damaged") else "")
+          + (f", {len(rep['unproven_fills'])} copied by name and size only" if rep.get("unproven_fills") else ""))
     print("REPAIR", json.dumps(rep, default=str), flush=True)
 
 

@@ -54,6 +54,35 @@ def cache_dir():
     return os.path.join(tempfile.gettempdir(), "CDArchiveStation")
 
 
+def read_config(path):
+    """A settings file read safely while another process may be saving it: a share violation or a missing file
+    while its .tmp is being swapped in is waited out, a half-written file is tried again once, and after that
+    the last saved copy (.bak, written on every save) is used. Returning {} here used to make the next save
+    write nearly empty settings over the real ones."""
+    import json
+    import time
+    bad = 0
+    for i in range(5):
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                return json.load(f)
+        except FileNotFoundError:
+            if not (os.path.exists(path + ".tmp") or os.path.exists(path + ".bak")):
+                return {}
+        except ValueError:
+            bad += 1
+            if bad > 1:
+                break
+        except OSError:
+            pass
+        time.sleep(0.05 * (i + 1))
+    try:
+        with open(path + ".bak", encoding="utf-8-sig") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
 def work_dir():
     """Parent folder for temporary work folders (created on first use)."""
     d = os.path.join(cache_dir(), "work")
