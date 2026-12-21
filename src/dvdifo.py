@@ -8,7 +8,8 @@ Layout (DVD-Video specification, as documented by libdvdread's ifo_types.h):
 * 0x254  number of subpicture (subtitle) streams, then 6 bytes per stream from 0x256 (language)
 * PGCITI: count (2 bytes), 6 reserved, then 8 bytes per chain: category and the chain's offset
 * PGC:    programs (0x02), cells (0x03), playback time (0x04, BCD), program map offset (0xE6), cell
-          playback table offset (0xE8, 24 bytes per cell, playback time at +4)
+          playback table offset (0xE8, 24 bytes per cell, playback time at +4), cell position table offset
+          (0xEA, 4 bytes per cell: VOB id, reserved, cell id)
 """
 CODECS = {0: "AC-3", 2: "MPEG audio", 3: "MPEG-2 audio", 4: "LPCM", 6: "DTS"}
 LANGS = {"en": "English", "fr": "French", "de": "German", "es": "Spanish", "it": "Italian", "nl": "Dutch",
@@ -48,12 +49,47 @@ def _pgc(b, o):
         flags = b[c] if c < len(b) else 0
         angle_alt = (flags >> 4) & 3 == 1 and flags >> 6 in (2, 3)     # 2nd..last angle of one scene: plays instead
         cell_t.append(0.0 if angle_alt else bcd_seconds(b[c + 4:c + 8]))
+    cpos = _u16(b, o + 0xEA)
+    pos = [(_u16(b, o + cpos + 4 * i), b[o + cpos + 4 * i + 3]) if cpos and o + cpos + 4 * i + 4 <= len(b) else None
+           for i in range(cells)]
     starts = []
     for k in range(programs):
         entry = b[pmap + k] if pmap + k < len(b) else 0
         if 1 <= entry <= cells:
             starts.append(round(sum(cell_t[:entry - 1])))
-    return {"seconds": round(seconds), "programs": programs, "cells": cells, "chapters": starts}
+    return {"seconds": round(seconds), "programs": programs, "cells": cells, "chapters": starts,
+            "cell_list": list(zip(pos, cell_t))}
+
+
+def title_play(pgcs):
+    """{seconds, chapters} of what a whole title set holds. Usually its longest program chain (a movie, or a
+    'play all'); on discs with one chain per episode or per chapter, the chains together, each one a chapter,
+    in the order their cells sit in the VOB files. Cells used by several chains count once."""
+    if not pgcs:
+        return {"seconds": 0, "chapters": []}
+    longest = max(pgcs, key=lambda p: p["seconds"])
+    seen, content = set(), 0.0
+    for i, p in enumerate(pgcs):
+        for k, (pos, t) in enumerate(p.get("cell_list") or []):
+            key = pos if pos else (i, k)
+            if key not in seen:
+                seen.add(key)
+                content += t
+    if longest["seconds"] >= 0.9 * content:
+        return {"seconds": longest["seconds"], "chapters": longest["chapters"]}
+    firsts, seen = [], set()
+    for i, p in enumerate(pgcs):                     # chains over cells no other chain plays, in VOB order
+        cl = p.get("cell_list") or []
+        keys = [pos if pos else (i, k) for k, (pos, _) in enumerate(cl)]
+        if cl and not seen.intersection(keys):
+            seen.update(keys)
+            firsts.append((keys[0], sum(t for _, t in cl)))
+    firsts.sort(key=lambda x: x[0])                  # (VOB id, cell id), or chain order without a position table
+    starts, at = [], 0.0
+    for _, t in firsts:
+        starts.append(round(at))
+        at += t
+    return {"seconds": round(content), "chapters": starts}
 
 
 def parse_vts(data):
@@ -78,7 +114,7 @@ def parse_vts(data):
                 off = base + _u32(data, base + 8 + 8 * i + 4)
                 if off + 0xEC <= len(data):
                     pgcs.append(_pgc(data, off))
-        return {"pgcs": pgcs, "audio": audio, "subs": subs}
+        return {"pgcs": pgcs, "title": title_play(pgcs), "audio": audio, "subs": subs}
     except (IndexError, ValueError):
         return None
 
@@ -104,7 +140,7 @@ def summary(info):
     """'1:25:30 · 3 chapters · English AC-3 5.1 · subtitles: English' for the longest program chain."""
     if not info or not info.get("pgcs"):
         return ""
-    main = max(info["pgcs"], key=lambda p: p["seconds"])
+    main = info.get("title") or title_play(info["pgcs"])
     parts = [clock(main["seconds"])]
     if len(main["chapters"]) > 1:
         parts.append(f"{len(main['chapters'])} chapters")

@@ -22,9 +22,10 @@ def btime(h, m, s, f=0, rate=0b11):
     return bytes([bcd(h), bcd(m), bcd(s), (rate << 6) | bcd(f)])
 
 
-def pgc(cell_times, entry_cells, cell_flags=None):
+def pgc(cell_times, entry_cells, cell_flags=None, positions=None):
     """A PGC with these cell playback times ((h,m,s) each) and programs starting at these 1-based cells.
-    cell_flags: the first byte of each cell's playback entry (angle block mode and type)."""
+    cell_flags: the first byte of each cell's playback entry (angle block mode and type).
+    positions: (VOB id, cell id) of each cell, for the cell position table (none if not given)."""
     total = sum(h * 3600 + m * 60 + s for h, m, s in cell_times)
     b = bytearray(0xEC)
     b[2], b[3] = len(entry_cells), len(cell_times)
@@ -39,6 +40,10 @@ def pgc(cell_times, entry_cells, cell_flags=None):
         c[0] = (cell_flags or [0] * len(cell_times))[i]
         c[4:8] = btime(h, m, s)
         b += c
+    if positions:
+        b[0xEA:0xEC] = len(b).to_bytes(2, "big")
+        for vob, cell in positions:
+            b += vob.to_bytes(2, "big") + bytes([0, cell])
     return bytes(b)
 
 
@@ -116,6 +121,32 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(b["seconds"], 5130)
         self.assertEqual(b["chapters"], [0, 1200, 4530])
         self.assertIn("1:25:30", b["name"])
+
+    def test_episodes_one_chain_each_beat_a_longer_extra(self):
+        # a TV disc: six 15-minute episodes, each its own program chain over its own cells,
+        # next to a title set with one 20-minute extra
+        eps = [pgc([(0, 15, 0)], [1], positions=[(1, k + 1)]) for k in range(6)]
+        info = dvdifo.parse_vts(vts_ifo(eps))
+        self.assertEqual(info["title"]["seconds"], 5400)
+        self.assertEqual(info["title"]["chapters"], [0, 900, 1800, 2700, 3600, 4500])
+        with tempfile.TemporaryDirectory() as d:
+            v = os.path.join(d, "VIDEO_TS")
+            os.makedirs(v)
+            open(os.path.join(v, "VTS_01_0.IFO"), "wb").write(vts_ifo([pgc([(0, 20, 0)], [1])]))
+            open(os.path.join(v, "VTS_01_1.VOB"), "wb").write(b"\0" * 9000)
+            open(os.path.join(v, "VTS_02_0.IFO"), "wb").write(vts_ifo(eps))
+            open(os.path.join(v, "VTS_02_1.VOB"), "wb").write(b"\0" * 5000)
+            a, b = movies.scan(d)["items"]
+        self.assertTrue(b["main"])
+        self.assertEqual(b["seconds"], 5400)
+        self.assertIn("1:30:00 · 6 chapters", b["name"])
+
+    def test_a_play_all_chain_is_not_counted_twice(self):
+        cells = [(1, k + 1) for k in range(3)]
+        play_all = pgc([(0, 10, 0)] * 3, [1, 2, 3], positions=cells)
+        eps = [pgc([(0, 10, 0)], [1], positions=[c]) for c in cells]
+        info = dvdifo.parse_vts(vts_ifo([play_all] + eps))
+        self.assertEqual(info["title"], {"seconds": 1800, "chapters": [0, 600, 1200]})
 
     def test_without_ifo_files_the_scan_still_works(self):
         with tempfile.TemporaryDirectory() as d:
