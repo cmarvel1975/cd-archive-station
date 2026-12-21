@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.2] - 2026-12-21
+
+### Fixed
+- **Eject no longer hangs the app when the drive stops answering.** On DigiDesktop the LG drive stopped answering after a long read; the eject program got stuck inside the drive's driver, where even a forced kill can't end it, and the app waited for it for an hour, so the update refused to install ("a copy is still running"). Eject now gives up after a minute, leaves the stuck program behind and says so: unplug the drive for a few seconds (or restart the PC) to free it. The same applies to the direct eject the app tries second.
+
+### Tested
+- Tests with a stand-in program that ignores kills and a driver call that never returns: eject finishes within its time limit and reports the drive as not answering.
+
 ## [0.16.1] - 2026-12-21
 
 ### Fixed
