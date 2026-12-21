@@ -1731,7 +1731,7 @@ def reassess(ddir, base, res, find_games=None, find_first=None):
         per = [shas[k] == roms[k][3] for k in range(len(shas))]
         if best is None or sum(per) > sum(best[1]):
             best = (name, per)
-    if best:
+    if best and any(best[1]):            # a same-size entry with no matching track says nothing about this disc
         res["redump_game"], res["redump_tracks"], res["redump_exact"] = best[0], best[1], all(best[1])
     if prefixes and not res.get("redump_exact"):
         for L, hx in sorted(prefixes.items(), reverse=True):
@@ -1743,7 +1743,9 @@ def reassess(ddir, base, res, find_games=None, find_first=None):
                                         f"leaves out the last {count - L} sector(s) of the track as well")
                     break
             elif len(paths) > 1 and find_first:
-                hit = next((g for g, roms in find_first(L * RAW, len(paths)) if roms[0][3] == hx), None)
+                hits = sorted((g for g, roms in find_first(L * RAW, len(paths)) if roms[0][3] == hx),
+                              key=lambda g: ("(USA" not in g, g))
+                hit = hits[0] if hits else None
                 if hit:
                     res["redump_data"] = hit
                     res["notes"].append(f"the data track is identical to track 01 of redump.org's {hit} ({L:,} sectors; "

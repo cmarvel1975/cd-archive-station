@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.14.0] - 2026-12-21
+
+### Improved
+- **The last sectors of a disc no longer count as damage when they hold no file.** Six of the nine discs saved on Dec 20 that ended "with errors" had only one or two unreadable sectors, the very last of the track, after the end of the file system. A disc written track-at-once (most home-burned CD-Rs) ends each track with two run-out blocks that hold no data and that no drive reads; a drive can also fail the last sectors before the end of a pressed disc. These sectors are now tried in the first pass only (no more minutes of retries), listed as run-out, and a disc whose files and folders are all proven gets the new result **✓ Files verified** (installs and plays exactly like the disc). Such discs can be shared like verified ones.
+- **Data + music discs are cut where redump.org cuts them.** When the last one or two sectors before the music do not read as data and lie after the file system, they belong to the music track's pause (152 sectors instead of the usual 150) and are saved as music. Half-Life's data track proved identical to redump.org's track 1 this way (134,667 sectors; the old cut gave 134,669 with two "unreadable" sectors).
+- **redump.org is checked at the size its dump has.** A disc whose dump leaves the run-out out is proven by the first sectors of the track; a same-size entry with no matching track no longer names a wrong game (Linux Tools showed "King's Quest V").
+- **Library -> ✅ Re-check discs with errors** looks at discs saved earlier with these rules (also `cdarchive.py prove --all`). On the Dec 20 discs: Icewind Dale disc 2, Linux Tools and Vampire disc 2 become Files verified, Half-Life's data track is proven by redump.org (its music tracks still differ between the two reads), Dungeon Siege 1 and 2, Icewind Dale 1, Vampire 1 and Soldier of Fortune keep their real damage inside files.
+
 ## [0.13.5] - 2026-12-21
 
 ### Added
