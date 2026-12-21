@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.13.3] - 2026-12-21
+
+### Improved
+- The drive report card (Settings) shows three more things about the drive:
+  - its read cache size;
+  - its default read-retry count, and whether the station can lower it inside copy-protection areas;
+  - whether it reads the subchannel Q that song gaps, a hidden track before track 1 and pre-emphasis are measured from.
+  On DigiDesktop's GT50N, checked live: 30 retries by default and changeable; Q subchannel readable with valid checksums.
+
 ## [0.13.2] - 2026-12-20
 
 ### Improved

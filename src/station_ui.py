@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.13.2"
+APP_VERSION = "0.13.3"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -1816,6 +1816,17 @@ def drive_card(letter):
                 with scsi.Drive(letter) as d:
                     res["inq"] = d.inquiry()
                     res["caps"] = d.caps()
+                    try:
+                        rr = d.read_retries()
+                        if rr:
+                            res["caps"]["retries"] = {"current": rr[0], "default": rr[1], "changeable": rr[2]}
+                    except Exception:              # noqa: BLE001  optional line on the card
+                        pass
+                    try:
+                        import subq
+                        res["caps"]["subq"] = subq.parse_q(d.read_q(0, 1)[0]) is not None
+                    except Exception:              # noqa: BLE001  no disc, or no subchannel reads
+                        pass
             except Exception as e:                 # noqa: BLE001  shown on the card
                 res["error"] = str(e)
         t = threading.Thread(target=ask, daemon=True)

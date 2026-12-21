@@ -457,7 +457,8 @@ class Drive:
             return {}
         p = d[8:]
         return {"c2_pointers": bool(p[5] & 0x10), "cdda_accurate": bool(p[5] & 0x02), "cdda": bool(p[5] & 0x01),
-                "max_kbs": struct.unpack(">H", p[8:10])[0], "cur_kbs": struct.unpack(">H", p[14:16])[0]}
+                "max_kbs": struct.unpack(">H", p[8:10])[0], "cur_kbs": struct.unpack(">H", p[14:16])[0],
+                "buffer_kb": struct.unpack(">H", p[12:14])[0] if len(p) >= 14 else 0}
 
     def set_speed(self, x=None):
         """x = 1, 4, 8 ... (CD speed) or None for maximum. Drives round to a speed they support."""

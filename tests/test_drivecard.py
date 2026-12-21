@@ -43,6 +43,21 @@ class DriveCardTests(unittest.TestCase):
         self.assertIn("C2", text)
         self.assertIn("24x", text)
 
+    def test_card_shows_cache_retries_and_subchannel(self):
+        # what DigiDesktop's GT50N answered on Dec 21 (mode page 01: retries 30, changeable)
+        c = drivecard.card({"vendor": "HL-DT-ST", "product": "DVD+-RW GT50N", "firmware": "A101"},
+                           {"c2_pointers": True, "cdda": True, "max_kbs": 4234, "buffer_kb": 1024,
+                            "retries": {"current": 30, "default": 30, "changeable": True}, "subq": True})
+        text = " ".join(x[1] for x in c["lines"])
+        self.assertIn("1,024 KB", text)
+        self.assertIn("Read retries: 30", text)
+        self.assertIn("Subchannel Q: readable", text)
+        fixed = drivecard.card({"vendor": "X", "product": "Y"}, {"retries": {"current": 5, "default": 5, "changeable": False},
+                                                                 "subq": False})
+        text = " ".join(x[1] for x in fixed["lines"])
+        self.assertIn("fixed by the drive", text)
+        self.assertIn("not answered", text)
+
     def test_offsets_are_kept_for_a_month(self):
         calls = []
 

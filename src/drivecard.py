@@ -147,6 +147,19 @@ def card(inq, caps, offsets=None, raw_ok=True):
                           else "Music tracks: readable, without accurate stream (each track is checked twice)"))
         if caps.get("max_kbs"):
             lines.append(("info", f"Fastest CD reading: about {caps['max_kbs'] / 176.4:.0f}x"))
+        if caps.get("buffer_kb"):
+            lines.append(("info", f"Read cache: {caps['buffer_kb']:,} KB (music is re-read only after the cache is flushed, "
+                          "so the second pass comes from the disc)"))
+        rr = caps.get("retries")
+        if rr:
+            lines.append(("ok" if rr["changeable"] else "info",
+                          f"Read retries: {rr['default']} by default; "
+                          + ("lowered inside copy-protection areas only, so SafeDisc-style areas read much faster"
+                             if rr["changeable"] else "fixed by the drive (copy-protection areas read at its own pace)")))
+        if "subq" in caps:
+            lines.append(("ok" if caps["subq"] else "warn",
+                          "Subchannel Q: readable (song gaps, hidden track before track 1 and pre-emphasis are measured)"
+                          if caps["subq"] else "Subchannel Q: not answered with this disc (music is cut at the TOC's track starts)"))
     off = lookup_offset(offsets, vendor, product)
     if off:
         lines.append(("ok", f"Read offset {off[0]:+d} samples (AccurateRip: {off[1]:,} people"
