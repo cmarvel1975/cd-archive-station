@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import time
 
+import dvdifo
 import tools
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -118,6 +119,7 @@ def scan(source):
                   "size": sum(_size(f) for f in v)} for k, v in sorted(sets.items())]
         if not items:
             raise RuntimeError("This DVD has a VIDEO_TS folder but no video in it (not finalized?).")
+        _describe_titles(vts, items)
         return {"source": source, "kind": "dvd", "label": label, "whole_disc": is_drive, "items": items}
     for folder, kind in (("MPEGAV", "vcd"), ("MPEG2", "svcd")):
         d = _find(source, folder)
@@ -139,6 +141,32 @@ def scan(source):
     if not items:
         raise RuntimeError("No video found there (no VIDEO_TS, MPEGAV or MPEG2 folder and no video files).")
     return {"source": source, "kind": "files", "label": label, "whole_disc": is_drive, "items": items}
+
+
+def _describe_titles(vts, items):
+    """Length, chapters and languages of each title set from its IFO, and which one is the main feature: the
+    longest (the biggest VOB is often a looping menu or the extras on a home-made DVD)."""
+    for it in items:
+        ifo = _find(vts, f"VTS_{it['id']}_0.IFO")
+        info = dvdifo.read_vts(ifo) if ifo else None
+        if not info or not info["pgcs"]:
+            continue
+        main = max(info["pgcs"], key=lambda p: p["seconds"])
+        it.update(seconds=main["seconds"], chapters=main["chapters"], audio=info["audio"], subs=info["subs"],
+                  name=f"Title set {int(it['id'])} · {dvdifo.summary(info)}")
+    timed = [it for it in items if it.get("seconds")]
+    if timed:
+        max(timed, key=lambda it: it["seconds"])["main"] = True
+
+
+def chapter_metadata(starts, duration):
+    """FFmpeg metadata file text with one chapter per start time (seconds), the last ending at duration."""
+    starts = sorted({int(x) for x in starts if 0 <= x < duration})
+    out = [";FFMETADATA1"]
+    for i, a in enumerate(starts):
+        b = starts[i + 1] if i + 1 < len(starts) else int(duration)
+        out += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={a * 1000}", f"END={b * 1000}", f"title=Chapter {i + 1}"]
+    return "\n".join(out) + "\n"
 
 
 # ---------------------------------------------------------------- copy protection check (detect only)
@@ -443,7 +471,7 @@ def nvenc_ready(ff, codec="h264"):
 
 
 def encode(ff, inputs, out, quality="best", progress=None, log=print, duration=None,
-           encoder="auto", split_mb=0, codec="av1"):
+           encoder="auto", split_mb=0, codec="av1", chapters=None):
     """Encode one continuous MP4 (AV1, HEVC or H.264 video + AAC audio). Automatic prefers the NVIDIA encoder
     for the codec and falls back to the CPU encoder; a codec this FFmpeg lacks falls back to the next best."""
     src = inputs[0] if len(inputs) == 1 else "concat:" + "|".join(inputs)
@@ -462,46 +490,60 @@ def encode(ff, inputs, out, quality="best", progress=None, log=print, duration=N
             log(why + f" Using the CPU ({cpu_name}).")
     import threading
     temp = out + ".part.mp4"
-    last_error = "unknown FFmpeg error"
-    for mode in modes:
-        try:
-            os.remove(temp)
-        except OSError:
-            pass
-        cmd = [ff, "-hide_banner", "-nostdin", "-y", "-fflags", "+genpts+discardcorrupt",
-               "-err_detect", "ignore_err", "-i", src, "-map", "0:v:0", "-map", "0:a?",
-               "-sn", "-dn", "-vf", "bwdif=mode=send_frame:deint=interlaced"]
-        cmd += _encoder_args(mode, quality, codec)
-        cmd += ["-pix_fmt", PIX_FMT[codec] if mode == "cpu" else "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-                "-progress", "pipe:1", "-nostats", "-loglevel", "error", temp]
-        process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                   errors="replace", creationflags=NO_WINDOW)
-        errors = []
-        threading.Thread(target=lambda: errors.extend(process.stderr.read().splitlines()), daemon=True).start()
-        for line in process.stdout:
-            if line.startswith("out_time_us=") and progress and duration:
-                try:
-                    progress(min(1.0, int(line.split("=")[1]) / 1e6 / duration))
-                except ValueError:
-                    pass
-        code = process.wait()
-        for line in errors[-20:]:
-            log("ffmpeg: " + line)
-        if code == 0 and _size(temp) >= 1024:
-            os.replace(temp, out)
-            log(f"encoded {CODECS[codec]['label']} with " + ("NVIDIA NVENC" if mode == "gpu" else f"the CPU ({cpu_name})"))
-            break
-        last_error = errors[-1] if errors else f"exit {code}"
-        try:
-            os.remove(temp)
-        except OSError:
-            pass
-        if mode == "gpu" and "cpu" in modes:
-            log(f"NVIDIA encoding failed; retrying with the CPU ({cpu_name}).")
-            continue
-        raise RuntimeError("FFmpeg could not encode this video: " + last_error)
-    else:
-        raise RuntimeError("FFmpeg could not encode this video: " + last_error)
+    meta = None
+    if chapters and len(chapters) > 1 and duration:
+        meta = out + ".chapters.txt"
+        with open(meta, "w", encoding="utf-8") as f:
+            f.write(chapter_metadata(chapters, duration))
+    try:
+        last_error = "unknown FFmpeg error"
+        for mode in modes:
+            try:
+                os.remove(temp)
+            except OSError:
+                pass
+            cmd = [ff, "-hide_banner", "-nostdin", "-y", "-fflags", "+genpts+discardcorrupt",
+                   "-err_detect", "ignore_err", "-i", src] + (["-f", "ffmetadata", "-i", meta] if meta else []) + \
+                  ["-map", "0:v:0", "-map", "0:a?"] + (["-map_chapters", "1"] if meta else []) + \
+                  ["-sn", "-dn", "-vf", "bwdif=mode=send_frame:deint=interlaced"]
+            cmd += _encoder_args(mode, quality, codec)
+            cmd += ["-pix_fmt", PIX_FMT[codec] if mode == "cpu" else "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+                    "-progress", "pipe:1", "-nostats", "-loglevel", "error", temp]
+            process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                       errors="replace", creationflags=NO_WINDOW,
+                                       env=dict(os.environ, SVT_LOG="1"))   # SVT-AV1: errors only in the log
+            errors = []
+            threading.Thread(target=lambda: errors.extend(process.stderr.read().splitlines()), daemon=True).start()
+            for line in process.stdout:
+                if line.startswith("out_time_us=") and progress and duration:
+                    try:
+                        progress(min(1.0, int(line.split("=")[1]) / 1e6 / duration))
+                    except ValueError:
+                        pass
+            code = process.wait()
+            for line in errors[-20:]:
+                log("ffmpeg: " + line)
+            if code == 0 and _size(temp) >= 1024:
+                os.replace(temp, out)
+                log(f"encoded {CODECS[codec]['label']} with " + ("NVIDIA NVENC" if mode == "gpu" else f"the CPU ({cpu_name})"))
+                break
+            last_error = errors[-1] if errors else f"exit {code}"
+            try:
+                os.remove(temp)
+            except OSError:
+                pass
+            if mode == "gpu" and "cpu" in modes:
+                log(f"NVIDIA encoding failed; retrying with the CPU ({cpu_name}).")
+                continue
+            raise RuntimeError("FFmpeg could not encode this video: " + last_error)
+        else:
+            raise RuntimeError("FFmpeg could not encode this video: " + last_error)
+    finally:
+        if meta:
+            try:
+                os.remove(meta)
+            except OSError:
+                pass
     return _split_mp4(ff, out, split_mb, log)
 
 
@@ -602,9 +644,14 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         L(f"encoding {len(items)} selected title set(s) as one continuous MP4" +
           (f" ({source_duration // 60} min)" if source_duration else ""))
         made = pick_codec(codec, encoders(ff))[0]
+        chapters = None
+        if len(items) == 1 and len(items[0].get("chapters") or []) > 1 and source_duration and \
+                abs(source_duration - items[0].get("seconds", 0)) <= max(5, 0.03 * source_duration):
+            chapters = items[0]["chapters"]              # the DVD's chapters, when the title plays as one stretch
+            L(f"{len(chapters)} chapters from the DVD menu go into the MP4")
         parts = encode(ff, ins, out, quality,
                        lambda x: status(f"Encoding movie: {int(x * 100)}%", 0.45 + 0.5 * x),
-                       L, source_duration, encoder=encoder, split_mb=split_mb, codec=codec)
+                       L, source_duration, encoder=encoder, split_mb=split_mb, codec=codec, chapters=chapters)
         for part in parts:
             outs.append({"file": os.path.basename(part), "source": ", ".join(i["name"] for i in items),
                          "seconds": probe(part), "bytes": _size(part)})

@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.16.0] - 2026-12-21
+
+### Improved
+- **Movies pick the main feature from the DVD's own menus.** The IFO file of each title set is read (it is never encrypted): how long each title plays, where its chapters start, and which audio and subtitle languages it has. The longest title is ticked as the main feature, where before the biggest file was, which on a home-made DVD is often a looping menu or the extras. Each title set is listed with its length, chapters and languages, for example "Title set 2 · 1:35:12 · 24 chapters · English AC-3 5.1 · subtitles: Spanish".
+- **DVD chapters go into the MP4.** When one title set is made into a movie and it plays as one stretch, its chapter marks are written into the MP4, so players can jump between chapters. Every audio language is kept.
+- The movie log no longer fills with SVT-AV1's start-up lines; only its errors are logged.
+
+### Tested
+- A DVD authored with dvdauthor (two title sets, chapters at 0:00, 0:30 and 1:10, English audio, Spanish subtitles) was scanned and encoded to AV1: the 1:35 title was picked over the 0:20 one and the MP4 has the three chapters.
+
 ## [0.15.1] - 2026-12-21
 
 ### Improved
