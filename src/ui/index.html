@@ -1382,6 +1382,7 @@ function discBox(pkg, n, info, row) {
     ${v ? `<div class="verdict ${st === 'VERIFIED' ? 'ok' : 'warn'}" style="font-size:13.5px">${esc(v)}</div>` : ''}
     ${impactHtml(info.impact)}
     ${info.music ? `<div class="verdict ${info.music.all_matched ? 'ok' : 'warn'}" style="font-size:13.5px">🎵 ${esc(info.music.summary || '')}</div>` : ''}
+    ${(info.rescan || []).length ? `<div class="verdict warn" style="font-size:13.5px" title="Listed in RESCAN_LIST.md in the library folder">🔁 <b>Read again later with a better drive:</b> ${info.rescan.map(esc).join('; ')}</div>` : ''}
     <div class="acts">
       <button class="btn" onclick="goPlay('${esc(pkg)}','${n}')">▶ Mount &amp; Play</button>
       ${info.refinable && cs.includes('original') ? `<button class="btn" onclick="toggleForm('${id}t')">💿 Read damaged parts again</button>` : ''}

@@ -154,7 +154,8 @@ def card(inq, caps, offsets=None, raw_ok=True):
         if rr:
             lines.append(("ok" if rr["changeable"] else "info",
                           f"Read retries: {rr['default']} by default; "
-                          + ("lowered inside copy-protection areas only, so SafeDisc-style areas read much faster"
+                          + ("lowered inside copy-protection areas only (saves time on drives that honour it; "
+                              "a GT50N still spends about 11 s on each protected sector)"
                              if rr["changeable"] else "fixed by the drive (copy-protection areas read at its own pace)")))
         if "subq" in caps:
             lines.append(("ok" if caps["subq"] else "warn",

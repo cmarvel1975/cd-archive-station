@@ -39,7 +39,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.13.3"
+APP_VERSION = "0.13.4"
 
 
 def library_root(c):
@@ -2483,6 +2483,56 @@ def cmd_move(a):
     print(json.dumps({"ok": True, "message": msg, "package": dst}))
 
 
+DPM_NAMES = ("SecuROM", "StarForce")
+BETTER_DRIVE = ("a drive that reads data sectors as audio (scrambled reads) with redumper, such as a Plextor "
+                "PX-760A/716A or an ASUS BW-16D1HT with redumper-compatible firmware")
+
+
+def rescan_reasons(res):
+    """Why a saved disc should be read again later with a better drive, from its read_result.json; [] when the
+    copy is already as good as a disc copy gets (bit-identical to redump.org, or verified with nothing missing)."""
+    tracks = res.get("redump_tracks") or []
+    if tracks and all(tracks):
+        return []
+    out = []
+    prot = res.get("protection") or {}
+    names = " ".join([prot.get("name") or ""] + list((res.get("protection_scan") or {}).get("protections") or []))
+    if prot.get("dpm") or any(n.lower() in names.lower() for n in DPM_NAMES):
+        out.append("its copy protection (SecuROM / StarForce) is in the disc's physical layout, which a BIN/CUE "
+                   "from this drive can't hold: redumper's DPM support and a Plextor drive can record it")
+    if prot.get("unreadable") or prot.get("not_read") or res.get("status") == "PROTECTED":
+        n = int(prot.get("unreadable") or 0) + int(prot.get("not_read") or 0)
+        out.append((f"{n:,} copy-protection sectors" if n else "its copy-protection sectors")
+                   + " are blank in this copy (the drive refuses them); " + BETTER_DRIVE + " copies them exactly")
+    if res.get("bad_sectors"):
+        out.append(f"{int(res['bad_sectors']):,} damaged sector(s) could not be read; another drive often reads "
+                   "different spots, so a second read can fill them in")
+    return out
+
+
+def rescan_list():
+    """[(package, disc, reasons)] for every saved original disc that should be read again with a better drive."""
+    out = []
+    if not os.path.isdir(ROOT):
+        return out
+    for pkg in sorted(os.listdir(ROOT)):
+        pdir = os.path.join(ROOT, pkg)
+        if not os.path.isdir(pdir):
+            continue
+        for dname in sorted(os.listdir(pdir)):
+            f = os.path.join(pdir, dname, "read_result.json")
+            if not dname.startswith("Disc_") or not os.path.isfile(f):
+                continue
+            try:
+                res = json.load(open(f, encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            why = rescan_reasons(res)
+            if why:
+                out.append((pkg, dname[5:], why))
+    return out
+
+
 def cmd_report(a):
     rs = rows()
     du = shutil.disk_usage("C:\\" if hostos.WINDOWS else (LIB if os.path.isdir(LIB) else os.path.expanduser("~")))
@@ -2520,6 +2570,17 @@ def cmd_report(a):
     L += ["", "## Damaged, failed or partial discs", ""]
     L += [f"- **{r['software_package']}** disc {r['disc_number']}: {r['verification_status']} ({r['read_errors']}) {r['notes']}"
           for r in bad] or ["_None so far._"]
+    later = rescan_list()
+    L += ["", "## Read again later with a better drive", ""]
+    L += [f"- **{p}** disc {int(n)}: " + "; ".join(why) for p, n, why in later] or ["_None: every copy is as good as this drive allows._"]
+    try:
+        with open(os.path.join(LIB, "RESCAN_LIST.md"), "w", encoding="utf-8") as fo:
+            fo.write("# Discs to read again with a better drive\n\n"
+                     f"_Updated {now()}. Keep these discs: a better drive can make a more complete copy._\n\n"
+                     + ("\n".join(f"- [ ] **{p}** disc {int(n)}\n" + "".join(f"  - {w}\n" for w in why) for p, n, why in later)
+                        or "_None._") + "\n")
+    except OSError:
+        pass
     open_pk = [p for p in pk if not os.path.exists(os.path.join(ROOT, p, ".package_state.json"))
                or json.load(open(os.path.join(ROOT, p, ".package_state.json")))["status"] != "COMPLETE"]
     L += ["", "## Outstanding", ""] + ([f"- {p} (package not closed yet)" for p in open_pk] or ["_Nothing open._"])
