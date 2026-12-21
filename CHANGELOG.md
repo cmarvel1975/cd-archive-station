@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.16.4] - 2026-12-21
+
+### Improved
+- **You can see a repair working.** While Repair runs, the Station page shows a real progress bar: each source it tries is numbered ("Source 2 of 5"), and every download counts its MB ("downloaded 120 of 300 MB"). The search of the Internet Archive counts its titles too ("2 of 4").
+- **Every disc shows its last repair in the Library**, also when nothing could be repaired: when it ran, how many files it repaired, which are still damaged, how many sources it tried and how many copies it refused (virus check or a different version). Point at the line to see each file and where its bytes came from. Before, a repair that found nothing left no trace.
+
+### Tested
+- Tests: progress messages name their source number, a download reports its MB and still stops at the size limit, a repair that found nothing and one that repaired a file are both recorded, and the record is never shared with friends.
+
 ## [0.16.3] - 2026-12-21
 
 ### Improved

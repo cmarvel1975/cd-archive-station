@@ -18,6 +18,7 @@ Internet Archive item (archive.org; files inside ZIPs are fetched one by one, no
 import hashlib
 import json
 import os
+import time
 import re
 import shutil
 import tempfile
@@ -211,20 +212,41 @@ def ia_zip_listing(identifier, zip_name):
     return out
 
 
+def _length(r):
+    try:
+        return int(r.headers.get("Content-Length") or 0) or None
+    except (AttributeError, ValueError):
+        return None
+
+
+_DL_SAY = [None]      # make_fixed points this at its progress line while it runs, so downloads count their MB
+
+
+def _copy_download(r, fo, max_bytes, total, say=None, every=1.0):
+    """Copy a download to fo in 1 MB blocks, refusing past max_bytes; tell say "12 of 300 MB" about once a second."""
+    got, last = 0, 0.0
+    while True:
+        b = r.read(1 << 20)
+        if not b:
+            break
+        got += len(b)
+        if got > max_bytes:
+            raise RuntimeError("download larger than the limit")
+        fo.write(b)
+        if say and time.monotonic() - last >= every:
+            last = time.monotonic()
+            say(f"downloaded {got >> 20} of {total >> 20} MB" if total else f"downloaded {got >> 20} MB")
+    if say and total:
+        say(f"downloaded {got >> 20} of {total >> 20} MB")
+    return got
+
+
 def ia_fetch(identifier, path, dest_dir, max_bytes=800 << 20):
     url = f"https://archive.org/download/{urllib.parse.quote(identifier)}/{urllib.parse.quote(path)}"
     os.makedirs(dest_dir, exist_ok=True)
     out = os.path.join(dest_dir, re.sub(r"[^\w.\-]+", "_", path)[-120:])
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r, open(out, "wb") as fo:
-        got = 0
-        while True:
-            b = r.read(1 << 20)
-            if not b:
-                break
-            got += len(b)
-            if got > max_bytes:
-                raise RuntimeError("download larger than the limit")
-            fo.write(b)
+        _copy_download(r, fo, max_bytes, _length(r), say=_DL_SAY[0])
     return out
 
 
@@ -280,15 +302,7 @@ def url_fetch(url, dest_dir, max_bytes=800 << 20):
     name = os.path.basename(urllib.parse.urlparse(url).path) or "download"
     out = os.path.join(dest_dir, re.sub(r"[^\w.\-]+", "_", urllib.parse.unquote(name))[-120:])
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r, open(out, "wb") as fo:
-        got = 0
-        while True:
-            b = r.read(1 << 20)
-            if not b:
-                break
-            got += len(b)
-            if got > max_bytes:
-                raise RuntimeError("download larger than the limit")
-            fo.write(b)
+        _copy_download(r, fo, max_bytes, _length(r), say=_DL_SAY[0])
     return out
 
 
@@ -472,8 +486,23 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
         return report
     want_names = {os.path.basename(d["path"]) for d in dmg}
     want_sizes = {d["size"] for d in dmg}
+    total = len(sources) + len(ia_items)
+    at = [0, ""]                   # source number, and the last thing said: "Source 2 of 5 · …" drives the progress bar
+    outer = say
+
+    def say(m):                    # noqa: F811 (every message of this repair names its source number)
+        at[1] = m
+        outer(f"Source {at[0]} of {total} · {m}" if at[0] else m)
+
+    def step(m):
+        at[0] += 1
+        say(m)
+
+    def dl(m):                     # a download in progress: "Source 2 of 5 · archive.org: fetching X · 12 of 300 MB"
+        outer((f"Source {at[0]} of {total} · " if at[0] else "") + f"{at[1]} · {m}")
     work = _work("cdas_repair_")
     fills = {}     # lba -> 2048 bytes
+    _DL_SAY[0] = dl
     try:
         with iso9660.Image(src_img) as img:
             known = {d["path"]: known_bytes(img, d, bad) for d in dmg}
@@ -514,7 +543,7 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
         for s in sources:
             if not todo:
                 break
-            say(f"Looking for the damaged files in {s}")
+            step(f"Looking for the damaged files in {s}")
             if "://" in s or s.strip().lower().startswith(("magnet:", "javascript:")):
                 ok, why = safety.allowed_url(s)
                 if not ok:
@@ -535,7 +564,7 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
         for item in ia_items:
             if not todo:
                 break
-            say(f"Looking inside archive.org item {item}")
+            step(f"Looking inside archive.org item {item}")
             try:
                 for label, path in ia_candidates(item, want_names, want_sizes, work, say):
                     consider(label, path)
@@ -579,7 +608,35 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
                 f.write("\n## Still damaged\n\n" + "\n".join(f"- `{p}`" for p in report["still_damaged"]) + "\n")
         return report
     finally:
+        _DL_SAY[0] = None
         shutil.rmtree(work, ignore_errors=True)
+
+
+RESULT_FILE = "repair_result.json"     # the last repair of a disc, kept beside its read_result.json
+
+
+def save_result(orig_dir, rep, auto=False):
+    """Keep what the last repair did (also when it repaired nothing) so the Library can show it."""
+    rec = {"time": time.strftime("%Y-%m-%d %H:%M"), "auto": bool(auto),
+           "repaired": len(rep.get("repaired", [])),
+           "files": [{"path": r["path"], "source": r["source"]} for r in rep.get("repaired", [])],
+           "still_damaged": list(rep.get("still_damaged", [d["path"] for d in rep.get("damaged", [])]
+                                         if not rep.get("repaired") else [])),
+           "rejected": len(rep.get("rejected", [])), "sources": len(rep.get("sources", [])),
+           "message": rep.get("message", ""), "error": rep.get("error", "")}
+    tmp = os.path.join(orig_dir, RESULT_FILE + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(rec, f, indent=1)
+    os.replace(tmp, os.path.join(orig_dir, RESULT_FILE))
+    return rec
+
+
+def last_result(orig_dir):
+    try:
+        with open(os.path.join(orig_dir, RESULT_FILE), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
 
 
 # ---------------------------------------------------------------- build the patched copy

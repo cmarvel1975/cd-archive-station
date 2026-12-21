@@ -39,7 +39,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.16.3"
+APP_VERSION = "0.16.4"
 
 
 def library_root(c):
@@ -2026,8 +2026,8 @@ def cmd_repair(a):
         products = repair.folder_titles(img, tops) if tops else {}   # "\\BATTLE" -> "Battle Realms" from its program
         titles = repair.search_titles(title, paths, products)[:6]   # a disc of many games: each damaged file's game too
         titles += [n for n in repair.redump_names(res) if n not in titles]    # redump.org names archive.org uses
-        for t in titles:
-            stage(base, f"Searching the Internet Archive for {t}")
+        for k, t in enumerate(titles, 1):
+            stage(base, f"Searching the Internet Archive for {t} ({k} of {len(titles)})")
             items += [i for i in repair.auto_items(t, limit=4 if len(titles) > 1 else 8) if i not in items]
     vt_key = os.environ.get("CDAS_VT_KEY") or None      # from Settings; passed in the environment, never on the command line
 
@@ -2036,7 +2036,13 @@ def cmd_repair(a):
         applog(f"virus check {label}: {r['verdict']} (sha256 {r['sha256']})", "INFO" if r["ok"] else "WARN")
         return r
     log_session(f"START repair {pkg} disc {a.disc:02d}: {len(bad)} unproven sectors; sources {a.source + ['archive.org/' + i for i in items]}")
-    rep = repair.make_fixed(odir, fdir, base, bad, a.source, say=lambda m: stage(base, m), ia_items=items, check=check)
+    try:
+        rep = repair.make_fixed(odir, fdir, base, bad, a.source, say=lambda m: stage(base, m), ia_items=items, check=check)
+    except Exception as e:                        # the Library still shows that this repair ran and why it stopped
+        repair.save_result(odir, {"error": f"{type(e).__name__}: {e}"[:300],
+                                  "sources": a.source + ['archive.org/' + i for i in items]}, auto=a.auto)
+        raise
+    repair.save_result(odir, rep, auto=a.auto)
     n = len(rep.get("repaired", []))
     if n:
         row = next((r for r in rows() if r["software_package"] == pkg and str(r["disc_number"]) == str(a.disc)), None)

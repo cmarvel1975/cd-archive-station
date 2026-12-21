@@ -855,6 +855,12 @@ function stepOf(text, job) {
   if (job && job.action === 'identify') return [0, null];
   return [-1, null];
 }
+/* repair: "Source 2 of 5 · archive.org: fetching X · downloaded 120 of 300 MB" -> share of the sources tried */
+function repairPct(t) {
+  const m = (t || '').match(/^Source (\d+) of (\d+)/); if (!m || !+m[2]) return null;
+  const d = t.match(/(\d+) of (\d+) MB/), part = d && +d[2] ? Math.min(1, +d[1] / +d[2]) : 0;
+  return Math.min(99, Math.round(100 * (+m[1] - 1 + part) / +m[2]));
+}
 const pctIn = t => { const m = t.match(/(\d+)%/); return m ? +m[1] : null; };
 const roundPct = t => { const m = t.match(/round (\d+) of (\d+)/) || t.match(/pass (\d+)\/(\d+)/); return m ? Math.round(100 * (+m[1] - 1) / +m[2]) : pctIn(t); };
 const passPct = t => { const m = t.match(/pass (\d) of (\d)/); const p = pctIn(t); if (!m || p == null) return p; return Math.round(((+m[1] - 1) * 100 + p) / +m[2]); };
@@ -1015,9 +1021,9 @@ function render(s) {
   else if (d.tray === 'starting') { title = 'Disc is starting up'; sub = 'Give it a few seconds.'; }
   else { title = 'Waiting for a disc'; sub = 'Put a CD in the ' + (d.letter || '') + ' drive.'; }
   $('#stitle').textContent = title; $('#ssub').textContent = sub;
-  const o = run ? (job.action === 'salvage' ? pctIn(txt) : overall(step, sp)) : (step === 5 ? 100 : null);
+  const o = run ? (job.action === 'salvage' ? pctIn(txt) : job.action === 'repair' ? repairPct(txt) : overall(step, sp)) : (step === 5 ? 100 : null);
   setPct(o, run);
-  $('#pctlbl').textContent = run ? (job.action === 'salvage' ? 'files' : 'overall') : (d.ready ? 'disc ready' : 'ready');
+  $('#pctlbl').textContent = run ? (job.action === 'salvage' ? 'files' : job.action === 'repair' ? 'sources' : 'overall') : (d.ready ? 'disc ready' : 'ready');
   $('#ring').style.strokeDashoffset = 898.5 * (1 - (o || 0) / 100);
   for (let i = 0; i < 6; i++) {
     const el = $('#st' + i); const isDone = step > i || step === 5; const isNow = run && step === i;
@@ -1447,6 +1453,15 @@ async function patchPanel(pkg, disc) {
   clearTimeout(PATCH_TIMER);
   if (st.busy) PATCH_TIMER = setTimeout(() => patchPanel(pkg, disc), 1500);
 }
+function lastRepairHtml(r) {
+  if (!r) return '';
+  const left = (r.still_damaged || []).length, how = r.auto ? ' (with an Internet Archive search)' : '';
+  const what = r.error ? 'stopped with a problem: ' + r.error
+    : r.repaired ? `${r.repaired} file(s) repaired` + (left ? `, ${left} still damaged` : ', nothing left damaged')
+    : (r.message || 'nothing repaired') + (left ? ` · ${left} file(s) still damaged` : '');
+  const tip = (r.files || []).map(f => f.path + ' ← ' + f.source).concat((r.still_damaged || []).map(p => p + ' (still damaged)')).join('\n');
+  return `<div class="verdict ${r.repaired && !left && !r.error ? 'ok' : 'warn'}" style="font-size:13.5px" title="${esc(tip)}">🛠 <b>Last repair</b> ${esc(r.time || '')}${esc(how)}: ${esc(what)} · ${r.sources || 0} source(s) tried${r.rejected ? `, ${r.rejected} copy(ies) refused` : ''}</div>`;
+}
 function discBox(pkg, n, info, row) {
   const cs = Object.keys(info.copies || {}); const st = row ? row.verification_status : info.status;
   const v = info.verdict || (row && row.notes ? row.notes.split('; ')[0] : '');
@@ -1457,6 +1472,7 @@ function discBox(pkg, n, info, row) {
     ${impactHtml(info.impact)}
     ${info.music ? `<div class="verdict ${info.music.all_matched ? 'ok' : 'warn'}" style="font-size:13.5px">🎵 ${esc(info.music.summary || '')}</div>` : ''}
     ${info.flac ? `<div class="verdict ok" style="font-size:13.5px">🎶 ${esc(info.flac.note || '')}</div>` : ''}
+    ${lastRepairHtml(info.last_repair)}
     ${(info.rescan || []).length ? `<div class="verdict warn" style="font-size:13.5px" title="Listed in RESCAN_LIST.md in the library folder">🔁 <b>Read again later with a better drive:</b> ${info.rescan.map(esc).join('; ')}</div>` : ''}
     <div class="acts">
       <button class="btn" onclick="goPlay('${esc(pkg)}','${n}')">▶ Mount &amp; Play</button>

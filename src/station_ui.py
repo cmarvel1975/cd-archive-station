@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.16.3"
+APP_VERSION = "0.16.4"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -898,6 +898,8 @@ def disc_info(pkg, disc):
     except (OSError, ValueError):
         pass
     od = os.path.join(copy_root("original"), pkg, f"Disc_{nn}")
+    import repair
+    out["last_repair"] = repair.last_result(od)
     try:
         out["has_music"] = "AUDIO" in open(os.path.join(od, base + ".cue"), encoding="utf-8", errors="replace").read().upper()
     except OSError:
