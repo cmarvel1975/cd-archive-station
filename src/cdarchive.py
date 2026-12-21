@@ -2620,6 +2620,12 @@ def cmd_move(a):
     try:
         if a.disc is None:
             libmove.rename_game(LIB, src, dst, a.title)
+            if hostos.LINUX and src != dst:
+                try:
+                    import winerun
+                    winerun.rename_launcher(src, dst, a.title or dst)
+                except OSError as e:
+                    applog(f"menu entry of {src} not renamed: {e}", "WARN")
             msg = f"Renamed {src} to {dst}" + (f" ({a.title})" if a.title else "")
         else:
             libmove.move_disc(LIB, src, a.disc, dst, a.to_disc or a.disc, a.title or None)

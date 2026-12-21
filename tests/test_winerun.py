@@ -204,6 +204,17 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse(any(line.startswith("Name=x") for line in text.splitlines()))
 
 
+    def test_renamed_game_keeps_its_menu_entry(self):
+        with tempfile.TemporaryDirectory() as d:
+            winerun.write_launcher("MAFIA", "2", "Mafia", apps_dir=d)
+            p = winerun.rename_launcher("MAFIA", "Mafia_Gold", "Mafia Gold", apps_dir=d)
+            text = open(p).read()
+            self.assertEqual(os.listdir(d), [os.path.basename(p)])
+            self.assertEqual(winerun.rename_launcher("Nothing", "Else", "x", apps_dir=d), None)
+        self.assertIn('Exec=cd-archive-station --play Mafia_Gold 2', text)
+        self.assertIn("Name=Mafia Gold", text)
+
+
 class RunTests(unittest.TestCase):
     def test_install_waits_for_every_wine_program(self):
         calls = []

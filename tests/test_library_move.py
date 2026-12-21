@@ -200,5 +200,40 @@ class MoveCommandTests(_Library):
         self.assertEqual(e.exception.code, 4)
 
 
+class SideFolderTests(_Library):
+    """A game's installed copy (play), its patches and a disc's FLAC music follow a rename or a disc move."""
+
+    def _side(self, *parts, name="x.txt"):
+        d = os.path.join(self.lib, *parts)
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, name), "w").write("keep")
+
+    def test_rename_moves_play_patches_and_music(self):
+        self._side("play", "MAFIA", "wine", "drive_c")
+        self._side("patches", "MAFIA", "files", name="mafia_patch.exe")
+        self._side("music", "MAFIA", "Disc_02", name="02 - Track 02.flac")
+        libmove.rename_game(self.lib, "MAFIA", "Mafia", "Mafia")
+        self.assertTrue(os.path.exists(os.path.join(self.lib, "play", "Mafia", "wine", "drive_c", "x.txt")))
+        self.assertTrue(os.path.exists(os.path.join(self.lib, "patches", "Mafia", "files", "mafia_patch.exe")))
+        self.assertTrue(os.path.exists(os.path.join(self.lib, "music", "Mafia", "Disc_02", "02 - Track 02.flac")))
+        self.assertEqual(sorted(os.listdir(os.path.join(self.lib, "play"))), ["Mafia"])
+
+    def test_move_disc_takes_its_music_only(self):
+        self._side("music", "MAFIA", "Disc_02", name="02 - Track 02.flac")
+        self._side("patches", "MAFIA", "files", name="p.exe")
+        libmove.move_disc(self.lib, "MAFIA", 2, "Mafia_Cd_1", 2)
+        self.assertTrue(os.path.exists(os.path.join(self.lib, "music", "Mafia_Cd_1", "Disc_02", "02 - Track 02.flac")))
+        self.assertFalse(os.path.exists(os.path.join(self.lib, "music", "MAFIA")))
+        # patches belong to the game, not to one disc: they stay until the game itself is renamed
+        self.assertTrue(os.path.exists(os.path.join(self.lib, "patches", "MAFIA", "files", "p.exe")))
+
+    def test_existing_side_folder_of_the_target_is_never_overwritten(self):
+        self._side("music", "MAFIA", "Disc_02", name="mine.flac")
+        self._side("music", "Mafia_Cd_1", "Disc_02", name="theirs.flac")
+        libmove.move_disc(self.lib, "MAFIA", 2, "Mafia_Cd_1", 3)
+        self.assertTrue(os.path.exists(os.path.join(self.lib, "music", "Mafia_Cd_1", "Disc_03", "mine.flac")))
+        self.assertTrue(os.path.exists(os.path.join(self.lib, "music", "Mafia_Cd_1", "Disc_02", "theirs.flac")))
+
+
 if __name__ == "__main__":
     unittest.main()
