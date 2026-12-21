@@ -481,6 +481,24 @@ def auto_items(title, limit=8):
     return ids[:limit]
 
 
+STRONG_BYTES = 64 << 10      # proven bytes that make a file's match evidence on their own (or a tenth of a small file)
+
+
+def _leaf(label):
+    """The file name at the end of a source label or disc path (archive.org/x/Disc1/GAME.DAT, MW3.BIN:\\DATA1.CAB,
+    https://host/a/GAME.DAT?dl=1, \\DIR\\GAME.DAT)."""
+    return re.split(r"[\\/>:]", re.split(r"[?#]", str(label))[0].rstrip("\\/"))[-1].lower()
+
+
+def _container(label):
+    """Which image, archive or folder a candidate came from: files backed by "the same source proved another
+    file" must come out of the same one (an archive.org item can hold several versions)."""
+    label = str(label)
+    if ":\\" in label:
+        return label.rsplit(":\\", 1)[0]
+    return re.split(r"[\\/]", label.rsplit("/", 1)[0] if "/" in label else os.path.dirname(label))[-1] if label else ""
+
+
 def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None, ia_items=(), check=None):
     """Try every source for every damaged file; write the fixed image if anything was repaired.
     Returns a report dict (also written to FIXES.json / FIXES.md in fixed_dir)."""
@@ -528,8 +546,9 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
                 if len(cand) != d["size"]:
                     continue
                 ok, nproven = proves(cand, data, kn)
-                if ok and not kn and re.split(r"[\\/>]", path)[-1].lower() != re.split(r"[\\/>]", p)[-1].lower():
-                    continue    # the disc gave none of this file's bytes: a same-size file of another name proves nothing
+                strong = nproven >= min(STRONG_BYTES, max(2048, d["size"] // 10))
+                if ok and not strong and _leaf(label) != _leaf(p):
+                    continue    # the disc gave (almost) none of this file's bytes: a same-size file of another name proves nothing
                 vc = None
                 if ok and check:
                     say(f"Virus check: {os.path.basename(p)} from {label}")
@@ -544,7 +563,8 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
                         fills[lba] = cand[i * 2048:(i + 1) * 2048].ljust(2048, b"\0")
                     report["repaired"].append({"path": p, "source": label, "sha256": hashlib.sha256(cand).hexdigest(),
                                                "proven_bytes": nproven, "filled_sectors": len(d["bad"]),
-                                               "proof": "bytes" if kn else "name and size", "_src": at[0],
+                                               "proof": "bytes" if strong else "name and size",
+                                               "_src": (at[0], _container(label)),
                                                **({"virus_check": vc.get("verdict")} if vc else {})})
                     say(f"Repaired {p} from {label} ({nproven:,} known bytes all match)")
                     del todo[p]
@@ -653,7 +673,14 @@ def save_result(orig_dir, rep, auto=False):
     tmp = os.path.join(orig_dir, RESULT_FILE + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(rec, f, indent=1)
-    os.replace(tmp, os.path.join(orig_dir, RESULT_FILE))
+    for i in range(10):                    # Windows refuses the swap while the Library is reading the file
+        try:
+            os.replace(tmp, os.path.join(orig_dir, RESULT_FILE))
+            break
+        except PermissionError:
+            if i == 9:
+                raise
+            time.sleep(0.05 * (i + 1))
     return rec
 
 

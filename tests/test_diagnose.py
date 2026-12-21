@@ -18,12 +18,20 @@ def kinds(found):
 
 
 class DiagnoseTests(unittest.TestCase):
-    def test_mechwarrior3_lost_its_reflective_layer_at_the_edge(self):
+    def test_mechwarrior3_has_a_band_the_laser_cannot_see(self):
         f = diagnose.disc(MW3)
         self.assertEqual(kinds(f)[0], "media")
         self.assertIn("reflective layer", f[0]["cause"])
-        self.assertIn("outer edge", f[0]["cause"])
+        self.assertNotIn("outer edge", f[0]["cause"])      # its data ends at 266k sectors: not the disc's rim
         self.assertFalse(any(x["report"] for x in f))
+
+    def test_a_band_at_the_rim_says_so(self):
+        f = diagnose.disc({"capacity": 330000, "unrecovered_runs": [[310000, 19990]]})
+        self.assertIn("outer edge", f[0]["cause"])
+
+    def test_sectors_never_retried_are_named(self):
+        r = dict(MW3, unrecovered=[{"lba": 250000 + i, "reads": 0} for i in range(100)])
+        self.assertIn("never tried again", diagnose.disc(r)[0]["detail"])
 
     def test_soldier_of_fortune_has_a_scratch(self):
         f = diagnose.disc(SOF)

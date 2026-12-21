@@ -147,3 +147,21 @@ class UnreadableWholeFileTests(unittest.TestCase):
         self.assertEqual(proof["\\GAME.DAT"], "bytes")
         self.assertEqual(proof["\\README.TXT"], "name and size, same source proved \\GAME.DAT")
         self.assertEqual(rep["unproven_fills"], [])
+
+    def test_archive_org_file_in_a_folder_is_matched_by_its_name_not_the_download_name(self):
+        from unittest.mock import patch
+        dl = os.path.join(self.tmp.name, "Disc1_GAME.DAT")      # how ia_fetch names Disc1/GAME.DAT locally
+        open(dl, "wb").write(GAME)
+        with patch.object(repair, "ia_candidates", lambda *a, **k: iter([("archive.org/x/Disc1/GAME.DAT", dl)])):
+            rep = repair.make_fixed(self.odir, os.path.join(self.tmp.name, "f"), "T_Disc_01", self.whole, [],
+                                    ia_items=["x"], check=OK)
+        self.assertEqual([r["path"] for r in rep["repaired"]], ["\\GAME.DAT"])
+
+    def test_a_few_matching_bytes_do_not_prove_a_file_of_another_name(self):
+        nearly_whole = self.whole[1:]                     # one sector (2 KB of 80 KB) read: too little to prove it
+        rep = repair.make_fixed(self.odir, os.path.join(self.tmp.name, "f"), "T_Disc_01", nearly_whole,
+                                [self.src("OTHER.BIN")], check=OK)
+        self.assertEqual(rep["repaired"], [])
+        rep = repair.make_fixed(self.odir, os.path.join(self.tmp.name, "g"), "T_Disc_01", nearly_whole,
+                                [self.src("GAME.DAT")], check=OK)
+        self.assertEqual(rep["repaired"][0]["proof"], "name and size")

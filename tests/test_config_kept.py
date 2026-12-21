@@ -39,23 +39,41 @@ class ConfigKeptTests(unittest.TestCase):
                 fails[0] -= 1
                 raise PermissionError("being replaced")
             return real(f, *a, **k)
-        with patch("builtins.open", flaky):
+        with patch("builtins.open", flaky):  # hostos.read_config opens it
             self.assertEqual(station_ui.cfg()["virustotal_key_dpapi"], "AAAA")
 
     def test_a_half_written_file_falls_back_to_the_last_good_copy(self):
         station_ui.save_cfg({"virustotal_key_dpapi": "AAAA", "auto_repair": False, "drive": "E:"})
         open(self.path, "w").write('{"drive": "E:", "virus')        # another program stopped mid-write
-        with patch.object(station_ui.time, "sleep", lambda s: None):
-            c = station_ui.cfg()
+        c = station_ui.cfg()
         self.assertEqual(c["virustotal_key_dpapi"], "AAAA")
+        self.assertEqual(c["drive"], "E:")                    # the latest save, not the one before it
+
+    def test_a_removed_key_does_not_come_back_from_the_backup(self):
+        station_ui.save_cfg({"auto_repair": False})          # key removed in Settings
+        open(self.path, "w").write("{")
+        c = station_ui.cfg()
+        self.assertNotIn("virustotal_key_dpapi", c)
+
+    def test_a_file_being_swapped_in_is_waited_for(self):
+        os.replace(self.path, self.path + ".tmp")            # mid-swap: config.json gone for a moment
+        import threading
+        threading.Timer(0.1, lambda: os.replace(self.path + ".tmp", self.path)).start()
+        self.assertEqual(station_ui.cfg()["virustotal_key_dpapi"], "AAAA")
+
+    def test_jobs_read_settings_the_same_safe_way(self):
+        import inspect
+        import cdarchive
+        self.assertIn("hostos.read_config(CONFIG)", inspect.getsource(cdarchive))
 
     def test_no_file_at_all_is_still_empty(self):
-        os.remove(self.path)
+        for f in (self.path, self.path + ".bak"):
+            os.remove(f)
         self.assertEqual(station_ui.cfg(), {})
 
     def test_app_start_keeps_settings_that_are_off(self):
         self.assertNotIn("if ($p.Value) { $c[$p.Name] = $p.Value }", PS1)
-        self.assertIn("config.json.tmp", PS1)          # its own save is atomic too
+        self.assertIn("[IO.File]::Replace($tmp, $ConfigPath, $null)", PS1)   # its own save swaps in one step
 
 
 if __name__ == "__main__":

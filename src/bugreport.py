@@ -17,13 +17,14 @@ import os
 import platform
 import re
 import socket
+import threading
 import time
 import urllib.parse
 import urllib.request
 
 LABEL = "auto-report"
 FP_TAG = "cdas-fp:"
-URL_BODY_MAX = 5500          # a prefilled issue link must stay under the browser's URL limit
+URL_MAX = 7500               # a prefilled issue link (encoded) must stay under GitHub's URL limit (~8 KB)
 BODY_MAX = 60000
 
 
@@ -36,29 +37,52 @@ def _names():
                 out.add(v)
         except Exception:
             pass
-    for k in ("USERNAME", "USER", "COMPUTERNAME", "USERDOMAIN", "LOGNAME"):
+    for k in ("USERNAME", "USER", "COMPUTERNAME", "USERDOMAIN", "LOGNAME", "SUDO_USER", "PKEXEC_USER", "HOSTNAME"):
         v = os.environ.get(k)
         if v and len(v) >= 3:
             out.add(v)
     return sorted(out, key=len, reverse=True)
 
 
+_PATH_END = r"[^\s\"'<>|*?]*"
+
+
+def _short(m):
+    """An absolute path keeps only its last part: the folder names around a file can name a person or their
+    library layout; the file name is what a developer needs (repair.py, DATA1.CAB)."""
+    p = m.group(0).rstrip(".,;)")
+    tail = m.group(0)[len(p):]
+    base = re.split(r"[\\/]+", p.rstrip("\\/"))[-1]
+    return ("<path>\\" + base if base else "<path>") + tail
+
+
 def scrub(text, names=None):
-    """The text with personal details and secrets replaced. names: extra words to hide (tests)."""
+    """The text with personal details and secrets replaced (the issues are public). names: extra words to hide."""
     t = str(text)
-    home = os.path.expanduser("~")
-    for h in {home, home.replace("\\", "/")}:
-        if len(h) > 3:
-            t = re.sub(re.escape(h), "~", t, flags=re.I)
-    t = re.sub(r"(?i)\b([a-z]:\\+users\\+)[^\\/\s\"']+", r"\1<user>", t)    # also repr() paths (C:\\\\Users)
-    t = re.sub(r"(?i)(/home/|/Users/)[^/\s\"']+", r"\1<user>", t)
+    if "%" in t:
+        t = urllib.parse.unquote(t)                    # C%3A%5CUsers%5C... would hide a path from the rules below
+    # a task's command line repeats what the person typed (repair sources, notes, patch paths): keep the action
+    t = re.sub(r"(?m)^> (\w+):.*$", r"> \1 (options not sent)", t)
+    t = re.sub(r"(?i)\b[a-z][a-z0-9+.-]*://([^/\s\"'<>]+)[^\s\"'<>]*", lambda m: f"<link: {m.group(1).split('@')[-1]}>", t)
+    t = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "<email>", t)
+    t = re.sub(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}", r"\1 <hidden>", t)
+    t = re.sub(r"(?i)(\w*(?:token|secret|key|password|passwd|pwd|signature|credential|auth)\w*)(\s*[:=]\s*)[^\s,;&]+",
+               r"\1\2<hidden>", t)
+    t = re.sub(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b", "<token>", t)
+    t = re.sub(r"\b[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}\b", "<code>", t)             # friend / invite codes
+    # absolute paths: Windows drive and UNC paths (also repr()'s doubled backslashes), Unix home/media/mount paths
+    seg = r"(?:[^\\/\n\"'<>|*?:]+(?:\\{1,2}|/))*"        # folders may hold spaces ("Mech Warrior 3\")
+    t = re.sub(r"(?i)(?<![\w<])[a-z]:(?:\\{1,2}|/)" + seg + _PATH_END, _short, t)
+    t = re.sub(r"(?<![\w:])\\{2,4}[\w$.-]+(?:\\{1,2})" + seg + _PATH_END, _short, t)
+    t = re.sub(r"(?<![\w.])(?:~|/home|/root|/media|/run/media|/mnt|/Users|/Volumes|/tmp|/var/tmp)(?:/" + _PATH_END + r")?",
+               _short, t)
     for n in list(names or []) + _names():
         t = re.sub(r"(?i)(?<![\w])" + re.escape(n) + r"(?![\w])", "<user>", t)
-    t = re.sub(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b", "<token>", t)
-    t = re.sub(r"(?i)\b(bearer|token|key|apikey|api_key|x-apikey|password|passwd)(\s*[:=]\s*)\S+", r"\1\2<hidden>", t)
-    t = re.sub(r"\b[a-f0-9]{64}\b(?=[^\n]*(?:key|token))", "<hidden>", t, flags=re.I)
-    t = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "<email>", t)
+    t = re.sub(r"\b[A-Za-z0-9+/]{40,}={0,2}", "<blob>", t)                               # DPAPI / base64 data
+    t = re.sub(r"(?i)\b[a-f0-9]{32,}\b", "<hash>", t)
     t = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "<ip>", t)
+    t = re.sub(r"(?i)(?<![\w:])(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}(?![\w:])|(?<![\w:])(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f:]*",
+               lambda m: m.group(0) if re.fullmatch(r"[\d:]+", m.group(0)) and m.group(0).count(":") <= 2 else "<ip>", t)
     return t
 
 
@@ -103,15 +127,18 @@ def build(action, version, log_lines, note="", meta=None):
 
 
 def issue_url(repo, rep):
-    """A prefilled new-issue page (no token needed: the person presses Submit on GitHub)."""
-    body = rep["body"]
-    if len(body) > URL_BODY_MAX:
-        head, _, tail = body.partition("```\n")
-        log, _, rest = tail.partition("\n```")
-        keep = max(500, URL_BODY_MAX - len(head) - len(rest) - 40)
-        body = head + "```\n…\n" + log[-keep:] + "\n```" + rest
-    q = urllib.parse.urlencode({"title": rep["title"], "body": body, "labels": ",".join(rep["labels"])})
-    return f"https://github.com/{repo}/issues/new?{q}"
+    """A prefilled new-issue page (no token needed: the person presses Submit on GitHub). The log is cut from
+    the top until the encoded link fits."""
+    head, _, tail = rep["body"].partition("```\n")
+    log, _, rest = tail.partition("\n```")
+    keep = len(log)
+    while True:
+        body = rep["body"] if keep >= len(log) else head + "```\n…\n" + log[len(log) - keep:] + "\n```" + rest
+        q = urllib.parse.urlencode({"title": rep["title"], "body": body, "labels": ",".join(rep["labels"])})
+        url = f"https://github.com/{repo}/issues/new?{q}"
+        if len(url) <= URL_MAX or keep <= 0:
+            return url
+        keep = max(0, min(keep - 200, int(keep * 0.8)))
 
 
 def _api(method, url, token, data=None, timeout=20):
@@ -123,9 +150,17 @@ def _api(method, url, token, data=None, timeout=20):
         return json.loads(r.read() or b"null")
 
 
+_SEND = threading.Lock()     # one report at a time: GitHub's search lags, two at once would open two issues
+
+
 def send(repo, rep, token, state_dir, api="https://api.github.com", now=None, opener=_api):
     """File the report, or comment on the open issue with its fingerprint. At most once a day per fingerprint
     from this PC. Returns {"url", "new": bool} or {"skipped": reason}."""
+    with _SEND:
+        return _send(repo, rep, token, state_dir, api, now, opener)
+
+
+def _send(repo, rep, token, state_dir, api, now, opener):
     now = now or time.time()
     seen_path = os.path.join(state_dir, "reports_sent.json")
     try:

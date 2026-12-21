@@ -37,7 +37,13 @@ function Load-Config {
 function Save-Config($c) {   # write config.json.tmp, then swap it in: the app never reads a half-written file
     $tmp = "$ConfigPath.tmp"
     [IO.File]::WriteAllText($tmp, ($c | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
-    Move-Item -LiteralPath $tmp -Destination $ConfigPath -Force
+    for ($i = 0; $i -lt 10; $i++) {   # File.Replace swaps in one step; it fails while the app has the file open
+        try {
+            if (Test-Path $ConfigPath) { [IO.File]::Replace($tmp, $ConfigPath, $null) } else { [IO.File]::Move($tmp, $ConfigPath) }
+            break
+        } catch { Start-Sleep -Milliseconds (50 * ($i + 1)) }
+    }
+    if (-not (Test-Path $tmp)) { Copy-Item -LiteralPath $ConfigPath -Destination "$ConfigPath.bak" -Force -EA 0 }
 }
 $Cfg = Load-Config
 if (-not (Test-Path $Cfg.archive_root)) { New-Item -ItemType Directory -Force $Cfg.archive_root | Out-Null }

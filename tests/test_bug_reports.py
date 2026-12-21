@@ -26,7 +26,33 @@ class ScrubTests(unittest.TestCase):
                             names=["DIGIDESKTOP"])
         for bad in ("chris", "shawn", "DIGIDESKTOP", "me@example.com", "10.36.12.2", "ghp_", "abc123", "github_pat_"):
             self.assertNotIn(bad, t)
-        self.assertIn(r"C:\Users\<user>\x", t)
+        self.assertIn("<path>", t)
+
+    def test_links_typed_options_and_other_secrets_are_removed(self):
+        """Cases from the independent review of 0.16.4."""
+        cases = {
+            "> repair: --package X --source https://www.dropbox.com/s/abc123/g.zip?dl=1 --notes my aunt's discs": "abc123",
+            "Looking for the damaged files in https://mega.nz/file/AbCd#SECRETKEY": "SECRETKEY",
+            "https://b.s3.amazonaws.com/a?X-Amz-Credential=AKIAX&X-Amz-Signature=deadbeef": "AKIAX",
+            "access_token=abc123x client_secret=zzz9": "abc123x",
+            "Authorization: Bearer XYZXYZXYZXYZ": "XYZXYZXYZXYZ",
+            r"D:\Maria Lopez games\GAME.DAT": "Lopez",
+            r"\\NAS\maria\iso\x.bin": "maria",
+            "C%3A%5CUsers%5Cmaria%5Cx.txt": "maria",
+            "/media/shawn/DISC/SETUP.EXE": "shawn",
+            "/run/media/shawn/DISC": "shawn",
+            "chris@contoso.com": "contoso",
+            "fe80::1ff:fe23:4567:890a": "fe80",
+            "friend code NFDT-M3EK-R6FQ": "NFDT",
+            "AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAA4lYxqJ8vYk2Kxyz0123456789abcdef==": "AQAAANCMnd8",
+        }
+        for text, secret in cases.items():
+            self.assertNotIn(secret, bugreport.scrub(text, names=["maria"]), text)
+
+    def test_what_a_developer_needs_stays(self):
+        t = bugreport.scrub('  File "D:\\cdarchive\\repair.py", line 512, in make_fixed\n2026-12-21 20:08:05 Source 2 of 5')
+        for keep in ("repair.py", "line 512", "make_fixed", "20:08:05", "Source 2 of 5"):
+            self.assertIn(keep, t)
 
     def test_report_body_is_scrubbed(self):
         rep = bugreport.build("repair", "0.16.4", CRASH.splitlines(), meta={"title": "MechWarrior 3", "disc": "1"})
@@ -90,7 +116,7 @@ class SendTests(unittest.TestCase):
     def test_prefilled_link_fits_in_a_url(self):
         big = bugreport.build("image", "0.16.4", [f"line {i} " + "x" * 80 for i in range(3000)] + CRASH.splitlines())
         url = bugreport.issue_url("o/r", big)
-        self.assertLess(len(url), 8000 * 3)
+        self.assertLessEqual(len(url), bugreport.URL_MAX)
         q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
         self.assertIn("PermissionError", q["body"][0])
         self.assertEqual(q["labels"], ["auto-report"])
@@ -136,8 +162,22 @@ class StationTests(unittest.TestCase):
         with patch.object(self.s, "github_token", lambda: ""), patch("webbrowser.open", opened.append), \
                 patch.object(self.s.JOB, "running", lambda: False):
             self.s.JOB._problem_report("repair", 1, False)
-            code, out = self.s.report_problem({})
+            code, pv = self.s.report_problem({"preview": True})
+            self.assertFalse(pv["can_send"])
+            self.assertIn("PermissionError", pv["body"])
+            code, out = self.s.report_problem({"send": False})
         self.assertEqual(code, 200)
-        self.assertTrue(out["opened"])
-        self.assertTrue(opened[0].startswith("https://github.com/cmarvel1975/cd-archive-station/issues/new?"))
-        self.assertNotIn("chris", urllib.parse.unquote(opened[0]))
+        self.assertTrue(out["open"])                    # the page opens it (window.open), not the server
+        self.assertEqual(opened, [])
+        self.assertTrue(out["url"].startswith("https://github.com/cmarvel1975/cd-archive-station/issues/new?"))
+        self.assertNotIn("chris", urllib.parse.unquote(out["url"]))
+
+    def test_crashes_are_not_sent_on_their_own_unless_switched_on(self):
+        from unittest.mock import patch
+        sent = []
+        with patch.object(self.s, "github_token", lambda: "tok"), patch.object(self.s, "cfg", lambda: {}), \
+                patch("bugreport.send", lambda *a, **k: sent.append(a) or {"url": "u"}):
+            self.s.JOB._problem_report("repair", 1, False)
+            import time as _t
+            _t.sleep(0.2)
+        self.assertEqual(sent, [])

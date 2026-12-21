@@ -17,7 +17,7 @@ about 9 sectors near the hub and about 22 at the rim):
 import deepread
 
 BAND = 1000          # sectors in a row (about 45 turns at the rim) = the laser sees no reflection there
-EDGE = 0.02          # within the last 2 % of the disc = outer edge
+RIM = 300000         # sector numbers past this lie in the outermost few millimetres of a 74/80-minute disc
 
 
 def _runs(r):
@@ -79,13 +79,18 @@ def disc(r, log_lines=()):
     small = [x for x in dmg if x[1] < BAND]
     if big:
         b = max(big, key=lambda x: x[1])
-        edge = cap and b[0] + b[1] >= cap * (1 - EDGE)
+        edge = b[0] + b[1] >= RIM                     # by position on the disc, not by how full the disc is
+        untried = sum(1 for x in r.get("unrecovered", []) if x.get("reads") == 0 and b[0] <= x["lba"] < b[0] + b[1])
         out.append({"kind": "media", "cause": "A band of the disc the laser can't see at all: the reflective layer "
                     "is missing or damaged there (peeling foil, disc rot, or a deep scuff along the tracks)"
                     + (", at the outer edge, where rot and edge damage start." if edge else "."),
                     "detail": f"{sum(n for _, n in big):,} sector(s) in {len(big)} band(s), the largest {b[1]:,} in a row "
-                              f"from sector {b[0]:,}. Cleaning won't help; hold the disc to a light: if you see light "
-                              "through it there, the layer is gone. Another drive or another copy (Repair) can fill it.",
+                              f"from sector {b[0]:,}. "
+                              + (f"{untried:,} of them were never tried again (the read was finished early): read "
+                                 "the damaged parts again before deciding. " if untried else "")
+                              + "Hold the disc to a light: if you see light through it there, the layer is gone and "
+                              "cleaning won't help; if not, clean it and read again. Another drive or another copy "
+                              "(Repair) can fill it.",
                     "report": False})
     if small:
         n_small = sum(n for _, n in small)

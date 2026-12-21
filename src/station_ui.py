@@ -30,45 +30,36 @@ SHUTDOWN = threading.Event()
 SERVER = None
 
 
-def _read_json(path):
-    with open(path, encoding="utf-8-sig") as f:
-        return json.load(f)
-
-
 def cfg():
-    """The settings. A read that meets the file mid-rewrite (another process saving it, Windows refusing the
-    open during a replace) waits and tries again, then falls back to the last good copy: returning {} here
-    made the next save write nearly empty settings back (DigiDesktop lost its VirusTotal key that way)."""
-    for i in range(6):
-        try:
-            return _read_json(CONFIG)
-        except FileNotFoundError:
-            return {}
-        except (OSError, ValueError):
-            time.sleep(0.05 * (i + 1))
-    try:
-        return _read_json(CONFIG + ".bak")
-    except (OSError, ValueError):
-        return {}
+    """The settings (hostos.read_config: waits out a save in progress, then falls back to the last saved copy)."""
+    return hostos.read_config(CONFIG)
 
 
-def save_cfg(c):
-    try:                                          # keep the last good settings for cfg() to fall back on
-        good = _read_json(CONFIG)
-        fd = os.open(CONFIG + ".bak", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # it can hold a key too
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(good, f, indent=2)
-    except (OSError, ValueError):
-        pass
-    tmp = CONFIG + ".tmp"
+def _write_private(path, c):
     if hostos.LINUX:                              # may hold a key when there is no keyring: owner-only
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(c, f, indent=2)
     else:
-        with open(tmp, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8") as f:
             json.dump(c, f, indent=2)
-    os.replace(tmp, CONFIG)
+
+
+def save_cfg(c):
+    tmp = CONFIG + ".tmp"
+    _write_private(tmp, c)
+    for i in range(10):                           # Windows refuses the swap while a reader has the file open
+        try:
+            os.replace(tmp, CONFIG)
+            break
+        except PermissionError:
+            if i == 9:
+                raise
+            time.sleep(0.05 * (i + 1))
+    try:                                          # the fallback mirrors this save: a removed key stays removed
+        _write_private(CONFIG + ".bak", c)
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------- GitHub token (stored with Windows DPAPI)
@@ -524,13 +515,16 @@ class Job:
         crash = bugreport.has_crash(lines)
         found = job_diagnosis(self.info.get("meta"), lines)
         r = bugreport.build(action, APP_VERSION, lines, note=diagnosis_note(found), meta=self.info.get("meta"))
+        disc_task = action in ("image", "refine", "repair")       # the disc's diagnosis speaks for these only
+        worth = crash or (any(f["report"] for f in found) or not found if disc_task
+                          else action not in ("identify", "eject", "finish"))
         self.info["report"] = {"crash": crash, "fingerprint": r["fingerprint"], "title": r["title"],
-                               "kinds": sorted({f["kind"] for f in found}),
-                               "worth": crash or any(f["report"] for f in found) or not found}
+                               "kinds": sorted({f["kind"] for f in found}), "worth": worth}
         tok = github_token()
-        if not (crash and tok and cfg().get("auto_report", True)):
+        if not (crash and tok and cfg().get("auto_report", False)):      # off until switched on in Settings
             return
         info = self.info
+        info["report"]["sending"] = True
 
         def go():
             try:
@@ -541,6 +535,8 @@ class Job:
             except Exception as e:                   # noqa: BLE001 (no network, token without issue rights)
                 info.setdefault("report", {})["error"] = str(e)[:200]
                 applog_ui(f"problem report not sent: {e}")
+            finally:
+                info.setdefault("report", {})["sending"] = False
         threading.Thread(target=go, daemon=True, name="problem-report").start()
 
     def _auto_patches(self, action, code, stopped):
@@ -864,6 +860,8 @@ def command_watch():
                         notify_done("CD Archive Station is busy",
                                     "Finish or stop the active operation before exiting.")
                     elif SERVER is not None:
+                        if NETWORK:                  # paused downloads finish saving where they stopped
+                            NETWORK.stop_all(wait=3)
                         SHUTDOWN.set()
                         SERVER.shutdown()
                 elif action != "message":
@@ -1090,7 +1088,7 @@ def state():
                                                "chd_copy": bool(c.get("chd_copy", False)),
                                                "update_check_hours": c.get("update_check_hours", UPDATE_EVERY_H),
                                                "github_token_set": bool(c.get("github_token_dpapi") or c.get("github_token")),
-                                               "auto_report": c.get("auto_report", True),
+                                               "auto_report": c.get("auto_report", False),
                                                "virustotal_key_set": has_secret(c, "virustotal_key"),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
             "update": dict(UPDATE), "update_auto": {k: AUTO_UPDATE.get(k) for k in ("checked", "latest", "newer", "name", "url", "notes")},
@@ -2383,29 +2381,38 @@ def diagnosis_note(found):
 
 
 def report_problem(d):
-    """Report the last failed task: send it with the token from Settings when asked and possible, else open
-    GitHub's new-issue page filled in (you press Submit there). Returns (http status, reply)."""
+    """Report the last failed task. {"preview": true} returns exactly what would be sent (scrubbed), so the
+    person sees it first; {"send": true} files it with the token from Settings; without a token the reply
+    carries a filled-in GitHub new-issue link for the page to open (you press Submit there).
+    Returns (http status, reply)."""
     import bugreport
-    if JOB.running() or not JOB.info.get("report"):
+    rp = JOB.info.get("report")
+    if JOB.running() or not rp:
         return 409, {"ok": False, "message": "There is no failed task to report."}
+    if rp.get("sending"):
+        return 409, {"ok": False, "message": "This problem is being sent right now."}
     lines = JOB.job_lines()
     note = " ".join(x for x in (str(d.get("note") or "")[:2000], diagnosis_note(job_diagnosis(JOB.info.get("meta"), lines))) if x)
     r = bugreport.build(JOB.info.get("action") or "task", APP_VERSION, lines, note=note, meta=JOB.info.get("meta"))
     repo = cfg().get("update_repo") or UPDATE_REPO
     tok = github_token()
-    if tok and d.get("send", True):
+    if d.get("preview"):
+        return 200, {"ok": True, "title": r["title"], "body": r["body"], "can_send": bool(tok)}
+    if tok and d.get("send"):
         try:
+            rp["sending"] = True
             out = bugreport.send(repo, r, tok, STATE)
-            JOB.info["report"]["url"] = out.get("url")
+            rp["url"] = out.get("url")
             return 200, {"ok": True, "url": out.get("url"), "message": "Already reported today." if out.get("skipped")
                          else "Reported as a new issue." if out.get("new") else "Added to the issue already open for it."}
         except Exception as e:                       # noqa: BLE001 falls back to the browser page
             applog_ui(f"problem report not sent: {e}")
+        finally:
+            rp["sending"] = False
     url = bugreport.issue_url(repo, r)
-    import webbrowser
-    webbrowser.open(url)
-    return 200, {"ok": True, "url": url, "opened": True,
-                 "message": "GitHub's new-issue page opened, filled in: press Submit there (you need to be signed in)."}
+    rp["url"] = url
+    return 200, {"ok": True, "url": url, "open": True,
+                 "message": "GitHub's new-issue page opens, filled in: press Submit there (you need to be signed in)."}
 
 
 def vtuple(v):

@@ -24,7 +24,7 @@ import cooked
 import discset
 
 CONFIG = os.path.join(hostos.STATE, "config.json")
-_cfg = json.load(open(CONFIG, encoding="utf-8-sig")) if os.path.exists(CONFIG) else {}
+_cfg = hostos.read_config(CONFIG)
 DRIVE = _cfg.get("drive", hostos.default_drive())
 REDUMPER = _cfg.get("redumper", (shutil.which("redumper") or "redumper") if hostos.LINUX else
                     r"C:\Tools\redumper\redumper-b779-windows-x64\bin\redumper.exe")
@@ -2044,10 +2044,16 @@ def cmd_repair(a):
     try:
         rep = repair.make_fixed(odir, fdir, base, bad, a.source, say=lambda m: stage(base, m), ia_items=items, check=check)
     except Exception as e:                        # the Library still shows that this repair ran and why it stopped
-        repair.save_result(odir, {"error": f"{type(e).__name__}: {e}"[:300],
-                                  "sources": a.source + ['archive.org/' + i for i in items]}, auto=a.auto)
+        try:
+            repair.save_result(odir, {"error": f"{type(e).__name__}: {e}"[:300],
+                                      "sources": a.source + ['archive.org/' + i for i in items]}, auto=a.auto)
+        except OSError:
+            pass                                  # keep the repair's own error, not this one
         raise
-    repair.save_result(odir, rep, auto=a.auto)
+    try:
+        repair.save_result(odir, rep, auto=a.auto)
+    except OSError as e:                          # the fixed copy is written: don't lose its status over this
+        applog(f"repair result not saved: {e}", "WARN")
     n = len(rep.get("repaired", []))
     if n:
         row = next((r for r in rows() if r["software_package"] == pkg and str(r["disc_number"]) == str(a.disc)), None)
