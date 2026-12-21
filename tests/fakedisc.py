@@ -29,8 +29,9 @@ def dir_record(name, lba, size, is_dir=False):
     return bytes(r)
 
 
-def build_iso(count, files, content=None):
+def build_iso(count, files, content=None, vol=None):
     """files: [(name, lba, sectors)] in the root folder; content: {name: bytes} for chosen files.
+    vol: the size the file system says it has (default: the whole track).
     Returns {lba: 2048 bytes} (missing = zeros)."""
     content = content or {}
     sec = {}
@@ -50,7 +51,7 @@ def build_iso(count, files, content=None):
     p[1:6] = b"CD001"
     p[6] = 1
     p[40:72] = b"FAKE_DISC".ljust(32)
-    p[80:88] = _both(count, 4)
+    p[80:88] = _both(vol or count, 4)
     p[128:132] = _both(2048, 2)
     p[156:190] = dir_record(b"\x00", root_lba, 2048, True)
     sec[16] = bytes(p)
@@ -79,9 +80,9 @@ class FakeDrive:
     BAD_COST = 10.0       # s per unreadable sector (the drive's own retries)
     TIMEOUT = 60.0        # SPTD timeout of a READ CD
 
-    def __init__(self, count, files, bad=(), clock=None, content=None, weak=None):
+    def __init__(self, count, files, bad=(), clock=None, content=None, weak=None, vol=None):
         self.count = count
-        self.user = build_iso(count, files, content)
+        self.user = build_iso(count, files, content, vol)
         self.bad = set(bad)
         self.weak = dict(weak or {})   # lba -> how many more reads fail before it reads (a weak, not dead, spot)
         self.clock = clock or Clock()

@@ -419,7 +419,7 @@ class Network:
                 if words and not all(w in hay for w in words):
                     continue
                 for d in p.get("discs", []):
-                    if verified_only and d.get("status") not in ("VERIFIED", "PROTECTED", "REPAIRED"):
+                    if verified_only and d.get("status") not in ("VERIFIED", "PROTECTED", "REPAIRED", "FILES_VERIFIED"):
                         continue
                     for cp in d.get("copies", []):
                         if cp not in COPY_NAMES:

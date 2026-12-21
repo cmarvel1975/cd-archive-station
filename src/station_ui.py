@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.13.5"
+APP_VERSION = "0.14.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -357,7 +357,7 @@ class DriveWatch(threading.Thread):
 
 DONE_TITLES = {"image": "Disc read", "refine": "Second try at damaged sectors", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
                "extract": "File copy", "musiccheck": "Music track check", "health": "Library health check",
-               "recovery": "Recovery files", "chd": "Compact copies"}
+               "recovery": "Recovery files", "chd": "Compact copies", "prove": "Re-check of saved discs"}
 
 
 def done_message(action, code, stopped, meta):
@@ -664,6 +664,10 @@ def run_action(d):
     if a == "health":
         return JOB.start("health", ["health"] + (["--quick"] if d.get("quick") else []) + (["--repair"] if d.get("repair") else []),
                          {"title": "Library"})
+    if a == "prove":
+        if d.get("all") or not (pkg and disc.isdigit()):
+            return JOB.start("prove", ["prove", "--all"], {"title": "Library"})
+        return JOB.start("prove", ["prove", "--package", pkg, "--disc", disc], meta)
     if a == "recovery":
         if d.get("all"):
             return JOB.start("recovery", ["recovery", "--all"], {"title": "Library"})
@@ -1644,7 +1648,7 @@ def movie_op(d):
 
 
 # ---------------------------------------------------------------- library sharing (share.py)
-SHAREABLE = ("VERIFIED", "REPAIRED", "PROTECTED")
+SHAREABLE = ("VERIFIED", "REPAIRED", "PROTECTED", "FILES_VERIFIED")
 
 
 def _files_complete(txt):
