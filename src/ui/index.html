@@ -474,6 +474,7 @@ body:not(.lx) .lx-only{display:none!important}
         <div id="imp-files" class="muted" style="margin-top:12px;font-size:13px"></div>
         <div id="imp-msg" style="margin-top:10px;min-height:20px"></div><div class="pbar" id="imp-bar" style="visibility:hidden" aria-hidden="true"><i></i></div></div>
       <div class="verdict" id="health" style="display:none;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 18px"><span id="health-t" style="flex:1;min-width:240px"></span><button class="btn" id="health-go" title="Re-check every saved file against the checksums written when it was read">🩺 Check library health</button><button class="btn" id="health-fix" style="display:none" title="Rebuild damaged files from the recovery files saved next to them; each must match its SHA-256 again">🛠️ Repair from recovery files</button><button class="btn" id="health-chd" title="Save a proven-identical compact CHD copy of every saved disc that has none yet">🗜️ Make compact copies (CHD)</button><button class="btn" id="health-par" title="Make recovery files for every saved disc that has none yet (discs saved before version 0.10)">🧩 Add recovery files to older discs</button></div>
+      <div id="libdash" style="display:none;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 18px" role="group" aria-label="Library at a glance"></div>
       <div class="libgrid" id="lib"></div>
     </section>
 
@@ -1293,9 +1294,32 @@ function pkgStatus(p) {
   if (st.every(x => x === 'VERIFIED' || x === 'PROTECTED' || x === 'IMPORTED')) return 'IMPORTED';   // added games: checked, not proven
   return st.includes('FAILED') ? 'FAILED' : 'COMPLETED_WITH_ERRORS';
 }
+let LIBFILTER = '';
+// The library at a glance: counts and the three lists worth a look (sets missing discs, copies that need attention, no cover art).
+function libStats(L) {
+  const missing = p => Math.max(0, (p.expected || 0) - p.discs.length);
+  return {
+    games: L.length, discs: L.reduce((a, p) => a + p.discs.length, 0), size: L.reduce((a, p) => a + (p.size || 0), 0),
+    incomplete: L.filter(p => missing(p) > 0), attention: L.filter(p => ['FAILED', 'COMPLETED_WITH_ERRORS'].includes(pkgStatus(p))),
+    noart: L.filter(p => !p.art),
+  };
+}
+function drawDash() {
+  const box = $('#libdash'); if (!box) return;
+  const st = libStats(LIB);
+  box.style.display = LIB.length ? 'grid' : 'none';
+  const tile = (key, label, value, sub, warn) => `<button type="button" class="stat" data-f="${key}" aria-pressed="${LIBFILTER === key}" style="text-align:left;cursor:${key ? 'pointer' : 'default'};${LIBFILTER === key ? 'outline:2px solid var(--accent);' : ''}${warn ? 'border-color:var(--warn,#e0a030);' : ''}"><small>${label}</small><b style="font-size:22px">${value}</b><span class="of">${sub}</span></button>`;
+  box.innerHTML = tile('', 'Games', st.games, 'in the library') + tile('', 'Disc images', st.discs, fmtB(st.size))
+    + tile('incomplete', 'Sets missing discs', st.incomplete.length, st.incomplete.length ? 'click to list them' : 'every set is whole', st.incomplete.length > 0)
+    + tile('attention', 'Needs attention', st.attention.length, st.attention.length ? 'failed or with errors' : 'nothing flagged', st.attention.length > 0)
+    + tile('noart', 'No cover art', st.noart.length, st.noart.length ? 'click to list them' : 'all have art');
+  box.querySelectorAll('button[data-f]').forEach(b => { if (b.dataset.f) b.onclick = () => { LIBFILTER = LIBFILTER === b.dataset.f ? '' : b.dataset.f; drawLib(); }; });
+}
 function drawLib() {
   const q = $('#libq').value.toLowerCase();
-  const items = LIB.filter(p => !q || (p.title + ' ' + p.package).toLowerCase().includes(q));
+  drawDash();
+  const st = libStats(LIB), pick = LIBFILTER ? new Set(st[LIBFILTER].map(p => p.package)) : null;
+  const items = LIB.filter(p => (!q || (p.title + ' ' + p.package).toLowerCase().includes(q)) && (!pick || pick.has(p.package)));
   $('#libsum').textContent = `${LIB.length} game${LIB.length === 1 ? '' : 's'} · ${LIB.reduce((a, p) => a + p.discs.length, 0)} disc images · ${fmtB(LIB.reduce((a, p) => a + p.size, 0))}`;
   $('#lib').innerHTML = items.length ? items.map((p, n) => `<div class="card glass pkg" data-p="${esc(p.package)}">${p.art ? `<img class="cover" alt="" src="${artUrl('games', p.package, p.art)}">` : `<div class="art" style="--a:${(n * 67) % 360}deg"></div>`}<div style="min-width:0">
       <h3>${esc(p.title)}</h3><div class="meta">${esc(p.package)} · ${p.discs.length} disc${p.discs.length === 1 ? '' : 's'}${p.size ? ' · ' + fmtB(p.size) : ''}</div>
