@@ -177,6 +177,17 @@ class NetworkTests(NetworkBase):
         dest = os.path.join(self.lib, "original", "Mafia", "Disc_01")
         self.assertEqual(open(os.path.join(dest, "Mafia_Disc_01 (Track 1).bin"), "rb").read(), self.f.disc.t1)
 
+    def test_closing_right_after_pause_keeps_it_paused(self):
+        """CI on main 2026-12-21: the app closed while the paused download was still saving, so it came back
+        queued. stop_all now waits for the save."""
+        real = network.Network.save
+
+        def slow_save(n):
+            time.sleep(0.4)
+            real(n)
+        with mock.patch.object(network.Network, "save", slow_save):
+            self.test_pause_keeps_pieces_and_start_goes_on()
+
     def test_stop_throws_the_partial_file_away(self):
         slow = share.iter_range
 

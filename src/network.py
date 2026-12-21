@@ -532,10 +532,16 @@ class Network:
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
-    def stop_all(self):
+    def stop_all(self, wait=5.0):
+        """Pause every download and wait (up to `wait` s) for each to save where it stopped: closing the app
+        right after Pause used to keep the older saved state, so the download came back queued, not paused."""
         self._stop.set()
         for tid in list(self.workers):
             self.flags[tid] = "pause"
+        end = time.time() + wait
+        for th in list(self.workers.values()):
+            if th is not threading.current_thread():
+                th.join(max(0, end - time.time()))
 
     def _loop(self):
         last_refresh = 0
