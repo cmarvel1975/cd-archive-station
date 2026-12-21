@@ -40,6 +40,13 @@ MARGIN = 12          # audio sectors read before/after the audio area, for offse
 GOOD, RECOVERED, BAD, TODO = 1, 2, 3, 0
 PROTECTED, SKIPPED = 4, 5
 # PROTECTED, SKIPPED: copy-protection area: read and unreadable / predicted unreadable, not read
+RUNOUT = 6
+# RUNOUT: one of the last two sectors of the data track, unreadable and after the end of the file system. A disc
+# written track-at-once (most home-burned CD-Rs) ends each track with two run-out blocks that hold no data and
+# that no drive reads, yet the TOC counts them; on a pressed single-track disc a drive may also fail the last
+# sectors before the lead-out. They hold no file, so they are not damage and are never retried. (Seen Dec 20 on
+# 5 of the 9 discs that ended "with errors": Linux Tools, Vampire disc 2, Icewind Dale 1 and 2, Dungeon Siege.)
+END_SECTORS = 2
 PROTECTION_RETRIES = 1        # read retry count asked of the drive inside copy-protection areas
 # Measured Dec 21 on the GT50N with Mafia CD 1: retries 1 or 30, a SafeDisc sector still fails in ~11 s, so this
 # drive ignores the count for these sectors. Kept for drives that honour it; it is always put back.
@@ -156,7 +163,7 @@ def retry_order(status, start, has_data=()):
 def mapfile_text(status, start):
     """The read as a GNU ddrescue mapfile in 2048-byte ISO sectors: '+' proven, '-' tried and unreadable,
     '?' never tried. ddrescue (or a second drive) can then finish just the missing sectors."""
-    sym = {GOOD: "+", RECOVERED: "+", BAD: "-", PROTECTED: "-", TODO: "?", SKIPPED: "?"}
+    sym = {GOOD: "+", RECOVERED: "+", BAD: "-", PROTECTED: "-", RUNOUT: "-", TODO: "?", SKIPPED: "?"}
     out = ["# Mapfile. Created by CD Archive Station (GNU ddrescue format, 2048-byte sectors)",
            "# current_pos  current_status  current_pass", "0x00000000     +               1",
            "#      pos        size  status"]
@@ -474,6 +481,29 @@ def _protection_fill(lba, mode):
     return cdsector.SYNC + cdsector.msf_header(lba) + bytes([mode or 1]) + b"\x55" * (RAW - 16)
 
 
+def _fs_sectors(f, mode, limit):
+    """Size of the ISO 9660 file system in sectors, from the volume descriptor already written to the raw
+    track file f (limit when there is none: then nothing counts as after the file system)."""
+    try:
+        f.flush()
+        f.seek(16 * RAW)
+        s = f.read(RAW)
+        off = 24 if mode == 2 else 16
+        pv = s[off:off + 2048]
+        if pv[1:6] == b"CD001":
+            n = int.from_bytes(pv[80:84], "little")
+            if 0 < n <= limit:
+                return n
+    except (OSError, ValueError):
+        pass
+    finally:
+        try:
+            f.seek(0, 2)
+        except (OSError, ValueError):
+            pass
+    return limit
+
+
 def _placeholder(lba, mode):
     return rawgen.sector_ref(lba, bytes(2048)) if mode != 2 else (cdsector.SYNC + cdsector.msf_header(lba) + b"\x02" + bytes(RAW - 16))
 
@@ -681,6 +711,39 @@ class DataReader:
             self.say(f"Damaged spots: {j + 1} of {len(self.damaged)} trimmed, {len(self.map.bad)} sector(s) left to repair")
         self.map.write(force=True)
         log("trim_done", stretches=len(self.damaged), left=left)
+
+    def end_sectors(self, fs_end):
+        """The unreadable sectors at the very end of the track (at most END_SECTORS) that lie at or after
+        fs_end, the first sector after the file system: they hold no file."""
+        out = []
+        for i in range(self.count - 1, max(self.count - 1 - END_SECTORS, -1), -1):
+            if self.status[i] != BAD or self.start + i < fs_end:
+                break
+            out.append(self.start + i)
+        return sorted(out)
+
+    def mark_runout(self, fs_end):
+        """Single data track: the end sectors become RUNOUT (not damage, not retried)."""
+        lbas = self.end_sectors(fs_end)
+        for l in lbas:
+            self.status[l - self.start] = RUNOUT
+            self.map.bad.discard(l)
+        if lbas:
+            self.notes.append(f"the last {len(lbas)} sector(s) of the track could not be read; they come after the end "
+                              "of the file system and hold no file (the run-out a CD writer leaves after a track, or "
+                              "the end of the disc a drive cannot read): not damage")
+            log("runout", lbas=lbas)
+        return lbas
+
+    def cut_end(self, k):
+        """Mixed mode: drop the last k sectors from the data track (they belong to the music's pause)."""
+        for l in range(self.start + self.count - k, self.start + self.count):
+            self.map.bad.discard(l)
+            self.sec.pop(l, None)
+        self.count -= k
+        del self.status[self.count:]
+        self.damaged = [(a, min(b, self.start + self.count)) for a, b in self.damaged if a < self.start + self.count]
+        log("data_track_cut", sectors=k, count=self.count)
 
     def _bad_before(self, pos, span):
         """Unreadable sectors among the `span` sectors before pos."""
@@ -1328,6 +1391,21 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
                 if r.budget:
                     r.budget = max(60, int(r.budget - (time.time() - tt)))
                 res["notes"].append(f"{len(r.damaged)} damaged spot(s) skipped in the first pass and read from both sides afterwards")
+            fs_end = _fs_sectors(out, r.mode, data_count)
+            cut, runout = 0, []
+            if len(tr) > 1:
+                # mixed mode: unreadable last sectors after the file system are the start of the music's pause
+                # (redump.org's Half-Life (USA): data track 134,667 sectors, the TOC-based cut 134,669)
+                cut = len(r.end_sectors(fs_end))
+                if cut:
+                    r.cut_end(cut)
+                    data_count -= cut
+                    res["notes"].append(f"the last {cut} sector(s) before the music are not data (they do not read as "
+                                        f"data and come after the file system): they belong to track 02's pause, "
+                                        f"which is {150 + cut} sectors, and are saved as music")
+            else:
+                runout = r.mark_runout(fs_end)
+            res["runout"] = runout
             if areas:
                 ta = time.time()
                 r.read_areas(AREA_BUDGET.get(plan, AREA_BUDGET["deep"]))
@@ -1341,6 +1419,15 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
                 say(f"{len(r.map.bad)} sector(s) not proven after the first read; starting repair rounds")
                 r.recover()
             out.flush()
+            if cut:
+                out.truncate(data_count * RAW)
+        if cut:
+            starts[1] -= cut
+            pg[1] += cut
+            sizes = [(starts[i + 1] - starts[i]) * RAW for i in range(len(tr))]
+            cands = find_games(sizes) if find_games else []
+            res["redump_candidates"] = [c[0] for c in cands]
+            game = cands[0] if cands else None
         st = r.status
         rec = [r.start + i for i, s in enumerate(st) if s == RECOVERED]
         bad = [r.start + i for i, s in enumerate(st) if s == BAD]
@@ -1360,7 +1447,7 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
         res["scsi_errors"] = r.scsi_errors
         res["c2_sectors_first_pass"] = r.c2_sectors
         res["notes"] += r.notes
-        res["tracks"].append({"n": 1, "kind": "data", "sectors": data_count, "proven": data_count - len(bad),
+        res["tracks"].append({"n": 1, "kind": "data", "sectors": data_count, "proven": data_count - len(bad) - len(runout),
                               "recovered": len(rec), "bad_count": len(bad), "bad_lbas": bad[:500],
                               "passes_agree": True, "passes_read": 1})
         res["bad_sectors"] += len(bad)
@@ -1462,12 +1549,13 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
 
     # redump: compare every track with every same-layout entry
     shas = []
-    for n in names:
-        h = hashlib.sha1()
-        with open(os.path.join(ddir, n), "rb") as fi:
-            for b in iter(lambda: fi.read(8 << 20), b""):
-                h.update(b)
-        shas.append(h.hexdigest())
+    runout = res.get("runout") or []
+    prefixes = {}
+    for k, n in enumerate(names):
+        marks = [data_count - i for i in range(1, END_SECTORS + 1) if runout and data_count - i <= runout[0]] if k == 0 else []
+        h, pre = _sha1_marks(os.path.join(ddir, n), marks)
+        shas.append(h)
+        prefixes.update(pre if k == 0 else {})
     res["track_sha1"] = shas
     best = None
     for name, roms in cands:
@@ -1478,14 +1566,44 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
         res["redump_game"] = best[0]
         res["redump_tracks"] = best[1]
         res["redump_exact"] = all(best[1])
+    if prefixes and len(names) == 1 and not res.get("redump_exact") and find_games:
+        # a dump that leaves the unreadable run-out out: the first L sectors must equal redump.org's track
+        for L, hx in sorted(prefixes.items(), reverse=True):
+            hit = next((g for g, roms in find_games([L * RAW]) if roms[0][3] == hx), None)
+            if hit:
+                res.update(redump_game=hit, redump_tracks=[True], redump_exact=True, redump_trim=data_count - L)
+                res["notes"].append(f"the first {L:,} sectors are identical to redump.org's dump of {hit}, which leaves "
+                                    f"out the last {data_count - L} sector(s) of the track as well")
+                break
     res["seconds"] = round(time.time() - t_start, 1)
     data_ok = not bad
     if prot:
         res["protection"] = prot
     prot_left = bool(prot and (prot.get("unreadable") or prot.get("not_read")))
     audio_ok = all(t["passes_agree"] and not t["bad_count"] and not t.get("c2_left") for t in res["tracks"] if t["kind"] == "audio") or audio_proven
-    res["verified"] = bool(res.get("redump_exact")) or (data_ok and audio_ok and not res["mismatch"] and not prot_left)
+    clean = data_ok and audio_ok and not res["mismatch"] and not prot_left
+    res["verified"] = bool(res.get("redump_exact")) or (clean and not runout)
+    res["files_verified"] = bool(runout) and clean     # every file proven; only the run-out sectors unread
     return res
+
+
+def _sha1_marks(path, marks):
+    """SHA-1 of a file and of its first m sectors for every m in marks: (hex, {m: hex})."""
+    h, pre, pos = hashlib.sha1(), {}, 0
+    with open(path, "rb") as fi:
+        for m in sorted(set(marks)):
+            left = (m - pos) * RAW
+            while left > 0:
+                b = fi.read(min(left, 8 << 20))
+                if not b:
+                    break
+                h.update(b)
+                left -= len(b)
+            pos = m
+            pre[m] = h.hexdigest()
+        for b in iter(lambda: fi.read(8 << 20), b""):
+            h.update(b)
+    return h.hexdigest(), pre
 
 
 class LayoutNotSupported(RuntimeError):
@@ -1554,38 +1672,90 @@ def refine(drive, ddir, base, res, progress=None, find_games=None, plan="deep", 
     res["unrecovered"] = [u for u in res.get("unrecovered", []) if u["lba"] not in gs][:5000]
     res["unrecovered_runs"] = lba_runs(still)
     t1 = dict(t1, recovered=t1.get("recovered", 0) + len(got), bad_count=len(still),
-              proven=count - len(still), bad_lbas=still[:500])
+              proven=count - len(still) - len(res.get("runout") or []), bad_lbas=still[:500])
     res["tracks"] = [t1] + res["tracks"][1:]
     res["bad_sectors"] = max(0, res.get("bad_sectors", 0) - len(got))
     res["notes"] = res.get("notes", []) + [
         f"damaged sectors tried again on {datetime.datetime.now():%Y-%m-%d %H:%M}: {len(got)} of {len(todo)} came back"]
     res["seconds"] = round(res.get("seconds", 0) + time.time() - t_start, 1)
-    # redump again: the data track changed
+    res = reassess(ddir, base, res, find_games)      # redump again: the data track changed
+    log("refine_done", recovered=len(got), left=len(still))
+    return res, got
+
+
+def reassess(ddir, base, res, find_games=None, find_first=None):
+    """A saved deep read looked at again with today's rules: unreadable sectors at the very end of the data
+    track that come after the file system are not damage (run-out, or the start of the music's pause), and
+    redump.org is checked again, also at the size its dump has when it leaves those sectors out.
+    find_games(sizes) and find_first(first_track_size, tracks) -> [(name, roms)]. Returns the updated result."""
+    res = dict(res)
     tr = [t for t in res.get("toc", []) if t["n"] != 0xAA]
-    names = [f"{base} (Track {t['n']:02d}).bin" for t in tr]
+    names = [f"{base} (Track {t['n']:02d}).bin" for t in tr] or [f"{base} (Track 01).bin"]
     paths = [os.path.join(ddir, n) for n in names]
-    if all(os.path.exists(p) for p in paths):
-        shas = []
-        for p in paths:
-            h = hashlib.sha1()
-            with open(p, "rb") as fi:
-                for b in iter(lambda: fi.read(8 << 20), b""):
-                    h.update(b)
-            shas.append(h.hexdigest())
-        res["track_sha1"] = shas
-        cands = find_games([os.path.getsize(p) for p in paths]) if find_games else []
-        best = None
-        for name, roms in cands:
-            per = [shas[k] == roms[k][3] for k in range(len(shas))]
-            if best is None or sum(per) > sum(best[1]):
-                best = (name, per)
-        if best:
-            res["redump_game"], res["redump_tracks"], res["redump_exact"] = best[0], best[1], all(best[1])
+    if not res.get("tracks") or not all(os.path.exists(p) for p in paths):
+        return res
+    t1 = dict(res["tracks"][0])
+    count = t1["sectors"]
+    todo = sorted(set(unproven_lbas(res, paths[0])))
+    fs_end = res.get("iso_sectors") or count
+    have = set(todo)
+    end = []
+    for l in range(count - 1, count - 1 - END_SECTORS, -1):
+        if l not in have or l < fs_end:
+            break
+        end.append(l)
+    end.sort()
+    runout = sorted(set(res.get("runout") or []) | set(end))
+    if end:
+        still = [l for l in todo if l not in set(end)]
+        res["unrecovered"] = [u for u in res.get("unrecovered", []) if u["lba"] not in set(end)]
+        res["unrecovered_runs"] = lba_runs(still)
+        t1.update(bad_count=len(still), proven=count - len(still) - len(runout), bad_lbas=still[:500])
+        res["bad_sectors"] = max(0, res.get("bad_sectors", 0) - len(end))
+        res["notes"] = res.get("notes", []) + [
+            f"the last {len(end)} unreadable sector(s) of the data track come after the end of the file system and hold "
+            "no file" + (" (the start of the music's pause)" if len(tr) > 1 else " (the run-out a CD writer leaves, or "
+                         "the end of the disc a drive cannot read)") + ": not damage"]
+    res["runout"] = runout
+    res["tracks"] = [t1] + res["tracks"][1:]
+    marks = [count - i for i in range(1, END_SECTORS + 1) if runout and count - i <= runout[0]]
+    shas, prefixes = [], {}
+    for k, p in enumerate(paths):
+        h, pre = _sha1_marks(p, marks if k == 0 else [])
+        shas.append(h)
+        if k == 0:
+            prefixes = pre
+    res["track_sha1"] = shas
+    best = None
+    for name, roms in (find_games([os.path.getsize(p) for p in paths]) if find_games else []):
+        per = [shas[k] == roms[k][3] for k in range(len(shas))]
+        if best is None or sum(per) > sum(best[1]):
+            best = (name, per)
+    if best:
+        res["redump_game"], res["redump_tracks"], res["redump_exact"] = best[0], best[1], all(best[1])
+    if prefixes and not res.get("redump_exact"):
+        for L, hx in sorted(prefixes.items(), reverse=True):
+            if len(paths) == 1 and find_games:
+                hit = next((g for g, roms in find_games([L * RAW]) if roms[0][3] == hx), None)
+                if hit:
+                    res.update(redump_game=hit, redump_tracks=[True], redump_exact=True, redump_trim=count - L)
+                    res["notes"].append(f"the first {L:,} sectors are identical to redump.org's dump of {hit}, which "
+                                        f"leaves out the last {count - L} sector(s) of the track as well")
+                    break
+            elif len(paths) > 1 and find_first:
+                hit = next((g for g, roms in find_first(L * RAW, len(paths)) if roms[0][3] == hx), None)
+                if hit:
+                    res["redump_data"] = hit
+                    res["notes"].append(f"the data track is identical to track 01 of redump.org's {hit} ({L:,} sectors; "
+                                        f"the {count - L} after it belong to the music's pause)")
+                    break
+    still_bad = t1.get("bad_count", 0)
     prot = res.get("protection") or {}
     prot_left = bool(prot and (prot.get("unreadable") or prot.get("not_read")))
     audio_ok = all(t["passes_agree"] and not t["bad_count"] and not t.get("c2_left")
                    for t in res["tracks"] if t.get("kind") == "audio") or all(
         t.get("proven_by_redump") for t in res["tracks"] if t.get("kind") == "audio")
-    res["verified"] = bool(res.get("redump_exact")) or (not still and audio_ok and not res.get("mismatch") and not prot_left)
-    log("refine_done", recovered=len(got), left=len(still))
-    return res, got
+    clean = not still_bad and audio_ok and not res.get("mismatch") and not prot_left
+    res["verified"] = bool(res.get("redump_exact")) or (clean and not runout)
+    res["files_verified"] = bool(runout) and clean
+    return res

@@ -1465,13 +1465,7 @@ def cmd_refine(a):
     mt = mount_test(iso) if os.path.exists(iso) else {"ok": True, "summary": "no data track"}
     r["mount_test"] = mt["summary"]
     mt_ok = mt["ok"] or "could not run" in mt["summary"]
-    prot = r.get("protection") or {}
-    if r["verified"] and mt_ok:
-        status = "VERIFIED"
-    elif mt_ok and not r["bad_sectors"] and (prot.get("unreadable") or prot.get("not_read")):
-        status = "PROTECTED"
-    else:
-        status = "COMPLETED_WITH_ERRORS"
+    status = disc_status(r, mt_ok)
     verdict = _verdict(r, imp)
     r.update(impact=imp, status=status, verdict=verdict)
     with open(os.path.join(ddir, "read_result.json"), "w", encoding="utf-8") as fo:
@@ -1507,6 +1501,98 @@ def cmd_refine(a):
         cmd_eject(None)
 
 
+def _redump_finders():
+    def find_games(sizes):
+        g = redump.load()[0]
+        return [(c, g[c]) for c in redump.candidates(sizes)]
+
+    def find_first(first_size, tracks):
+        g = redump.load()[0]
+        return [(c, g[c]) for c in redump.by_layout(first_size, tracks)]
+    return find_games, find_first
+
+
+def prove_saved(pkg, disc):
+    """Look at one saved deep read again with today's rules (run-out sectors after the file system are not
+    damage; redump.org at the size its dump has). Updates the result, report and library row when the
+    judgement changes. Returns (old status, new status) or None when there is nothing to look at."""
+    import deepread
+    nn = f"{int(disc):02d}"
+    base = f"{pkg}_Disc_{nn}"
+    ddir = os.path.join(ROOT, pkg, f"Disc_{nn}")
+    try:
+        res = json.load(open(os.path.join(ddir, "read_result.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    was = res.get("status", "")
+    if not str(res.get("engine", "")).startswith("deep") or was in ("VERIFIED", "PROTECTED"):
+        return None
+    find_games, find_first = _redump_finders()
+    r = deepread.reassess(ddir, base, res, find_games, find_first)
+    mt_ok = "passed" in str(r.get("mount_test", "")) or "could not run" in str(r.get("mount_test", "")) \
+        or not r.get("mount_test")
+    status = disc_status(r, mt_ok)
+    if status == was and r.get("bad_sectors") == res.get("bad_sectors") and r.get("redump_game") == res.get("redump_game"):
+        return was, was
+    bad = deepread.unproven_lbas(r)
+    bins = sorted(f for f in os.listdir(ddir) if f.startswith(base) and f.endswith(".bin"))
+    try:
+        imp = iso9660.impact(os.path.join(ddir, bins[0]), bad) if bad and bins else {"files": [], "outside": 0}
+    except Exception as e:                       # noqa: BLE001
+        imp = {"files": [], "outside": len(bad), "error": str(e)}
+    verdict = _verdict(r, imp)
+    r.update(impact=imp, status=status, verdict=verdict)
+    with open(os.path.join(ddir, "read_result.json"), "w", encoding="utf-8") as fo:
+        json.dump(r, fo, indent=1, default=str)
+    old = next((x for x in rows() if x["software_package"] == pkg and str(x["disc_number"]) == str(int(disc))), None) or {}
+    try:
+        write_read_report(ddir, base, old.get("title") or pkg, r, imp, status, verdict)
+    except Exception as e:                       # noqa: BLE001  an old result may miss a field the report wants
+        applog(f"{base}: read report not rewritten ({e!r})", "WARN")
+    if old:
+        per = r.get("redump_tracks") or []
+        real = [f for f in imp.get("files", []) if not f["path"].endswith("\\")]
+        row = dict(old)
+        row.update({"verification_status": status, "read_errors": r["bad_sectors"],
+                    "proven_sectors": r["tracks"][0]["proven"],
+                    "redump": (f"{r['redump_game']}: {sum(per)}/{len(per)} tracks" if r.get("redump_game") else old.get("redump", "")),
+                    "notes": "; ".join([verdict] + [x for x in str(old.get("notes", "")).split("; ")[1:] if x][:8]),
+                    "impact": ("none" if not bad else f"{len(real)} file(s)" if real else "outside files")})
+        append_inventory(row)
+        update_pkg_md(pkg, old.get("title") or pkg)
+    log_session(f"re-checked {pkg} disc {nn}: {was} -> {status}")
+    return was, status
+
+
+def cmd_prove(a):
+    """Re-check saved discs with today's rules: one disc, or with --all every saved deep read not yet verified."""
+    if a.all:
+        todo = []
+        for pkg in sorted(os.listdir(ROOT)) if os.path.isdir(ROOT) else []:
+            pdir = os.path.join(ROOT, pkg)
+            for dn in sorted(os.listdir(pdir)) if os.path.isdir(pdir) else []:
+                m = re.fullmatch(r"Disc_(\d+)", dn)
+                if m and os.path.exists(os.path.join(pdir, dn, "read_result.json")):
+                    todo.append((pkg, int(m.group(1))))
+    else:
+        todo = [(norm(a.package), a.disc)]
+    changed = 0
+    for i, (pkg, disc) in enumerate(todo, 1):
+        stage("Re-check", f"Re-checking {pkg} disc {disc} ({i} of {len(todo)})")
+        try:
+            got = prove_saved(pkg, disc)
+        except Exception as e:                   # noqa: BLE001  one odd disc must not stop the rest
+            applog(f"re-check {pkg} disc {disc} failed: {e!r}", "WARN")
+            continue
+        if got and got[0] != got[1]:
+            changed += 1
+            print(f"PROVE {pkg} disc {disc}: {got[0]} -> {got[1]}", flush=True)
+    if changed:
+        cmd_report(None)
+    stage("Re-check", f"Finished: {changed} of {len(todo)} disc(s) changed")
+    print("PROVED", json.dumps({"checked": len(todo), "changed": changed}), flush=True)
+
+
 # ---------------------------------------------------------------- deep read (0.6)
 def _protected_verdict(p):
     return (f"Every file on the disc is proven by its own checksum. The disc carries {p['name']} copy protection: "
@@ -1533,10 +1619,32 @@ def nested_check(base, iso, bad):
     return items, nested.notes(items)
 
 
+def disc_status(r, mt_ok):
+    """VERIFIED, PROTECTED, FILES_VERIFIED (every file proven; only run-out sectors after the file system are
+    unread) or COMPLETED_WITH_ERRORS, from a deep read's result and its mount test."""
+    prot = r.get("protection") or {}
+    if r.get("verified") and mt_ok:
+        return "VERIFIED"
+    if mt_ok and not r["bad_sectors"] and (prot.get("unreadable") or prot.get("not_read")):
+        return "PROTECTED"      # every file proven; only the protection area's made-unreadable sectors are blank
+    if mt_ok and r.get("files_verified"):
+        return "FILES_VERIFIED"
+    return "COMPLETED_WITH_ERRORS"
+
+
 def _verdict(r, imp):
     bad = r["bad_sectors"]
     if r.get("redump_exact"):
         return "Exact copy: every track matches the redump.org reference dump bit for bit."
+    ro = r.get("runout") or []
+    if not bad and ro and r.get("files_verified"):
+        tail = (f"the {len(ro)} sector(s) after the data track's file system belong to the music's pause"
+                if len(r.get("tracks", [])) > 1 else
+                f"only the last {len(ro)} sector(s) of the track, after the file system, could not be read: they hold "
+                "no file (the run-out a CD writer leaves after a track, or the very end of the disc)")
+        return (f"Every file and folder is proven by its own checksum (EDC); {tail}. The game installs and plays "
+                "exactly like the disc." + (f" The data track is identical to redump.org's {r['redump_data']}."
+                                            if r.get("redump_data") else ""))
     p = r.get("protection") or {}
     if not bad and (p.get("unreadable") or p.get("not_read")):
         return _protected_verdict(p)
@@ -1557,7 +1665,7 @@ def _verdict(r, imp):
 
 def write_read_report(ddir, base, title, r, imp, status, verdict):
     L = [f"# Read report: {title} ({base})", "", f"_CD Archive Station {APP_VERSION}, {now()}_", "",
-         f"> [!{'TIP' if status == 'VERIFIED' else 'NOTE' if status == 'PROTECTED' else 'WARNING'}]",
+         f"> [!{'TIP' if status in ('VERIFIED', 'FILES_VERIFIED') else 'NOTE' if status == 'PROTECTED' else 'WARNING'}]",
          f"> **{status}**: {verdict}", "",
          "## Drive and disc", "", "| Item | Value |", "|---|---|"]
     dv = r.get("drive", {})
@@ -1751,13 +1859,7 @@ def cmd_deep(a):
     mt = mount_test(iso) if iso else {"ok": True, "summary": "no data track"}
     r["mount_test"] = mt["summary"]
     mt_ok = mt["ok"] or "could not run" in mt["summary"]
-    prot = r.get("protection") or {}
-    if r["verified"] and mt_ok:
-        status = "VERIFIED"
-    elif mt_ok and not r["bad_sectors"] and (prot.get("unreadable") or prot.get("not_read")):
-        status = "PROTECTED"      # every file proven; only the protection area's made-unreadable sectors are blank
-    else:
-        status = "COMPLETED_WITH_ERRORS"
+    status = disc_status(r, mt_ok)
     if (status == "COMPLETED_WITH_ERRORS" and mc and mc.get("all_matched") and mt_ok and not r["tracks"][0]["bad_count"]
             and r["tracks"][0]["proven"] == r["tracks"][0]["sectors"]):
         status = "VERIFIED"                      # data proven sector by sector, music proven by AccurateRip/CTDB
@@ -2301,6 +2403,7 @@ def rows():
 
 
 BADGE = {"VERIFIED": "✅ VERIFIED", "REPAIRED": "🛠️ REPAIRED", "PROTECTED": "🔒 PROTECTED",
+         "FILES_VERIFIED": "✅ FILES VERIFIED",
          "COMPLETED_WITH_ERRORS": "⚠️ COMPLETED_WITH_ERRORS",
          "PARTIAL": "🟧 PARTIAL", "FAILED": "❌ FAILED", "FILES_ONLY": "🗂️ FILES ONLY"}
 
@@ -2548,7 +2651,7 @@ def cmd_report(a):
     cnt = {s: sum(1 for r in rs if r["verification_status"] == s) for s in BADGE}
     L = ["# Archival Report", "", f"_Updated {now()}_", "",
          "> [!IMPORTANT]",
-         f"> **{len(pk)}** packages · **{len(rs)}** disc images · **{cnt['VERIFIED'] + cnt['PROTECTED']}** verified"
+         f"> **{len(pk)}** packages · **{len(rs)}** disc images · **{cnt['VERIFIED'] + cnt['PROTECTED'] + cnt['FILES_VERIFIED']}** verified"
          + (f" ({cnt['PROTECTED']} copy-protected)" if cnt['PROTECTED'] else "") + " · "
          f"**{cnt['COMPLETED_WITH_ERRORS']}** with errors · **{cnt['PARTIAL'] + cnt['FAILED']}** partial/failed",
          "", "## System", "", "| Item | Value |", "|---|---|",
@@ -2566,7 +2669,7 @@ def cmd_report(a):
         L.append(f"| [{p}](original/{p}/SOFTWARE_METADATA.md) | {len(prs)} | "
                  f"{', '.join(sorted({r['image_format'] for r in prs}))} | "
                  f"{', '.join(BADGE.get(r['verification_status'], '') for r in prs)} | {state} |")
-    bad = [r for r in rs if r["verification_status"] not in ("VERIFIED", "PROTECTED")]
+    bad = [r for r in rs if r["verification_status"] not in ("VERIFIED", "PROTECTED", "FILES_VERIFIED", "REPAIRED")]
     L += ["", "## Damaged, failed or partial discs", ""]
     L += [f"- **{r['software_package']}** disc {r['disc_number']}: {r['verification_status']} ({r['read_errors']}) {r['notes']}"
           for r in bad] or ["_None so far._"]
@@ -2666,6 +2769,8 @@ def main():
     dp.add_argument("--plan", choices=["quick", "deep", "max"], default="deep")
     dp.add_argument("--budget", type=int, default=90, help="minutes allowed for re-read rounds")
     dp.add_argument("--eject", action="store_true")
+    pv = sp.add_parser("prove", help="re-check saved discs with today's rules (run-out sectors, redump.org at its dump size)")
+    pv.add_argument("--package"); pv.add_argument("--disc", type=int, default=1); pv.add_argument("--all", action="store_true")
     rf = sp.add_parser("refine", help="read only the damaged sectors of a saved deep read again")
     rf.add_argument("--package", required=True); rf.add_argument("--disc", type=int, required=True)
     rf.add_argument("--plan", choices=["quick", "deep", "max"], default="deep")
@@ -2705,7 +2810,7 @@ def main():
     a = ap.parse_args()
     fn = {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
      "finish": cmd_finish, "set": cmd_set, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill,
-     "deep": cmd_deep, "refine": cmd_refine, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
+     "deep": cmd_deep, "refine": cmd_refine, "prove": cmd_prove, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
      "musiccheck": cmd_musiccheck, "health": cmd_health, "recovery": cmd_recovery, "chd": cmd_chd, "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
     code = 0
     if a.c in AWAKE_COMMANDS:

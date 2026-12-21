@@ -473,7 +473,7 @@ body:not(.lx) .lx-only{display:none!important}
           <button class="btn primary" id="imp-go">Add to library</button><button class="btn" id="imp-cancel">Cancel</button></div>
         <div id="imp-files" class="muted" style="margin-top:12px;font-size:13px"></div>
         <div id="imp-msg" style="margin-top:10px;min-height:20px"></div><div class="pbar" id="imp-bar" style="visibility:hidden" aria-hidden="true"><i></i></div></div>
-      <div class="verdict" id="health" style="display:none;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 18px"><span id="health-t" style="flex:1;min-width:240px"></span><button class="btn" id="health-go" title="Re-check every saved file against the checksums written when it was read">🩺 Check library health</button><button class="btn" id="health-fix" style="display:none" title="Rebuild damaged files from the recovery files saved next to them; each must match its SHA-256 again">🛠️ Repair from recovery files</button><button class="btn" id="health-chd" title="Save a proven-identical compact CHD copy of every saved disc that has none yet">🗜️ Make compact copies (CHD)</button><button class="btn" id="health-par" title="Make recovery files for every saved disc that has none yet (discs saved before version 0.10)">🧩 Add recovery files to older discs</button></div>
+      <div class="verdict" id="health" style="display:none;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 18px"><span id="health-t" style="flex:1;min-width:240px"></span><button class="btn" id="health-go" title="Re-check every saved file against the checksums written when it was read">🩺 Check library health</button><button class="btn" id="health-fix" style="display:none" title="Rebuild damaged files from the recovery files saved next to them; each must match its SHA-256 again">🛠️ Repair from recovery files</button><button class="btn" id="health-chd" title="Save a proven-identical compact CHD copy of every saved disc that has none yet">🗜️ Make compact copies (CHD)</button><button class="btn" id="health-par" title="Make recovery files for every saved disc that has none yet (discs saved before version 0.10)">🧩 Add recovery files to older discs</button><button class="btn" id="health-prove" title="Look at discs saved with errors again with today's checks: unreadable run-out sectors after the last file are not damage, and redump.org is checked at the size its copy has" aria-label="Re-check discs saved with errors">✅ Re-check discs with errors</button></div>
       <div id="libdash" style="display:none;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 18px" role="group" aria-label="Library at a glance"></div>
       <div class="libgrid" id="lib"></div>
     </section>
@@ -976,7 +976,7 @@ function render(s) {
   document.getElementById('app').classList.toggle('running', !!run);
   let title, sub;
   if (run) {
-    title = {identify:'Identifying the disc…', image:'Reading the disc', refine:'Trying the damaged sectors again', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', musiccheck:'Checking the music tracks online', health:'Checking the library for damaged files', recovery:'Making recovery files', chd:'Making compact copies (CHD)', salvage:'Copying every file', eject:'Ejecting…', finish:'Closing the game', report:'Updating reports'}[job.action] || 'Working…';
+    title = {identify:'Identifying the disc…', image:'Reading the disc', refine:'Trying the damaged sectors again', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', musiccheck:'Checking the music tracks online', health:'Checking the library for damaged files', prove:'Re-checking saved discs', recovery:'Making recovery files', chd:'Making compact copies (CHD)', salvage:'Copying every file', eject:'Ejecting…', finish:'Closing the game', report:'Updating reports'}[job.action] || 'Working…';
     const mm = txt.match(/^(.*?), pass (\d) of (\d) (\d+)%/);
     if (!mm && /^data track, reading/i.test(txt)) { sub = txt; }
     else sub = mm ? `Reading the ${mm[1].toLowerCase()} · pass ${mm[2]} of ${mm[3]} · ${mm[4]}%` : (txt || 'Starting…');
@@ -1127,7 +1127,7 @@ function showIdent(r) {
   }
 }
 function badge(st) {
-  const m = {VERIFIED:['b-ok','✓ Verified'], REPAIRED:['b-warn','🛠 Repaired'], PROTECTED:['b-ok','🔒 Verified, copy-protected'], COMPLETED_WITH_ERRORS:['b-warn','⚠ Saved with errors'], ERRORS:['b-warn','⚠ Has errors'], IMPORTED:['b-info','📥 Added, not in redump'], PARTIAL:['b-warn','◐ Partial'], FAILED:['b-bad','✕ Failed'], FILES_ONLY:['b-info','🗂 Files only']}[st] || ['b-info', esc(st || '–')];
+  const m = {VERIFIED:['b-ok','✓ Verified'], FILES_VERIFIED:['b-ok','✓ Files verified'], REPAIRED:['b-warn','🛠 Repaired'], PROTECTED:['b-ok','🔒 Verified, copy-protected'], COMPLETED_WITH_ERRORS:['b-warn','⚠ Saved with errors'], ERRORS:['b-warn','⚠ Has errors'], IMPORTED:['b-info','📥 Added, not in redump'], PARTIAL:['b-warn','◐ Partial'], FAILED:['b-bad','✕ Failed'], FILES_ONLY:['b-info','🗂 Files only']}[st] || ['b-info', esc(st || '–')];
   return `<span class="badge ${m[0]}">${m[1]}</span>`;
 }
 function renderResult(job) {
@@ -1137,7 +1137,7 @@ function renderResult(job) {
   $('#r-when').textContent = r.imaging_date || '';
   const per = r.redump_tracks || [];
   $('#r-body').innerHTML = `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">${badge(r.verification_status)}<b style="font-size:18px">${esc(r.title)}</b></div>
-    ${r.verdict ? `<div class="verdict ${r.verification_status === 'VERIFIED' ? 'ok' : 'warn'}">${esc(r.verdict)}</div>` : ''}
+    ${r.verdict ? `<div class="verdict ${['VERIFIED', 'FILES_VERIFIED'].includes(r.verification_status) ? 'ok' : 'warn'}">${esc(r.verdict)}</div>` : ''}
     ${impactHtml(r.impact)}
     ${per.length ? `<div style="margin-top:14px" class="muted">redump.org tracks (${per.filter(Boolean).length} of ${per.length} exact)</div><div class="tracks">${per.map((ok, i) => `<div class="trk ${ok ? 'b-ok' : 'b-bad'}" title="Track ${i + 1}: ${ok ? 'exact match' : 'differs'}">${i + 1}</div>`).join('')}</div>` : ''}
     <table style="margin-top:14px"><tr><td class="muted">Size</td><td>${fmtB(r.image_size_bytes)}</td></tr>
@@ -1283,15 +1283,18 @@ async function loadHealth() {
     fix.onclick = async () => { try { await api('/api/run', {action:'health', repair:true}); toast('Started: watch it on the Station page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } }; }
   const chd = $('#health-chd'); if (chd) chd.onclick = async () => { try { await api('/api/run', {action:'chd', all:true}); toast('Started: watch it on the Station page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } };
   const par = $('#health-par'); if (par) par.onclick = async () => { try { await api('/api/run', {action:'recovery', all:true}); toast('Started: watch it on the Station page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } };
+  const pv = $('#health-prove'); if (pv) pv.onclick = async () => { try { await api('/api/run', {action:'prove', all:true}); toast('Started: watch it on the Station page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } };
   $('#health-go').onclick = async () => { try { await api('/api/run', {action:'health'}); toast('Started: watch it on the Station page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } };
 }
 function pkgStatus(p) {
   const st = p.discs.map(d => d.verification_status);
   if (!st.length) return p.has_files ? 'FILES_ONLY' : '';
-  if (st.every(x => x === 'VERIFIED') && (p.copies || []).includes('fixed')) return 'REPAIRED';
-  if (st.every(x => x === 'VERIFIED' || x === 'PROTECTED') && st.includes('PROTECTED')) return 'PROTECTED';
+  const ok = x => x === 'VERIFIED' || x === 'FILES_VERIFIED';
+  if (st.every(ok) && (p.copies || []).includes('fixed')) return 'REPAIRED';
+  if (st.every(x => ok(x) || x === 'PROTECTED') && st.includes('PROTECTED')) return 'PROTECTED';
   if (st.every(x => x === 'VERIFIED')) return 'VERIFIED';
-  if (st.every(x => x === 'VERIFIED' || x === 'PROTECTED' || x === 'IMPORTED')) return 'IMPORTED';   // added games: checked, not proven
+  if (st.every(ok)) return 'FILES_VERIFIED';
+  if (st.every(x => ok(x) || x === 'PROTECTED' || x === 'IMPORTED')) return 'IMPORTED';   // added games: checked, not proven
   return st.includes('FAILED') ? 'FAILED' : 'COMPLETED_WITH_ERRORS';
 }
 let LIBFILTER = '';
@@ -1403,7 +1406,7 @@ function discBox(pkg, n, info, row) {
   const id = `d${n}`;
   return `<div class="discbox"><h3>Disc ${n} ${badge(cs.includes('fixed') && st === 'VERIFIED' ? 'REPAIRED' : st)}<span class="copies" style="margin-left:auto">${copyChips(cs)}</span></h3>
     ${row ? `<div class="muted" style="font-size:13px;margin-top:6px">${esc(row.image_format)} · ${fmtB(row.image_size_bytes)} · redump.org: ${esc(row.redump)}${info.recovered ? ` · ${info.recovered} sector(s) repaired by ECC/re-reads` : ''}</div>` : ''}
-    ${v ? `<div class="verdict ${st === 'VERIFIED' ? 'ok' : 'warn'}" style="font-size:13.5px">${esc(v)}</div>` : ''}
+    ${v ? `<div class="verdict ${['VERIFIED', 'FILES_VERIFIED'].includes(st) ? 'ok' : 'warn'}" style="font-size:13.5px">${esc(v)}</div>` : ''}
     ${impactHtml(info.impact)}
     ${info.music ? `<div class="verdict ${info.music.all_matched ? 'ok' : 'warn'}" style="font-size:13.5px">🎵 ${esc(info.music.summary || '')}</div>` : ''}
     ${(info.rescan || []).length ? `<div class="verdict warn" style="font-size:13.5px" title="Listed in RESCAN_LIST.md in the library folder">🔁 <b>Read again later with a better drive:</b> ${info.rescan.map(esc).join('; ')}</div>` : ''}
@@ -1637,7 +1640,7 @@ const NSTATE = {queued:'Queued', requesting:'Asking', waiting:'Waiting for OK', 
   connecting:'Connecting', checking:'Checking', filing:'Adding to library', paused:'Paused', stopped:'Stopped', done:'Done', error:'Problem', denied:'Refused', expired:'Expired'};
 const NVIA = {lan:'direct · home network', ipv6:'direct · IPv6', internet:'direct · router port', tailscale:'direct · Tailscale', link:'via Cloudflare link'};
 const NCOPY = {original:'Disc image', fixed:'Repaired image', patched:'Patched', files:'Files', movie:'Movie'};
-const nBadge = st => { const m = {VERIFIED:['b-ok','✓ Verified','Every sector proven'], PROTECTED:['b-ok','🔒 Protected','Verified; copy-protected disc'], REPAIRED:['b-warn','🛠 Repaired','Verified after repair'], COMPLETED:['b-info','Ready','']}[st] || ['b-info', esc(st || '–'), ''];
+const nBadge = st => { const m = {VERIFIED:['b-ok','✓ Verified','Every sector proven'], FILES_VERIFIED:['b-ok','✓ Files verified','Every file proven'], PROTECTED:['b-ok','🔒 Protected','Verified; copy-protected disc'], REPAIRED:['b-warn','🛠 Repaired','Verified after repair'], COMPLETED:['b-info','Ready','']}[st] || ['b-info', esc(st || '–'), ''];
   return `<span class="badge ${m[0]}" title="${m[2]}">${m[1]}</span>`; };
 const fmtSpeed = b => b ? fmtB(b) + '/s' : '–';
 const nAgo = t => { if (!t) return 'never'; const s = Date.now() / 1000 - t; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };

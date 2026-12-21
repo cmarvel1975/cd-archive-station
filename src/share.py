@@ -487,7 +487,7 @@ class Share:
     def visible(self, inv):
         # Recheck publication eligibility on every request so stale invites cannot expose unfinished work.
         cat = [p for p in self.catalogue() if p.get("discs") and all(
-            d.get("status") in ("VERIFIED", "REPAIRED", "PROTECTED", "COMPLETED") and d.get("copies")
+            d.get("status") in ("VERIFIED", "REPAIRED", "PROTECTED", "FILES_VERIFIED", "COMPLETED") and d.get("copies")
             for d in p["discs"])]
         if inv["scope"] != "all":
             allowed = set(inv["scope"])
@@ -1063,7 +1063,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtB=n=>{n=+n||0;const u=['B','KB','MB','GB'];let i=0;while(n>=1024&&i<3){n/=1024;i++}return(i?n.toFixed(1):n)+' '+u[i]};
 async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b),credentials:'same-origin'}:{credentials:'same-origin'});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j}
-const BADGE={MOVIE:['info','Movie'],COMPLETED:['ok','Ready'],VERIFIED:['ok','Verified'],REPAIRED:['warn','Repaired and verified'],PROTECTED:['ok','Verified (copy-protected disc)'],COMPLETED_WITH_ERRORS:['warn','Saved with errors'],FAILED:['bad','Failed'],FILES_ONLY:['info','Files only']};
+const BADGE={MOVIE:['info','Movie'],COMPLETED:['ok','Ready'],VERIFIED:['ok','Verified'],FILES_VERIFIED:['ok','Files verified'],REPAIRED:['warn','Repaired and verified'],PROTECTED:['ok','Verified (copy-protected disc)'],COMPLETED_WITH_ERRORS:['warn','Saved with errors'],FAILED:['bad','Failed'],FILES_ONLY:['info','Files only']};
 const COPY_LABEL={original:'Original disc archive',fixed:'Repaired verified archive',patched:'Updated archive',files:'Game files',movie:'Movie MP4'};
 let LIB=[];
 async function start(){const me=await api('/api/me');if(!me.signed_in){$('#login').style.display='';$('#main').style.display='none';$('#code').focus();return}

@@ -357,7 +357,7 @@ class DriveWatch(threading.Thread):
 
 DONE_TITLES = {"image": "Disc read", "refine": "Second try at damaged sectors", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
                "extract": "File copy", "musiccheck": "Music track check", "health": "Library health check",
-               "recovery": "Recovery files", "chd": "Compact copies"}
+               "recovery": "Recovery files", "chd": "Compact copies", "prove": "Re-check of saved discs"}
 
 
 def done_message(action, code, stopped, meta):
@@ -664,6 +664,10 @@ def run_action(d):
     if a == "health":
         return JOB.start("health", ["health"] + (["--quick"] if d.get("quick") else []) + (["--repair"] if d.get("repair") else []),
                          {"title": "Library"})
+    if a == "prove":
+        if d.get("all") or not (pkg and disc.isdigit()):
+            return JOB.start("prove", ["prove", "--all"], {"title": "Library"})
+        return JOB.start("prove", ["prove", "--package", pkg, "--disc", disc], meta)
     if a == "recovery":
         if d.get("all"):
             return JOB.start("recovery", ["recovery", "--all"], {"title": "Library"})
@@ -1644,7 +1648,7 @@ def movie_op(d):
 
 
 # ---------------------------------------------------------------- library sharing (share.py)
-SHAREABLE = ("VERIFIED", "REPAIRED", "PROTECTED")
+SHAREABLE = ("VERIFIED", "REPAIRED", "PROTECTED", "FILES_VERIFIED")
 
 
 def _files_complete(txt):
