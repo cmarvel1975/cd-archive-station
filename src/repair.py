@@ -33,6 +33,7 @@ import tools
 
 UA = {"User-Agent": "CDArchiveStation/0.6 (disc repair)"}
 IMAGE_EXT = (".iso", ".bin", ".img")
+MAX_IMAGES = 3            # disc images or archives fetched whole from one archive.org item
 
 
 def _work(prefix):
@@ -45,18 +46,48 @@ def _work(prefix):
 
 # ---------------------------------------------------------------- what is damaged
 def damaged_files(bin_or_iso, bad_lbas):
-    """[{'path','lba','size','sectors','bad': [lba...]}] for files that hold unproven sectors."""
+    """[{'path','lba','size','sectors','bad': [lba...]}] for files that hold unproven sectors.
+    A damaged disc image stored on the disc (a burned CD holding GAME.ISO) is opened: the files inside it
+    that hold the bad sectors are listed as "\\GAME.ISO>\\OBJECTS.DSR", with their sectors mapped onto the
+    outer disc, so the game file is what gets searched for and filled in. Bad sectors of the image that no
+    inner file owns (its own folders) stay on the image entry."""
     bad = set(bad_lbas)
-    with iso9660.Image(bin_or_iso) as img:
-        ents = iso9660.walk(img)
     out = []
-    for e in ents:
-        if e["dir"]:
-            continue
-        hit = [l for l in range(e["lba"], e["lba"] + e["sectors"]) if l in bad]
-        if hit:
-            out.append({**e, "bad": hit})
+    with iso9660.Image(bin_or_iso) as img:
+        for e in iso9660.walk(img):
+            if e["dir"]:
+                continue
+            hit = [l for l in range(e["lba"], e["lba"] + e["sectors"]) if l in bad]
+            if not hit:
+                continue
+            inner = _inside_image(img, e, hit)
+            covered = {l for d in inner for l in d["bad"]}
+            out += inner
+            rest = [l for l in hit if l not in covered]
+            if rest:
+                out.append({**e, "bad": rest})
     return out
+
+
+def _inside_image(img, e, hit):
+    """The files of a disc image stored as file e that hold the bad sectors hit (outer LBAs)."""
+    if not e["path"].lower().endswith(".iso") or not e["size"] or e["size"] % 2048:
+        return []
+    try:
+        sub = iso9660.SubImage(img, e["lba"], e["size"] // 2048)
+        if not iso9660.pvd(sub):
+            return []
+        out = []
+        for f in iso9660.walk(sub):
+            if f["dir"]:
+                continue
+            first = e["lba"] + f["lba"]
+            fhit = [l for l in hit if first <= l < first + f["sectors"]]
+            if fhit and first + f["sectors"] <= e["lba"] + e["sectors"]:
+                out.append({**f, "path": e["path"] + ">" + f["path"], "lba": first, "bad": fhit})
+        return out
+    except Exception:                                    # a broken inner image: repair the image file as a whole
+        return []
 
 
 def known_bytes(img, entry, bad):
@@ -125,6 +156,13 @@ def local_candidates(source, want_names, want_sizes, work):
             continue
         if os.path.basename(p).lower() in names or sz in want_sizes:
             yield (os.path.relpath(p, src) if os.path.isdir(src) else p), p
+        # a disc image in a folder or archive (a redump-style "Game (USA).bin"): the damaged files may be inside
+        if p != src and p.lower().endswith(IMAGE_EXT) and sz >= 18 * 2048 and sz not in want_sizes:
+            try:
+                for lbl, q in local_candidates(p, want_names, want_sizes, work):
+                    yield f"{os.path.basename(p)}:{lbl}", q
+            except Exception:
+                pass
         # nested archives inside a patch folder
         if p.lower().endswith((".zip", ".lzh", ".arj", ".exe", ".cab")) and p != src and sz < 300 << 20:
             try:
@@ -196,6 +234,7 @@ def ia_candidates(identifier, want_names, want_sizes, work, say=lambda m: None, 
     names = {n.lower() for n in want_names}
     files = ia_files(identifier)
     dl = os.path.join(work, "ia_" + re.sub(r"\W+", "_", identifier)[:40])
+    images = [0]          # whole images/archives fetched from this item (each can be hundreds of MB)
     for f in files:
         n = f["name"]
         if not safety.allowed_name(n):
@@ -214,8 +253,18 @@ def ia_candidates(identifier, want_names, want_sizes, work, say=lambda m: None, 
                 if (sz in want_sizes) if sz else (os.path.basename(m).lower() in names):
                     say(f"archive.org: fetching {m} from inside {n}")
                     yield f"archive.org/{identifier}/{n}/{m}", ia_fetch(identifier, f"{n}/{m}", dl, max_bytes)
-        elif n.lower().endswith((".iso", ".bin")) and f["size"] <= max_bytes:
-            say(f"archive.org: fetching disc image {n} ({f['size'] >> 20} MB)")
+                elif m.lower().endswith(IMAGE_EXT) and sz and sz <= max_bytes and images[0] < MAX_IMAGES:
+                    # the game's disc image (redump sets keep "Game (USA).bin" in a ZIP): fetch just that member
+                    images[0] += 1
+                    say(f"archive.org: fetching disc image {m} ({sz >> 20} MB) from inside {n}")
+                    p = ia_fetch(identifier, f"{n}/{m}", dl, max_bytes)
+                    for lbl, q in local_candidates(p, want_names, want_sizes, work):
+                        yield f"archive.org/{identifier}/{n}/{m}:{lbl}", q
+        elif n.lower().endswith(IMAGE_EXT + (".7z", ".rar")) and f["size"] and f["size"] <= max_bytes \
+                and images[0] < MAX_IMAGES:
+            images[0] += 1
+            kind = "disc image" if n.lower().endswith(IMAGE_EXT) else "archive"
+            say(f"archive.org: fetching {kind} {n} ({f['size'] >> 20} MB)")
             p = ia_fetch(identifier, n, dl, max_bytes)
             for lbl, q in local_candidates(p, want_names, want_sizes, work):
                 yield f"archive.org/{identifier}/{n}:{lbl}", q
@@ -294,6 +343,7 @@ def search_titles(title, damaged_paths):
     if t and re.search(r"[A-Za-z]{3}", t):
         out.append(t)
     for p in damaged_paths:
+        p = p.rsplit(">", 1)[-1]                   # a file inside a disc image: its own folders name the game
         parts = [x for x in p.replace("/", "\\").split("\\") if x]
         if len(parts) < 2 or parts[0].lower() in GENERIC_DIRS:
             continue
@@ -302,6 +352,21 @@ def search_titles(title, damaged_paths):
         if re.search(r"[A-Za-z]{3}", name) and name.lower() not in (x.lower() for x in out):
             out.append(name)
     return out
+
+
+def redump_names(res):
+    """redump.org names the read matched or found by size (the data track, the closest entry, images stored on
+    the disc): archive.org keeps many discs under exactly these names, so they are searched as well."""
+    out = []
+    names = [res.get("redump_data"), res.get("redump_game")]
+    for it in res.get("nested") or []:
+        r = it.get("redump") or {}
+        names += [r.get("exact")] + list(r.get("candidates") or [])[:2]
+    names += list(res.get("redump_candidates") or [])[:2]
+    for n in names:
+        if n and n not in out:
+            out.append(n)
+    return out[:4]
 
 
 def auto_items(title, limit=8):

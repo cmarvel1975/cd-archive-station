@@ -378,6 +378,25 @@ def done_message(action, code, stopped, meta):
     return f"{what} stopped with an error", (f"{game}: " if game else "") + "open CD Archive Station to see what happened."
 
 
+def auto_repair_plan(action, code, stopped, meta, r, c):
+    """The repair command to start on its own after a read (image or "Read damaged parts again") that left real
+    files damaged, or None. Not mid-set (the next disc goes in first), not after Stop or an error, and not
+    when only run-out or non-file sectors are unproven. cfg auto_repair False switches it off."""
+    meta = meta or {}
+    if action not in ("image", "refine") or code != 0 or stopped or not c.get("auto_repair", True):
+        return None
+    disc, of = str(meta.get("disc", "")), meta.get("set_of")
+    if not disc.isdigit() or (of and int(disc) < int(of)):
+        return None
+    if not r or r.get("status") != "COMPLETED_WITH_ERRORS":
+        return None
+    files = list((r.get("impact") or {}).get("files") or [])
+    files += [f for it in r.get("nested") or [] for f in it.get("damaged_files") or []]
+    if not files:
+        return None
+    return ["repair", "--package", norm_name(meta.get("package", "")), "--disc", disc, "--auto"]
+
+
 def balloon_script(title, text):
     q = lambda x: "'" + str(x).replace("'", "''") + "'"
     return ("Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; "
@@ -462,6 +481,24 @@ class Job:
         msg = done_message(action, p.returncode, stopped, self.info.get("meta"))
         if msg:
             notify_done(*msg)
+        self._auto_repair(action, p.returncode, stopped)
+
+    def _auto_repair(self, action, code, stopped):
+        """After a read with damaged files, look for proven copies of them online and build the fixed copy."""
+        meta = dict(self.info.get("meta") or {})
+        try:
+            nn = f"{int(meta.get('disc') or 0):02d}"
+            r = json.load(open(os.path.join(copy_root("original"), norm_name(meta.get("package", "")), f"Disc_{nn}",
+                                            "read_result.json"), encoding="utf-8"))
+        except (OSError, ValueError):
+            r = None
+        args = auto_repair_plan(action, code, stopped, meta, r, cfg())
+        if not args:
+            return
+        self.log.append("< files are damaged: looking for proven copies online to build the fixed copy")
+        ok, why = self.start("repair", args, dict(meta, auto=True), env={"CDAS_VT_KEY": get_secret("virustotal_key")})
+        if not ok:
+            self.log.append("< automatic repair not started: " + why)
 
     def finish_now(self):
         """Ask a running disc read to stop retrying and save what is proven (it checks for this file)."""
@@ -962,6 +999,7 @@ def state():
                                                "reread_minutes": c.get("reread_minutes", 90),
                                                "eject_after": c.get("eject_after", True),
                                                "protection_scan": c.get("protection_scan", True),
+                                               "auto_repair": c.get("auto_repair", True),
                                                "recovery_percent": c.get("recovery_percent", 5),
                                                "chd_copy": bool(c.get("chd_copy", False)),
                                                "update_check_hours": c.get("update_check_hours", UPDATE_EVERY_H),
@@ -2499,6 +2537,8 @@ class H(BaseHTTPRequestHandler):
                 c["eject_after"] = bool(d["eject_after"])
             if "protection_scan" in d:
                 c["protection_scan"] = bool(d["protection_scan"])
+            if "auto_repair" in d:
+                c["auto_repair"] = bool(d["auto_repair"])
             if "chd_copy" in d:
                 c["chd_copy"] = bool(d["chd_copy"])
             if str(d.get("update_check_hours", "")).isdigit():

@@ -1936,6 +1936,7 @@ def cmd_repair(a):
         except Exception:
             paths = []
         titles = repair.search_titles(title, paths)[:6]          # a disc of many games: each damaged file's game too
+        titles += [n for n in repair.redump_names(res) if n not in titles]    # redump.org names archive.org uses
         for t in titles:
             stage(base, f"Searching the Internet Archive for {t}")
             items += [i for i in repair.auto_items(t, limit=4 if len(titles) > 1 else 8) if i not in items]
