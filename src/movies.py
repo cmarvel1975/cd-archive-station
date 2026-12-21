@@ -145,13 +145,14 @@ def scan(source):
 
 def _describe_titles(vts, items):
     """Length, chapters and languages of each title set from its IFO, and which one is the main feature: the
-    longest (the biggest VOB is often a looping menu or the extras on a home-made DVD)."""
+    longest (the biggest VOB is often a looping menu or the extras on a home-made DVD). A title set that plays
+    one chain per episode counts all its episodes together (dvdifo.title_play)."""
     for it in items:
         ifo = _find(vts, f"VTS_{it['id']}_0.IFO")
         info = dvdifo.read_vts(ifo) if ifo else None
         if not info or not info["pgcs"]:
             continue
-        main = max(info["pgcs"], key=lambda p: p["seconds"])
+        main = info["title"]
         it.update(seconds=main["seconds"], chapters=main["chapters"], audio=info["audio"], subs=info["subs"],
                   name=f"Title set {int(it['id'])} · {dvdifo.summary(info)}")
     timed = [it for it in items if it.get("seconds")]

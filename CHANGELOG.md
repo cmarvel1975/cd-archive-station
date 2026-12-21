@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.1] - 2026-12-21
+
+### Fixed
+- **TV and episode DVDs pick the right main feature.** Some DVDs play each episode (or each chapter) as its own program chain. The title set holding them is now measured as a whole: its episodes count together, each one becomes a chapter in the MP4, and a "play all" chain over the same episodes is not counted twice. Before, the single longest chain was compared, so a 20-minute extra could be ticked instead of six 15-minute episodes.
+
+### Tested
+- A DVD authored with dvdauthor with three chains in one title set (20 s, 95 s and the first 20 s again): the title set measured 1:55 with chapters at 0:00 and 0:20; the two-title-set DVD from 0.16.0 still picks its 1:35 main feature with chapters at 0:00, 0:30 and 1:10.
+
 ## [0.16.0] - 2026-12-21
 
 ### Added
