@@ -42,7 +42,12 @@ def _pgc(b, o):
     programs, cells = b[o + 2], b[o + 3]
     seconds = bcd_seconds(b[o + 4:o + 8])
     pmap, ctab = o + _u16(b, o + 0xE6), o + _u16(b, o + 0xE8)
-    cell_t = [bcd_seconds(b[ctab + 24 * i + 4:ctab + 24 * i + 8]) for i in range(cells)]
+    cell_t = []
+    for i in range(cells):
+        c = ctab + 24 * i
+        flags = b[c] if c < len(b) else 0
+        angle_alt = (flags >> 4) & 3 == 1 and flags >> 6 in (2, 3)     # 2nd..last angle of one scene: plays instead
+        cell_t.append(0.0 if angle_alt else bcd_seconds(b[c + 4:c + 8]))
     starts = []
     for k in range(programs):
         entry = b[pmap + k] if pmap + k < len(b) else 0

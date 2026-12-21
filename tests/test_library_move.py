@@ -227,6 +227,36 @@ class SideFolderTests(_Library):
         # patches belong to the game, not to one disc: they stay until the game itself is renamed
         self.assertTrue(os.path.exists(os.path.join(self.lib, "patches", "MAFIA", "files", "p.exe")))
 
+    def test_a_locked_music_folder_never_leaves_a_disc_half_moved(self):
+        from unittest import mock
+        self._side("music", "MAFIA", "Disc_02", name="02 - Track 02.flac")
+        real = libmove._rename
+
+        def locked(a, b):
+            if os.sep + "music" + os.sep in a:
+                raise PermissionError("a player has the file open")
+            return real(a, b)
+        with mock.patch.object(libmove, "_rename", locked):
+            libmove.move_disc(self.lib, "MAFIA", 2, "Mafia_Cd_1", 2)
+        rows = {(r["software_package"], r["disc_number"]) for r in self._rows()}
+        self.assertIn(("Mafia_Cd_1", "2"), rows)         # the disc and its inventory row moved together
+        self.assertTrue(os.path.isdir(os.path.join(self.lib, "original", "Mafia_Cd_1", "Disc_02")))
+        self.assertTrue(os.path.exists(os.path.join(self.lib, "music", "MAFIA", "Disc_02", "02 - Track 02.flac")))
+
+    def test_side_folders_stay_when_the_game_itself_cannot_be_renamed(self):
+        self._side("play", "MAFIA", name="play.json")
+        real = os.rename
+
+        def locked(a, b):
+            if os.sep + "original" + os.sep + "MAFIA" in a:
+                raise PermissionError("the image is mounted")
+            return real(a, b)
+        from unittest import mock
+        with mock.patch.object(libmove.os, "rename", locked):
+            with self.assertRaises(PermissionError):
+                libmove.rename_game(self.lib, "MAFIA", "Mafia_Gold", "Mafia Gold")
+        self.assertTrue(os.path.exists(os.path.join(self.lib, "play", "MAFIA", "play.json")))
+
     def test_existing_side_folder_of_the_target_is_never_overwritten(self):
         self._side("music", "MAFIA", "Disc_02", name="mine.flac")
         self._side("music", "Mafia_Cd_1", "Disc_02", name="theirs.flac")

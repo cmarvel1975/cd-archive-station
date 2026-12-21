@@ -22,8 +22,9 @@ def btime(h, m, s, f=0, rate=0b11):
     return bytes([bcd(h), bcd(m), bcd(s), (rate << 6) | bcd(f)])
 
 
-def pgc(cell_times, entry_cells):
-    """A PGC with these cell playback times ((h,m,s) each) and programs starting at these 1-based cells."""
+def pgc(cell_times, entry_cells, cell_flags=None):
+    """A PGC with these cell playback times ((h,m,s) each) and programs starting at these 1-based cells.
+    cell_flags: the first byte of each cell's playback entry (angle block mode and type)."""
     total = sum(h * 3600 + m * 60 + s for h, m, s in cell_times)
     b = bytearray(0xEC)
     b[2], b[3] = len(entry_cells), len(cell_times)
@@ -33,8 +34,9 @@ def pgc(cell_times, entry_cells):
     b[0xE6:0xE8] = pmap.to_bytes(2, "big")
     b[0xE8:0xEA] = cells.to_bytes(2, "big")
     b += bytes(entry_cells) + bytes(cells - pmap - len(entry_cells))
-    for h, m, s in cell_times:
+    for i, (h, m, s) in enumerate(cell_times):
         c = bytearray(24)
+        c[0] = (cell_flags or [0] * len(cell_times))[i]
         c[4:8] = btime(h, m, s)
         b += c
     return bytes(b)
@@ -73,6 +75,14 @@ MENU_LOOP = pgc([(0, 0, 45)], [1])
 
 
 class IfoTests(unittest.TestCase):
+    def test_angle_cells_count_once(self):
+        # 10 min intro, then a 5 min scene shot from 3 angles (one angle block), then chapter 2 at 15 min
+        first, inside, last = 0b01_01_0000, 0b10_01_0000, 0b11_01_0000
+        p = pgc([(0, 10, 0), (0, 5, 0), (0, 5, 0), (0, 5, 0), (0, 20, 0)], [1, 5],
+                cell_flags=[0, first, inside, last, 0])
+        info = dvdifo.parse_vts(vts_ifo([p]))
+        self.assertEqual(info["pgcs"][0]["chapters"], [0, 900])
+
     def test_program_chains_chapters_and_streams(self):
         info = dvdifo.parse_vts(vts_ifo([MAIN, MENU_LOOP], audio=[(0, 6, "en"), (0, 2, "fr")], subs=["en", "es"]))
         self.assertEqual([p["seconds"] for p in info["pgcs"]], [5130, 45])

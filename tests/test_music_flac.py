@@ -114,6 +114,36 @@ class ExportTests(Base):
         self.assertIn("not identical", res["note"])
         self.assertEqual([f for f in os.listdir(out) if f.endswith(".flac") or f.endswith(".part")], [])
 
+    def test_a_read_error_mid_track_leaves_no_files_and_no_ffmpeg(self):
+        out = os.path.join(self.d, "music")
+        real = musicflac.pcm_chunks
+
+        def failing(*a, **k):
+            it = real(*a, **k)
+            yield next(it)
+            raise OSError("the library drive went away")
+        musicflac.pcm_chunks = failing
+        try:
+            res = musicflac.export(FFMPEG, toc_game_disc(), self.parts, out, album="X", source="X")
+        finally:
+            musicflac.pcm_chunks = real
+        self.assertFalse(res["ok"])
+        self.assertIn("went away", res["note"])
+        self.assertEqual(os.listdir(out), [])
+
+    def test_a_failure_while_saving_the_list_keeps_no_half_album(self):
+        from unittest import mock
+        out = os.path.join(self.d, "music")
+        real = json.dump
+
+        def full(obj, f, **k):
+            raise OSError("disk full")
+        with mock.patch.object(musicflac.json, "dump", full):
+            res = musicflac.export(FFMPEG, toc_game_disc(), self.parts, out, album="X", source="X")
+        self.assertFalse(res["ok"])
+        self.assertIn("disk full", res["note"])
+        self.assertEqual(os.listdir(out), [])
+
     def test_no_music_tracks(self):
         toc = [{"n": 1, "lba": 0, "data": True}, {"n": 0xAA, "lba": 600, "data": False}]
         res = musicflac.export(FFMPEG, toc, [], os.path.join(self.d, "m"), album="X", source="X")

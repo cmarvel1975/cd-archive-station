@@ -2634,6 +2634,9 @@ def cmd_move(a):
         applog(f"move refused: {e}", "WARN")
         print(f"MOVE FAILED: {e}")
         sys.exit(4)
+    for w in libmove.SIDE_ERRORS:
+        applog(f"after the move: {w}", "WARN")
+        msg += f"; {w}: close the program using it and move it by hand"
     for r in rows():
         if r["software_package"] == dst and r.get("verification_status") != "FAILED":
             remember_disc(r.get("volume_label"), r.get("volume_serial"), r.get("title"), dst)   # the new name sticks

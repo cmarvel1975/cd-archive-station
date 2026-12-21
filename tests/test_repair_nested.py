@@ -140,15 +140,24 @@ class SearchTermTests(unittest.TestCase):
 def version_block(product):
     """The StringFileInfo entry a Windows program carries for its product name (UTF-16, 32-bit aligned)."""
     key = "ProductName".encode("utf-16-le") + b"\0\0"
-    head = b"\0" * 6 + key
+    value = product.encode("utf-16-le") + b"\0\0" if product else b""
+    head = (0).to_bytes(2, "little") + (len(value) // 2).to_bytes(2, "little") + (1).to_bytes(2, "little") + key
     pad = b"\0" * (-len(head) % 4)
-    return b"MZ" + b"\0" * 300 + head + pad + product.encode("utf-16-le") + b"\0\0" + b"\0" * 64
+    return b"MZ" + b"\0" * 300 + head + pad + value
 
 
 class ProductNameTests(unittest.TestCase):
     def test_product_name_of_a_program(self):
         self.assertEqual(repair.exe_product(version_block("Battle Realms")), "Battle Realms")
         self.assertEqual(repair.exe_product(b"MZ" + b"\0" * 400), "")
+
+    def test_an_empty_product_name_is_not_read_into_the_next_entry(self):
+        key = "ProductVersion".encode("utf-16-le") + b"\0\0"          # the next String entry of the table
+        nxt = (0).to_bytes(2, "little") + (4).to_bytes(2, "little") + (1).to_bytes(2, "little") + key \
+            + "1.0".encode("utf-16-le") + b"\0\0"
+        self.assertEqual(repair.exe_product(version_block("") + nxt), "")
+        # a name with control characters is junk from somewhere else in the program
+        self.assertEqual(repair.exe_product(version_block("Ab\x04cdef")), "")
 
     def test_installer_and_system_names_are_not_game_titles(self):
         self.assertEqual(repair.exe_product(version_block("InstallShield (R)")), "")

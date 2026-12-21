@@ -345,12 +345,17 @@ def exe_product(data):
     i = data.rfind(key)
     if i < 0:
         return ""
+    vlen = int.from_bytes(data[i - 4:i - 2], "little") if i >= 6 else 0     # the entry's wValueLength
+    if not vlen:                                     # no value (or not a version entry at all)
+        return ""
     j = i + len(key)
     j += -(j - (i - 6)) % 4                          # the value starts on a 32-bit boundary of its entry
-    end = j
-    while end + 1 < len(data) and data[end:end + 2] != b"\0\0":
+    end, stop = j, min(len(data), j + 2 * vlen)      # some linkers count bytes, not characters: NUL ends it too
+    while end + 1 < stop and data[end:end + 2] != b"\0\0":
         end += 2
     name = data[j:end].decode("utf-16-le", "ignore").strip()
+    if re.search(r"[\x00-\x1f\x7f]", name):
+        return ""
     name = re.sub(r"\s*\((R|TM|C)\)|[®™©]", "", name, flags=re.I).strip()
     if not re.search(r"[A-Za-z]{3}", name) or len(name) > 80 or NOT_TITLES.search(name):
         return ""

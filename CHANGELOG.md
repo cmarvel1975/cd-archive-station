@@ -12,6 +12,11 @@
 
 ### Fixed
 - **Renaming a game kept its installed copy, patches and music under the old name.** The game's `play` folder (installed Windows game, its settings), its `patches` folder and its FLAC music now move with it, and moving one disc into another game takes that disc's music along. A folder the new name already has is never overwritten. On Linux the game's app-menu entry follows the new name.
+- From an independent review of this release before it shipped:
+  - A music, patches or installed-game folder that can't be moved (a player has a file open) no longer leaves a disc half-moved: the disc and its inventory row move first, the folder stays where it was and the move message says so.
+  - A FLAC save that fails part-way (a read error, a full disk, the track list can't be written) leaves no files behind, and FFmpeg is always stopped first so Windows can delete its unfinished file. FFmpeg's own error message is shown instead of "Invalid argument".
+  - A program with an empty product name no longer gives repair a junk search term.
+  - Chapter times on DVDs with camera angles no longer drift: the other angles of a scene are not counted twice.
 - **Repair searches by each game's real name.** On a disc that holds several games, a damaged file is searched for under the name of the game it belongs to, read from that folder's program (its version information, or its long file name), so "\BATTLE" is searched as "Battle Realms" and "\AOE2AOK" as "Age of Empires II" instead of the disc's own title.
 
 ### Tested

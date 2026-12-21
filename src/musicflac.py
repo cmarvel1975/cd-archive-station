@@ -7,11 +7,13 @@ FFmpeg's FLAC encoder. Every file is decoded again and its samples compared with
 is not identical is deleted. Names come from MusicBrainz when the disc is known there, else "Track NN".
 
 Output: <out>/NN - Title.flac, <album>.m3u8 and music.json (per track: samples' SHA-256, length, AccurateRip)."""
+import errno
 import hashlib
 import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 
 from audioverify import FRAME, audio_tracks
@@ -79,25 +81,41 @@ def _decode_sha(ff, path):
 
 
 def _encode(ff, chunks, dest, tags):
-    """Stream samples into FFmpeg's FLAC encoder (best compression). Returns the samples' SHA-256."""
+    """Stream samples into FFmpeg's FLAC encoder (best compression). Returns the samples' SHA-256. FFmpeg is
+    always waited for (killed on an error), so the file it writes is closed before anyone deletes it."""
     cmd = [ff, "-v", "error", "-y", "-f", "s16le", "-ar", "44100", "-ac", "2", "-i", "-", "-c:a", "flac",
            "-compression_level", "8"]
     for k, v in tags.items():
         if v:
             cmd += ["-metadata", f"{k}={v}"]
     cmd += ["-f", "flac", dest]
-    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    err = tempfile.TemporaryFile()                   # a file, not a pipe: FFmpeg can never block on it
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=err)
     h = hashlib.sha256()
+    ok = False
     try:
-        for c in chunks:
+        for c in chunks:                             # a read error of the disc files ends here (FFmpeg killed)
             h.update(c)
-            p.stdin.write(c)
-        p.stdin.close()
-    except BrokenPipeError:
-        pass
-    err = p.stderr.read().decode("utf-8", "replace")
-    if p.wait() != 0:
-        raise RuntimeError(f"FFmpeg could not make the FLAC file: {err.strip()[:200]}")
+            try:
+                p.stdin.write(c)
+            except OSError as e:                     # FFmpeg stopped (Windows says EINVAL, not a broken pipe):
+                if not (isinstance(e, BrokenPipeError) or e.errno == errno.EINVAL):
+                    raise
+                break                                # its exit code and message tell why
+        ok = True
+    finally:
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
+        if not ok:
+            p.kill()
+        code = p.wait()
+        err.seek(0)
+        msg = err.read().decode("utf-8", "replace").strip()
+        err.close()
+    if code != 0:
+        raise RuntimeError(f"FFmpeg could not make the FLAC file: {msg[:200] or f'exit code {code}'}")
     return h.hexdigest()
 
 
@@ -131,25 +149,36 @@ def export(ff, toc, parts, out_dir, album="", source="", shift=0, mb=None, accur
             bad.append(f"track {n}: the FLAC file is not identical to the disc's samples")
             _rm(part)
             continue
-        os.replace(part, dest)
+        try:
+            os.replace(part, dest)
+            size = os.path.getsize(dest)
+        except OSError as e:
+            bad.append(f"track {n}: {e}")
+            _rm(part)
+            continue
         done.append({"n": n, "file": fname, "title": nm["title"], "seconds": round((end - start) / 75, 3),
-                     "pcm_sha256": sha, "flac_bytes": os.path.getsize(dest), "proven": True,
+                     "pcm_sha256": sha, "flac_bytes": size, "proven": True,
                      "accuraterip": (accuraterip or {}).get(n)})
-    if bad:
-        for t in done:                                  # all or nothing: a half album is not left behind
-            _rm(os.path.join(out_dir, t["file"]))
-        return {"ok": False, "note": "; ".join(bad), "tracks": [], "folder": out_dir}
-    playlist = BAD_CHARS.sub("_", album or source or "music").strip(" .") or "music"
-    with open(os.path.join(out_dir, playlist + ".m3u8"), "w", encoding="utf-8") as f:
-        f.write("#EXTM3U\n")
-        for t in done:
-            f.write(f"#EXTINF:{int(t['seconds'])},{names[t['n']]['artist'] + ' - ' if names[t['n']]['artist'] else ''}{t['title']}\n{t['file']}\n")
+    playlist = (BAD_CHARS.sub("_", album or source or "music").strip(" .") or "music") + ".m3u8"
     note = (f"{len(done)} music track{'s' if len(done) != 1 else ''} saved as FLAC, each proven identical to the disc"
             + (f" (read offset {shift:+d} samples applied)" if shift else ""))
-    man = {"source": source, "album": names[tracks[0][0]]["album"], "shift": shift, "tracks": done, "note": note,
-           "date": time.strftime("%Y-%m-%d %H:%M:%S")}
-    with open(os.path.join(out_dir, "music.json"), "w", encoding="utf-8") as f:
-        json.dump(man, f, indent=1)
+    if not bad:
+        try:
+            with open(os.path.join(out_dir, playlist), "w", encoding="utf-8") as f:
+                f.write("#EXTM3U\n")
+                for t in done:
+                    who = names[t["n"]]["artist"]
+                    f.write(f"#EXTINF:{int(t['seconds'])},{who + ' - ' if who else ''}{t['title']}\n{t['file']}\n")
+            man = {"source": source, "album": names[tracks[0][0]]["album"], "shift": shift, "tracks": done,
+                   "note": note, "date": time.strftime("%Y-%m-%d %H:%M:%S")}
+            with open(os.path.join(out_dir, "music.json"), "w", encoding="utf-8") as f:
+                json.dump(man, f, indent=1)
+        except OSError as e:
+            bad.append(f"the track list could not be saved: {e}")
+    if bad:                                             # all or nothing: a half album is not left behind
+        for name in [t["file"] for t in done] + [playlist, "music.json"]:
+            _rm(os.path.join(out_dir, name))
+        return {"ok": False, "note": "; ".join(bad), "tracks": [], "folder": out_dir}
     return {"ok": True, "note": note, "tracks": done, "folder": out_dir}
 
 
