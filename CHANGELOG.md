@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.15.1] - 2026-12-21
+
+### Improved
+- **Patches: Download button.** A direct download the lookup found but didn't fetch on its own (an older version, an add-on such as Dungeon Siege's Yesterhaven) now has **Download**: the app fetches it into the library and virus-checks it, with the progress shown in the section. Links to pages with their own download button keep **Open page**. A failed download or a refused file shows the reason under the link.
+- Version and Linux labels in the Patches list are coloured badges like the rest of the app.
+
 ## [0.15.0] - 2026-12-21
 
 ### Added
