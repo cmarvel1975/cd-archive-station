@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.13.5] - 2026-12-21
+
+### Added
+- **Library at a glance.** The Library page opens with five tiles: games, disc images (and total size), sets missing discs, copies that need attention, and games with no cover art. Click a tile to list just those games; click it again to see everything. Sets missing discs compares the discs you have with how many the set should have (for example Games 1 of 3), so a game split across discs is easy to spot.
+
 ## [0.13.4] - 2026-12-21
 
 ### Added
