@@ -122,10 +122,17 @@ def _walk_files(folder):
             yield os.path.join(dp, f)
 
 
+def _inner_label(path, root):
+    """A file's name inside an unpacked image or archive, without the temp folder it was unpacked to."""
+    rel = path[len(root):] if path.lower().startswith(root.lower()) else os.path.basename(path)
+    return "\\" + rel.replace("/", "\\").lstrip("\\")
+
+
 def local_candidates(source, want_names, want_sizes, work):
     """Yield (label, path) of files in source that could be one of the wanted files."""
     names = {n.lower() for n in want_names}
     src = source.strip().strip('"')
+    unpacked = None           # the temp folder an image or archive was unpacked to (labels drop it)
     if os.path.isdir(src):
         pool = list(_walk_files(src))
     elif src.lower().endswith(IMAGE_EXT) or src.lower().endswith(".cue"):
@@ -139,6 +146,7 @@ def local_candidates(source, want_names, want_sizes, work):
                     (os.path.basename(e["path"]).lower() in names or e["size"] in want_sizes)]
         iso9660.extract(img_path, out, only={e["path"] for e in ents})
         pool = list(_walk_files(out))
+        unpacked = out
     elif os.path.isfile(src):
         pool = [src]
         low = src.lower()
@@ -146,6 +154,7 @@ def local_candidates(source, want_names, want_sizes, work):
             try:
                 out = tools.extract_archive(src, os.path.join(work, "arc_" + hashlib.md5(src.encode()).hexdigest()[:8]))
                 pool += list(_walk_files(out))
+                unpacked = out
             except Exception:
                 pass
     else:
@@ -156,7 +165,8 @@ def local_candidates(source, want_names, want_sizes, work):
         except OSError:
             continue
         if os.path.basename(p).lower() in names or sz in want_sizes:
-            yield (os.path.relpath(p, src) if os.path.isdir(src) else p), p
+            yield (os.path.relpath(p, src) if os.path.isdir(src) else p if p == src
+                   else _inner_label(p, unpacked) if unpacked else p), p
         # a disc image in a folder or archive (a redump-style "Game (USA).bin"): the damaged files may be inside
         if p != src and p.lower().endswith(IMAGE_EXT) and sz >= 18 * 2048 and sz not in want_sizes:
             try:
@@ -518,6 +528,8 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
                 if len(cand) != d["size"]:
                     continue
                 ok, nproven = proves(cand, data, kn)
+                if ok and not kn and re.split(r"[\\/>]", path)[-1].lower() != re.split(r"[\\/>]", p)[-1].lower():
+                    continue    # the disc gave none of this file's bytes: a same-size file of another name proves nothing
                 vc = None
                 if ok and check:
                     say(f"Virus check: {os.path.basename(p)} from {label}")
@@ -532,6 +544,7 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
                         fills[lba] = cand[i * 2048:(i + 1) * 2048].ljust(2048, b"\0")
                     report["repaired"].append({"path": p, "source": label, "sha256": hashlib.sha256(cand).hexdigest(),
                                                "proven_bytes": nproven, "filled_sectors": len(d["bad"]),
+                                               "proof": "bytes" if kn else "name and size", "_src": at[0],
                                                **({"virus_check": vc.get("verdict")} if vc else {})})
                     say(f"Repaired {p} from {label} ({nproven:,} known bytes all match)")
                     del todo[p]
@@ -573,6 +586,16 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
             except Exception as e:
                 report["rejected"].append({"path": "*", "source": f"archive.org/{item}", "reason": str(e)})
         report["still_damaged"] = sorted(todo)
+        # a whole-unreadable file copied by name and size is backed when the same source proved another file byte
+        # for byte (the same disc image or item); otherwise it stays "unproven" and the disc is not called Repaired
+        proven_src = {r["_src"] for r in report["repaired"] if r["proof"] == "bytes"}
+        for r in report["repaired"]:
+            if r["proof"] != "bytes" and r["_src"] in proven_src:
+                r["proof"] = "name and size, same source proved " + next(
+                    x["path"] for x in report["repaired"] if x["proof"] == "bytes" and x["_src"] == r["_src"])
+        for r in report["repaired"]:
+            r.pop("_src", None)
+        report["unproven_fills"] = [r["path"] for r in report["repaired"] if r["proof"] == "name and size"]
         if not fills:
             report["message"] = "no source held a provably identical copy of a damaged file"
             return report
@@ -601,9 +624,11 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
         with open(os.path.join(fixed_dir, "FIXES.md"), "w", encoding="utf-8") as f:
             f.write(f"# Fixed copy of {base}\n\nThe original image is in the `original` folder and was not changed.\n\n"
                     "Every repair below copies bytes from a source file that equals the disc's file in **every byte "
-                    "that could be read**; only the unreadable sectors were filled in. Every source file was virus-checked first.\n\n| File | Source | Proven bytes | Sectors filled | Virus check |\n|---|---|---|---|---|\n")
+                    "that could be read**; only the unreadable sectors were filled in. Every source file was virus-checked first. "
+                    "A file the disc gave **none** of the bytes of can't be proven that way: it is only taken from a file of the "
+                    "same name and size, and the Proof column says so.\n\n| File | Source | Proof | Proven bytes | Sectors filled | Virus check |\n|---|---|---|---|---|---|\n")
             for r in report["repaired"]:
-                f.write(f"| `{r['path']}` | {r['source']} | {r['proven_bytes']:,} | {r['filled_sectors']} | {r.get('virus_check', 'not checked')} |\n")
+                f.write(f"| `{r['path']}` | {r['source']} | {r['proof']} | {r['proven_bytes']:,} | {r['filled_sectors']} | {r.get('virus_check', 'not checked')} |\n")
             if report["still_damaged"]:
                 f.write("\n## Still damaged\n\n" + "\n".join(f"- `{p}`" for p in report["still_damaged"]) + "\n")
         return report
@@ -622,6 +647,7 @@ def save_result(orig_dir, rep, auto=False):
            "files": [{"path": r["path"], "source": r["source"]} for r in rep.get("repaired", [])],
            "still_damaged": list(rep.get("still_damaged", [d["path"] for d in rep.get("damaged", [])]
                                          if not rep.get("repaired") else [])),
+           "unproven": len(rep.get("unproven_fills", [])),
            "rejected": len(rep.get("rejected", [])), "sources": len(rep.get("sources", [])),
            "message": rep.get("message", ""), "error": rep.get("error", "")}
     tmp = os.path.join(orig_dir, RESULT_FILE + ".tmp")

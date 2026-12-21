@@ -1457,10 +1457,10 @@ function lastRepairHtml(r) {
   if (!r) return '';
   const left = (r.still_damaged || []).length, how = r.auto ? ' (with an Internet Archive search)' : '';
   const what = r.error ? 'stopped with a problem: ' + r.error
-    : r.repaired ? `${r.repaired} file(s) repaired` + (left ? `, ${left} still damaged` : ', nothing left damaged')
+    : r.repaired ? `${r.repaired} file(s) repaired` + (r.unproven ? ` (${r.unproven} copied by name and size only: the disc gave none of their bytes)` : '') + (left ? `, ${left} still damaged` : ', nothing left damaged')
     : (r.message || 'nothing repaired') + (left ? ` · ${left} file(s) still damaged` : '');
   const tip = (r.files || []).map(f => f.path + ' ← ' + f.source).concat((r.still_damaged || []).map(p => p + ' (still damaged)')).join('\n');
-  return `<div class="verdict ${r.repaired && !left && !r.error ? 'ok' : 'warn'}" style="font-size:13.5px" title="${esc(tip)}">🛠 <b>Last repair</b> ${esc(r.time || '')}${esc(how)}: ${esc(what)} · ${r.sources || 0} source(s) tried${r.rejected ? `, ${r.rejected} copy(ies) refused` : ''}</div>`;
+  return `<div class="verdict ${r.repaired && !left && !r.error && !r.unproven ? 'ok' : 'warn'}" style="font-size:13.5px" title="${esc(tip)}">🛠 <b>Last repair</b> ${esc(r.time || '')}${esc(how)}: ${esc(what)} · ${r.sources || 0} source(s) tried${r.rejected ? `, ${r.rejected} copy(ies) refused` : ''}</div>`;
 }
 function discBox(pkg, n, info, row) {
   const cs = Object.keys(info.copies || {}); const st = row ? row.verification_status : info.status;

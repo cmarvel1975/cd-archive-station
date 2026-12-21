@@ -97,3 +97,53 @@ class LastRepairTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UnreadableWholeFileTests(unittest.TestCase):
+    """A file the disc gave none of the bytes of can't be byte-proven: it is only filled from a file of the same
+    name, and the result says so (no "Repaired" badge unless the same source proved another file byte for byte)."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.odir = make_disc(self.tmp.name)            # GAME.DAT at LBA 100-139
+        self.whole = list(range(100, 140))              # every sector of GAME.DAT unreadable
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def src(self, name, data=GAME):
+        d = tempfile.mkdtemp(dir=self.tmp.name)
+        open(os.path.join(d, name), "wb").write(data)
+        return d
+
+    def test_a_same_size_file_with_another_name_is_not_used(self):
+        rep = repair.make_fixed(self.odir, os.path.join(self.tmp.name, "f"), "T_Disc_01", self.whole,
+                                [self.src("OTHER.BIN")], check=OK)
+        self.assertEqual(rep["repaired"], [])
+        self.assertEqual(rep["still_damaged"], ["\\GAME.DAT"])
+
+    def test_same_name_is_used_but_marked_unproven(self):
+        rep = repair.make_fixed(self.odir, os.path.join(self.tmp.name, "f"), "T_Disc_01", self.whole,
+                                [self.src("GAME.DAT")], check=OK)
+        self.assertEqual(rep["repaired"][0]["proof"], "name and size")
+        self.assertEqual(rep["unproven_fills"], ["\\GAME.DAT"])
+        md = open(os.path.join(self.tmp.name, "f", "FIXES.md"), encoding="utf-8").read()
+        self.assertIn("name and size", md)
+        self.assertEqual(repair.save_result(self.odir, rep)["unproven"], 1)
+
+    def test_byte_proven_fill_says_so(self):
+        rep = repair.make_fixed(self.odir, os.path.join(self.tmp.name, "f"), "T_Disc_01", BAD,
+                                [self.src("GAME.DAT")], check=OK)
+        self.assertEqual(rep["repaired"][0]["proof"], "bytes")
+        self.assertEqual(rep["unproven_fills"], [])
+
+    def test_labels_inside_an_image_do_not_show_temp_folders(self):
+        self.assertEqual(repair._inner_label("C:\\T\\work\\img_1\\DIR\\A.DAT", "C:\\T\\work\\img_1"), "\\DIR\\A.DAT")
+
+    def test_same_source_that_proved_another_file_backs_it(self):
+        d = self.src("GAME.DAT")
+        open(os.path.join(d, "README.TXT"), "wb").write(b"hello".ljust(2048, b"\0"))   # the fake disc stores it as one sector
+        rep = repair.make_fixed(self.odir, os.path.join(self.tmp.name, "f"), "T_Disc_01", BAD + [24], [d], check=OK)
+        proof = {r["path"]: r["proof"] for r in rep["repaired"]}
+        self.assertEqual(proof["\\GAME.DAT"], "bytes")
+        self.assertEqual(proof["\\README.TXT"], "name and size, same source proved \\GAME.DAT")
+        self.assertEqual(rep["unproven_fills"], [])

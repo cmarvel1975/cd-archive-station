@@ -2049,13 +2049,16 @@ def cmd_repair(a):
         if row:
             row["copies"] = ",".join(sorted(set((row.get("copies") or "original").split(",")) | {"fixed"}))
             row["notes"] = (row.get("notes") or "") + f"; fixed copy: {n} file(s) repaired from proven sources"
-            if not rep.get("still_damaged"):
+            if not rep.get("still_damaged") and not rep.get("unproven_fills"):
                 row["verification_status"] = "REPAIRED"
+            elif row.get("verification_status") == "REPAIRED":      # an earlier repair claimed more than this one proves
+                row["verification_status"] = res.get("status") or "COMPLETED_WITH_ERRORS"
             append_inventory(row)
             update_pkg_md(pkg, row["title"])
             cmd_report(None)
     log_session(f"END repair {pkg} disc {a.disc:02d}: {n} repaired, still damaged {rep.get('still_damaged', [])}")
-    stage(base, f"Finished: repair, {n} file(s) repaired" + (f", {len(rep.get('still_damaged', []))} still damaged" if rep.get("still_damaged") else ""))
+    stage(base, f"Finished: repair, {n} file(s) repaired" + (f", {len(rep.get('still_damaged', []))} still damaged" if rep.get("still_damaged") else "")
+          + (f", {len(rep['unproven_fills'])} copied by name and size only" if rep.get("unproven_fills") else ""))
     print("REPAIR", json.dumps(rep, default=str), flush=True)
 
 

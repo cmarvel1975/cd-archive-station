@@ -6,6 +6,10 @@
 - **You can see a repair working.** While Repair runs, the Station page shows a real progress bar: each source it tries is numbered ("Source 2 of 5"), and every download counts its MB ("downloaded 120 of 300 MB"). The search of the Internet Archive counts its titles too ("2 of 4").
 - **Every disc shows its last repair in the Library**, also when nothing could be repaired: when it ran, how many files it repaired, which are still damaged, how many sources it tried and how many copies it refused (virus check or a different version). Point at the line to see each file and where its bytes came from. Before, a repair that found nothing left no trace.
 
+### Fixed
+- **Repair no longer calls a file proven when the disc gave none of its bytes.** On MechWarrior 3 (21,836 unreadable sectors), 16 small files were entirely unreadable, so "equals every byte the disc read" was true of any file of the right size: one icon was filled from an icon of the same size inside another program. Now a file the disc gave none of the bytes of is only taken from a file of the **same name**, FIXES.md has a Proof column ("bytes", or "name and size, same source proved \\DATA1.CAB" when the same download proved another file byte for byte, or "name and size" alone), and a disc whose repair has any "name and size" only file is not marked Repaired. A later, more careful repair also takes back an earlier Repaired badge.
+- Repair sources no longer show the temp folder they were unpacked to (`MW3.BIN:\\DATA1.CAB`, not `MW3.BIN:C:\\Users\\…\\Temp\\…`).
+
 ### Tested
 - Tests: progress messages name their source number, a download reports its MB and still stops at the size limit, a repair that found nothing and one that repaired a file are both recorded, and the record is never shared with friends.
 
