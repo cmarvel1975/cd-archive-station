@@ -29,11 +29,16 @@ function Load-Config {
     $c = [ordered]@{ archive_root = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'iso_and_files\iso'); drive = 'D:' }
     if (Test-Path $ConfigPath) {
         $j = Get-Content $ConfigPath -Raw | ConvertFrom-Json
-        foreach ($p in $j.PSObject.Properties) { if ($p.Value) { $c[$p.Name] = $p.Value } }   # keep every key (python, redumper, files_root...)
+        # keep every key, also settings that are off (False / 0); only an empty archive folder or drive keeps the default
+        foreach ($p in $j.PSObject.Properties) { if ($p.Value -or ($p.Name -notin 'archive_root', 'drive')) { $c[$p.Name] = $p.Value } }
     }
     $c
 }
-function Save-Config($c) { [IO.File]::WriteAllText($ConfigPath, ($c | ConvertTo-Json), (New-Object Text.UTF8Encoding $false)) }
+function Save-Config($c) {   # write config.json.tmp, then swap it in: the app never reads a half-written file
+    $tmp = "$ConfigPath.tmp"
+    [IO.File]::WriteAllText($tmp, ($c | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+    Move-Item -LiteralPath $tmp -Destination $ConfigPath -Force
+}
 $Cfg = Load-Config
 if (-not (Test-Path $Cfg.archive_root)) { New-Item -ItemType Directory -Force $Cfg.archive_root | Out-Null }
 Save-Config $Cfg

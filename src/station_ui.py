@@ -30,14 +30,36 @@ SHUTDOWN = threading.Event()
 SERVER = None
 
 
+def _read_json(path):
+    with open(path, encoding="utf-8-sig") as f:
+        return json.load(f)
+
+
 def cfg():
+    """The settings. A read that meets the file mid-rewrite (another process saving it, Windows refusing the
+    open during a replace) waits and tries again, then falls back to the last good copy: returning {} here
+    made the next save write nearly empty settings back (DigiDesktop lost its VirusTotal key that way)."""
+    for i in range(6):
+        try:
+            return _read_json(CONFIG)
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError):
+            time.sleep(0.05 * (i + 1))
     try:
-        return json.load(open(CONFIG, encoding="utf-8-sig"))
+        return _read_json(CONFIG + ".bak")
     except (OSError, ValueError):
         return {}
 
 
 def save_cfg(c):
+    try:                                          # keep the last good settings for cfg() to fall back on
+        good = _read_json(CONFIG)
+        fd = os.open(CONFIG + ".bak", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # it can hold a key too
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(good, f, indent=2)
+    except (OSError, ValueError):
+        pass
     tmp = CONFIG + ".tmp"
     if hostos.LINUX:                              # may hold a key when there is no keyring: owner-only
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
