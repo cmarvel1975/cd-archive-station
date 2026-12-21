@@ -82,16 +82,26 @@ def parse_pcgw(wikitext, title):
     out = []
     for line in m.group(1).splitlines():
         note = _plain(line)
-        for url, text in re.findall(r"\[(https?://[^\s\]]+)\s+([^\]]+)\]", line):
+        links = re.findall(r"\[(https?://[^\s\]]+)\s+([^\]]+)\]", line)
+        for url, text in links:
             host = urllib.parse.urlparse(url).netloc.lower()
             if "soggi.org" in host:                  # soggi's archive is read directly (its files, not its page)
                 continue
             if not safety.allowed_url(url)[0]:
                 continue
+            if not re.search(r"patch|update|fix|hotfix|\d+\.\d+", text + " " + url, re.I) and \
+                    not re.search(r"patch|update|hotfix", line, re.I):
+                continue                             # a link about something else (a remaster, a forum post)
+            # a version in the link's own words; else the sentence's, unless another link names its own
+            version = _version(text) or ("" if any(_version(t) for _, t in links) else _version(line))
+            name = _plain(text)
+            if len(_norm(name)) < 5 or re.fullmatch(r"(here|link|download|this|website|www\.\S+|patches-scrolls(\.de)?|\S+\.(com|de|org|net))",
+                                                    name, re.I):
+                name = f"{title} patch {version}".strip() if version else f"{title} patch ({host})"
             path = urllib.parse.urlparse(url).path.lower()
             direct = path.endswith(ARCHIVES) and not any(g in host for g in GATED)
             system = "linux" if re.search(r"\blinux\b", line, re.I) else "mac" if re.search(r"\bmac", line, re.I) else "windows"
-            out.append({"name": _plain(text), "version": _version(text, line), "url": url,
+            out.append({"name": name, "version": version, "url": url,
                         "kind": "direct" if direct else "page", "source": "PCGamingWiki", "system": system,
                         "note": note[:300]})
     return out
@@ -169,7 +179,11 @@ def ia(title):
     out = []
     for it in items:
         t = str(it.get("title") or "")
-        if _norm(title) in _norm(t) and re.search(r"patch|update", t, re.I):
+        nt, want = _norm(t), _norm(title)
+        at = nt.find(want)
+        after = nt[at + len(want):at + len(want) + 1] if at >= 0 else ""
+        if at >= 0 and not (after.isdigit() and not re.search(re.escape(title) + r"\s*v?\d+\.", t, re.I)) \
+                and re.search(r"patch|update", t, re.I):
             out.append({"name": t[:120], "version": _version(t), "url": "https://archive.org/details/" + it["id"],
                         "kind": "page", "source": "Internet Archive", "system": "windows",
                         "note": "An Internet Archive item; check it is the official patch before using it."})

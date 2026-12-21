@@ -50,6 +50,18 @@ class PcgwTests(unittest.TestCase):
         self.assertEqual(found[2]["system"], "linux")
         self.assertEqual(found[0]["system"], "windows")
 
+    def test_version_comes_from_the_link_not_a_neighbour(self):
+        found = patches.parse_pcgw(wiki(SOF), "Soldier of Fortune")
+        self.assertEqual(found[0]["version"], "")                   # "Gold Patch": the 1.07f belongs to the next link
+
+    def test_generic_link_text_gets_a_real_name(self):
+        found = patches.parse_pcgw(wiki("{{ii}} Patch 1.1 can be found [https://www.patches-scrolls.de/patch/1924/7/ here].\n"), "Gunlok")
+        self.assertEqual(found[0]["name"], "Gunlok patch 1.1")
+
+    def test_links_that_are_not_patches_are_skipped(self):
+        found = patches.parse_pcgw(wiki("{{ii}} [https://forums.beamdog.com/discussion/1 Icewind Dale 2: Enhanced Edition] is out.\n"), "Icewind Dale II")
+        self.assertEqual(found, [])
+
     def test_soggi_page_link_is_left_to_the_soggi_lookup(self):
         found = patches.parse_pcgw(wiki(DS), "Dungeon Siege")
         self.assertEqual([f["url"] for f in found], ["https://www.patches-scrolls.de/patch/1368/7/23631"])
@@ -69,6 +81,14 @@ class SoggiTests(unittest.TestCase):
         self.assertEqual(found[0]["version"], "1.11.1462")
         self.assertTrue(found[0]["newest"])
         self.assertFalse(next(f for f in found if f["version"] == "1.10")["newest"])
+
+
+class IaTests(unittest.TestCase):
+    def test_sequels_are_not_this_games_patches(self):
+        items = [{"id": "a", "title": "Soldier of Fortune 2 (SoF2) 1.3 Gold Patch"},
+                 {"id": "b", "title": "Dungeon Siege v1.1.1460 patch"}, {"id": "c", "title": "Soldier Of Fortune v1.06 patch"}]
+        with patch.object(patches.repair, "ia_search", lambda q, rows=8: items):
+            self.assertEqual([f["url"][-1] for f in patches.ia("Soldier of Fortune")], ["c"])
 
 
 class StoreTests(unittest.TestCase):
