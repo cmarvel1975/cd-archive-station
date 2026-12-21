@@ -1935,7 +1935,9 @@ def cmd_repair(a):
             paths = [d["path"] for d in repair.damaged_files(img, bad)]
         except Exception:
             paths = []
-        titles = repair.search_titles(title, paths)[:6]          # a disc of many games: each damaged file's game too
+        tops = {p.rsplit(">", 1)[-1].strip("\\").split("\\")[0] for p in paths if "\\" in p.rsplit(">", 1)[-1].strip("\\")}
+        products = repair.folder_titles(img, tops) if tops else {}   # "\\BATTLE" -> "Battle Realms" from its program
+        titles = repair.search_titles(title, paths, products)[:6]   # a disc of many games: each damaged file's game too
         titles += [n for n in repair.redump_names(res) if n not in titles]    # redump.org names archive.org uses
         for t in titles:
             stage(base, f"Searching the Internet Archive for {t}")

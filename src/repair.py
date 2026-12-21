@@ -335,9 +335,75 @@ GENERIC_DIRS = {"setup", "install", "data", "disk1", "disk2", "disk3", "disc1", 
                 "manual", "patch", "patches", "update", "redist", "support", "win", "win95", "dos", "temp", "tmp", "files"}
 
 
-def search_titles(title, damaged_paths):
-    """What to search for: the disc's title (unless it is only a date/number label), then the top folder of each
-    damaged file, which on a disc of many games is usually the game's name ("\\WING_COM\\WC.EXE" -> "Wing Com")."""
+NOT_TITLES = re.compile(r"install|setup|uninst|directx|windows|operating system|redistributable|runtime|"
+                        r"driver|codec|quicktime|acrobat|indeo|\bdemo\b", re.I)
+
+
+def exe_product(data):
+    """The ProductName in a Windows program's version information, or '' (installers and system parts too)."""
+    key = "ProductName".encode("utf-16-le") + b"\0\0"
+    i = data.rfind(key)
+    if i < 0:
+        return ""
+    j = i + len(key)
+    j += -(j - (i - 6)) % 4                          # the value starts on a 32-bit boundary of its entry
+    end = j
+    while end + 1 < len(data) and data[end:end + 2] != b"\0\0":
+        end += 2
+    name = data[j:end].decode("utf-16-le", "ignore").strip()
+    name = re.sub(r"\s*\((R|TM|C)\)|[®™©]", "", name, flags=re.I).strip()
+    if not re.search(r"[A-Za-z]{3}", name) or len(name) > 80 or NOT_TITLES.search(name):
+        return ""
+    return name
+
+
+def title_from_filename(name):
+    """'Battle_Realms_F.exe' -> 'Battle Realms': a program's long name, when it has at least two real words."""
+    stem = os.path.splitext(os.path.basename(name))[0]
+    if "~" in stem or NOT_TITLES.search(stem):
+        return ""
+    words = [w for w in re.split(r"[_\-\s.]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", stem)) if w]
+    while words and (len(words[-1]) == 1 or words[-1].isdigit()):
+        words.pop()
+    words = [w for w in words if re.fullmatch(r"[A-Za-z][A-Za-z']+|\d+", w)]
+    return " ".join(words) if sum(1 for w in words if w.isalpha()) >= 2 else ""
+
+
+def folder_titles(img_path, folders, limit=24 << 20):
+    """{FOLDER: product name} from the biggest program with a usable name in each top folder of the disc
+    ("\\BATTLE" -> "Battle Realms"), so a disc of many games is searched by each game's real title."""
+    want = {f.upper() for f in folders}
+    out = {}
+    try:
+        with iso9660.Image(img_path) as img:
+            exes = [e for e in iso9660.walk(img) if not e["dir"] and e["path"].lower().endswith(".exe")
+                    and e["size"] <= limit]
+            exes.sort(key=lambda e: -e["size"])
+            long_names = {e["lba"]: e["path"] for e in iso9660.walk(img, names="best") if not e["dir"]}
+            for e in exes:
+                parts = [x for x in e["path"].split("\\") if x]
+                top = parts[0].upper() if len(parts) > 1 else ""
+                if top in want and top not in out:
+                    name = exe_product(img.read(e["lba"], e["size"]))
+                    if name:
+                        out[top] = name
+            for e in exes:                               # no version information: the program's long name
+                parts = [x for x in e["path"].split("\\") if x]
+                top = parts[0].upper() if len(parts) > 1 else ""
+                if top in want and top not in out:
+                    name = title_from_filename(long_names.get(e["lba"], ""))
+                    if name:
+                        out[top] = name
+    except Exception:                                    # only a better search term: never stops a repair
+        pass
+    return out
+
+
+def search_titles(title, damaged_paths, products=None):
+    """What to search for: the disc's title (unless it is only a date/number label), then for each damaged
+    file the game its top folder holds: the product name of the folder's program when known (products), else
+    the folder's name ("\\WING_COM\\WC.EXE" -> "Wing Com")."""
+    products = {k.upper(): v for k, v in (products or {}).items()}
     out = []
     t = (title or "").strip()
     if t and re.search(r"[A-Za-z]{3}", t):
@@ -348,7 +414,8 @@ def search_titles(title, damaged_paths):
         if len(parts) < 2 or parts[0].lower() in GENERIC_DIRS:
             continue
         name = re.sub(r"[_\-]+", " ", parts[0]).strip()
-        name = " ".join(w.capitalize() if w.isupper() or w.islower() else w for w in name.split())
+        name = products.get(parts[0].upper()) or \
+            " ".join(w.capitalize() if w.isupper() or w.islower() else w for w in name.split())
         if re.search(r"[A-Za-z]{3}", name) and name.lower() not in (x.lower() for x in out):
             out.append(name)
     return out
