@@ -14,7 +14,7 @@ Subcommands:
   eject
 """
 import argparse, csv, ctypes, datetime as dt, hashlib, json, os, re, shutil
-import subprocess, sys, time
+import subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hostos
 import redump
@@ -39,7 +39,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.16.1"
+APP_VERSION = "0.16.2"
 
 
 def library_root(c):
@@ -135,6 +135,38 @@ def drive_errors(minutes=5):
 
 DRIVE_ERR_LIMIT = 3      # controller errors in 5 minutes before imaging is refused
 
+
+
+def run_bounded(cmd, timeout):
+    """Run a program, giving up after timeout seconds. Returns its exit code, or None when it had to be left
+    behind: a program stuck inside a CD drive's driver can't be ended even by a forced kill, and waiting for it
+    (as subprocess.run does after its own timeout) would hang this command too."""
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except OSError:
+        return 1
+    try:
+        return p.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            p.kill()
+        except OSError:
+            pass
+        try:
+            return p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            return None
+
+
+def call_bounded(fn, timeout):
+    """fn() in a helper thread; None if it hasn't returned after timeout seconds (a driver call on a drive that
+    stopped answering never returns: the thread is left behind, the app carries on)."""
+    box = []
+    t = threading.Thread(target=lambda: box.append(fn()), daemon=True)
+    t.start()
+    t.join(timeout)
+    return box[0] if box else None
 
 
 def media_present():
@@ -2783,19 +2815,35 @@ def ioctl_eject():
     return bool(ok)
 
 
+EJECT_TIMEOUT = 60
+
+
 def cmd_eject(a):
-    try:
-        r = subprocess.run([REDUMPER, "eject", f"--drive={DRIVE}"], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):          # no redumper (normal on Linux): eject directly
-        r = subprocess.CompletedProcess([], 1)
+    """Open the tray. Never hangs: a drive that stops answering is reported, and the app stays usable
+    (unplugging the drive for a few seconds frees it)."""
+    code = run_bounded([REDUMPER, "eject", f"--drive={DRIVE}"], EJECT_TIMEOUT) if os.path.exists(REDUMPER) else 1
+    if code is None:
+        msg = (f"the drive {DRIVE} is not answering (the eject program is stuck in its driver): unplug the drive "
+               "for a few seconds, or restart the PC, then try again")
+        applog(msg, "WARN")
+        log_session(f"EJECT drive {DRIVE}: FAILED, {msg}")
+        print("EJECT FAILED stuck", msg)
+        return
     time.sleep(3)
     method = "redumper"
-    if r.returncode != 0 or media_present():
-        method = "ioctl" if ioctl_eject() else "failed"
+    if code != 0 or media_present():
+        done = call_bounded(ioctl_eject, EJECT_TIMEOUT)
+        if done is None:
+            msg = f"the drive {DRIVE} is not answering: unplug it for a few seconds, then try again"
+            applog(msg, "WARN")
+            log_session(f"EJECT drive {DRIVE}: FAILED, {msg}")
+            print("EJECT FAILED stuck", msg)
+            return
+        method = "ioctl" if done else "failed"
         time.sleep(3)
     ok = not media_present()
     log_session(f"EJECT drive {DRIVE} via {method}: {'ok' if ok else 'FAILED'}")
-    print("EJECT", "OK" if ok else "FAILED", method, r.returncode)
+    print("EJECT", "OK" if ok else "FAILED", method, code)
 
 
 def main():
