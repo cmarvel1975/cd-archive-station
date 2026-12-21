@@ -557,9 +557,11 @@ body:not(.lx) .lx-only{display:none!important}
             <div class="frow"><div><label class="f" for="mv-title">Movie title (detected from disc when available)</label><input class="in" id="mv-title" placeholder="e.g. Christmas 1994" maxlength="80"></div>
               <div><label class="f" for="mv-disc">Disc</label><input class="in" id="mv-disc" type="number" min="1" max="99" placeholder="auto"></div></div>
             <div class="frow"><div><label class="f" for="mv-encoder">Encoding device</label><select class="in" id="mv-encoder">
-              <option value="auto" selected>Automatic · NVIDIA GPU first, CPU fallback</option><option value="gpu">NVIDIA GPU</option><option value="cpu">CPU · x264</option></select></div>
+              <option value="auto" selected>Automatic · NVIDIA GPU first, CPU fallback</option><option value="gpu">NVIDIA GPU</option><option value="cpu">CPU</option></select></div>
               <div><label class="f" for="mv-quality">Quality</label><select class="in" id="mv-quality">
               <option value="best" selected>Best quality</option><option value="high">High quality</option><option value="good">Balanced</option><option value="small">Smaller files</option></select></div></div>
+            <div class="fone"><label class="f" for="mv-codec">Video format</label><select class="in" id="mv-codec">
+              <option value="av1" selected>AV1 · SVT-AV1 · smallest files, best picture for the size (recommended)</option><option value="hevc">HEVC (H.265) · x265 · small files, plays on most TVs</option><option value="h264">H.264 · x264 · biggest files, plays on every device</option></select></div>
             <div class="fone"><label class="f" for="mv-split">Split into smaller MP4 files (optional)</label><select class="in" id="mv-split">
               <option value="0" selected>Off · one continuous movie</option><option value="680">CD-R · about 680 MB per part</option><option value="1024">1 GB per part</option><option value="2048">2 GB per part</option><option value="4300">DVD-sized · about 4.3 GB per part</option></select></div>
             <p class="muted" style="font-size:13px;margin:10px 0 0">One continuous MP4 is the default. Optional splitting creates numbered MP4 parts. Original disc files are always retained unchanged.</p>
@@ -572,7 +574,7 @@ body:not(.lx) .lx-only{display:none!important}
           <div class="card glass"><h2>In the library <span class="sub" id="mv-count"></span></h2><div id="mv-list" class="muted">No movies yet.</div></div>
           <div class="card glass how"><h2 style="color:var(--text)">How it works</h2>
             <ul><li><span>1</span><div>The disc is copied first, exactly as it is, into <b id="mv-root">movies</b> in your library. Scratched spots are read again and, if they still fail, left blank and noted in the log.</div></li>
-            <li><span>2</span><div>Then the selected title-set segments are combined into one <b>MP4</b> (H.264 + AAC) with FFmpeg, the free video tool (downloaded once, about 90 MB, checked against its checksum). Old interlaced camcorder video is smoothed out.</div></li>
+            <li><span>2</span><div>Then the selected title-set segments are combined into one <b>MP4</b> with FFmpeg, the free video tool (downloaded once, about 90 MB, checked against its checksum). The picture is AV1 by default (SVT-AV1: about half the size of H.264 and much smaller than DivX at the same quality); HEVC and H.264 are there for older players. Sound is AAC. Old interlaced camcorder video is smoothed out.</div></li>
             <li><span>3</span><div>Share movies with family on the <b>Sharing</b> page, like games. They can request the finished MP4.</div></li></ul>
             <p style="margin:10px 0 0">Home recordings only: encrypted commercial DVDs are detected and not copied.</p></div>
         </div>
@@ -785,7 +787,7 @@ async function loadMovies() {
   const n = r.movies.reduce((a, p) => a + p.discs.length, 0);
   $('#mv-count').textContent = n ? n + ' disc' + (n > 1 ? 's' : '') : '';
   $('#mv-list').innerHTML = r.movies.length ? r.movies.map(p => p.discs.map(d => `<div class="mvitem${p.art ? ' hasart' : ''}">${p.art ? `<img class="cover" alt="" src="${artUrl('movies', p.package, p.art)}">` : ''}<div style="min-width:0"><b>${esc(p.title)}</b> <span class="muted">disc ${d.disc}</span>
-      <div class="copies" style="margin-top:6px"><span class="cp movie on">MP4 · ${fmtB(d.sizes.movie)}</span>${d.original ? ` <span class="cp original on">original · ${fmtB(d.sizes.original)}</span>` : ''}${d.unreadable ? ` <span class="badge b-warn">${d.unreadable} blank spot(s)</span>` : ''}</div>
+      <div class="copies" style="margin-top:6px"><span class="cp movie on">MP4${d.codec ? ' ' + esc(d.codec) : ''} · ${fmtB(d.sizes.movie)}</span>${d.original ? ` <span class="cp original on">original · ${fmtB(d.sizes.original)}</span>` : ''}${d.unreadable ? ` <span class="badge b-warn">${d.unreadable} blank spot(s)</span>` : ''}</div>
       ${d.movies.map(m => `<div class="muted" style="font-size:13px;margin-top:4px"><a href="#" data-mvplay="${esc(p.package)}|${d.disc}|${esc(m.file)}">▶ ${esc(m.file)}</a>${m.seconds ? ' · ' + fmtDur(m.seconds) : ''}</div>`).join('')}</div>
       <div class="artacts"><button class="iconbtn" data-mvart="${esc(p.package)}" data-title="${esc(p.title)}" title="Cover picture" aria-label="Cover picture"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg></button><button class="iconbtn" data-mvopen="${esc(p.package)}|${d.disc}" title="Open the folder" aria-label="Open the folder"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></div></div>`).join('')).join('') : 'No movies yet.';
   document.querySelectorAll('[data-mvplay]').forEach(a => a.onclick = e => { e.preventDefault(); const [package, disc, file] = a.dataset.mvplay.split('|'); mvOp({op:'play', package, disc, file}).catch(x => toast(x.message)); });
@@ -815,7 +817,7 @@ $('#mv-go').onclick = async () => {
   if (!MV.scan) return;
   const items = [...document.querySelectorAll('#mv-items input:checked')].map(x => x.value);
   if (!items.length) { toast('Tick at least one video.'); return; }
-  try { await mvOp({op:'start', source:MV.scan.source, items, title:$('#mv-title').value, disc:$('#mv-disc').value, quality:$('#mv-quality').value, encoder:$('#mv-encoder').value, split_mb:Number($('#mv-split').value || 0)});
+  try { await mvOp({op:'start', source:MV.scan.source, items, title:$('#mv-title').value, disc:$('#mv-disc').value, quality:$('#mv-quality').value, encoder:$('#mv-encoder').value, codec:$('#mv-codec').value, split_mb:Number($('#mv-split').value || 0)});
     MV.watch = true; $('#mv-setup').style.display = 'none'; }
   catch (e) { toast(e.message); }
 };

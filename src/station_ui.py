@@ -1573,6 +1573,7 @@ def movie_op(d):
                                    "discs": [{"disc": x["disc"], "movies": x["meta"].get("movies", []),
                                               "kind": x["meta"].get("kind"), "created": x["meta"].get("created"),
                                               "unreadable": x["meta"].get("unreadable_sectors", 0),
+                                              "codec": movies.CODECS.get(x["meta"].get("codec") or "h264", {}).get("label", ""),
                                               "original": bool(x["original_dir"]), "sizes": x["sizes"]}
                                              for x in p["discs"]]} for p in lib],
                       "drives": DRIVE.state.get("drives", []), "root": movies_root()}
@@ -1607,6 +1608,7 @@ def movie_op(d):
         keep = True
         quality = d.get("quality") if d.get("quality") in ("best", "high", "good", "small") else "best"
         encoder = d.get("encoder") if d.get("encoder") in ("auto", "gpu", "cpu") else "auto"
+        codec = d.get("codec") if d.get("codec") in movies.CODECS else "av1"
         try:
             split_mb = int(d.get("split_mb") or 0)
         except (TypeError, ValueError):
@@ -1621,7 +1623,7 @@ def movie_op(d):
                 meta = movies.backup(r, ids, movies_root(), title, disc, keep, quality,
                                      log=lambda m: None,
                                      status=lambda m, f: MOVIE_STATE.update(message=m, fraction=f),
-                                     app_version=APP_VERSION, encoder=encoder, split_mb=split_mb)
+                                     app_version=APP_VERSION, encoder=encoder, split_mb=split_mb, codec=codec)
                 n = len(meta["movies"])
                 MOVIE_STATE.update(stage="done", fraction=1, package=meta["package"],
                                    message=f"{meta['title']} disc {meta['disc']} saved: {n} movie{'s' if n != 1 else ''}"
