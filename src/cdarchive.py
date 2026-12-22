@@ -39,7 +39,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.16.4"
+APP_VERSION = "0.16.5"
 
 
 def library_root(c):
@@ -1436,7 +1436,9 @@ def cmd_standard(a):
     data_ok = all(not t["bad_count"] and t["passes_agree"] for t in r["tracks"] if t["kind"] == "data")
     if not (clean or exact) and mc and mc.get("all_matched") and data_ok and mt_ok:
         clean = True                             # music proven bit-exact by AccurateRip/CTDB, data read twice the same
-    status = "VERIFIED" if (clean or exact) else "COMPLETED_WITH_ERRORS"
+    status = standard_status(r, imp, mt_ok, clean or exact,
+                                                bool(mc and mc.get("all_matched"))) if iso else ("VERIFIED" if (clean or exact)
+                                                                         else "COMPLETED_WITH_ERRORS")
     ntr = len([t for t in r["toc"] if t["n"] != 0xAA])
     verdict = ""
     if bad and iso and "error" not in imp:
@@ -1469,7 +1471,8 @@ def cmd_standard(a):
         if extra:
             notes.append(extra["note"])
     with open(os.path.join(ddir, "standard_read.json"), "w", encoding="utf-8") as fo:
-        json.dump({k: v for k, v in r.items() if k != "files"}, fo, indent=1)
+        json.dump({**{k: v for k, v in r.items() if k != "files"}, "status": status, "mount_test": mt["summary"]},
+                  fo, indent=1, default=str)
     try:
         write_submission(ddir, base, a.title, r, hs, status, vi)
     except Exception as e:
@@ -1704,6 +1707,20 @@ def nested_check(base, iso, bad):
         applog(f"{base}: disc images on the disc not checked ({e!r})", "WARN")
         return [], []
     return items, nested.notes(items)
+
+
+def standard_status(r, imp, mt_ok, clean, music_ok=False):
+    """VERIFIED, FILES_VERIFIED (some sectors unreadable, but none inside a file or folder, the mount test
+    matched every file, both passes agree, and any music is proven) or COMPLETED_WITH_ERRORS, for a standard read."""
+    if clean:
+        return "VERIFIED"
+    if any(t.get("kind") != "data" for t in r.get("tracks", [])) and not music_ok:
+        return "COMPLETED_WITH_ERRORS"           # music that nothing proved: the files alone aren't the disc
+    data = [t for t in r.get("tracks", []) if t.get("kind") == "data"]
+    agree = bool(data) and all(t.get("passes_agree") and not t.get("differ_count") for t in data)
+    if mt_ok and agree and isinstance(imp, dict) and "error" not in imp and not imp.get("files"):
+        return "FILES_VERIFIED"
+    return "COMPLETED_WITH_ERRORS"
 
 
 def disc_status(r, mt_ok):
@@ -2726,8 +2743,10 @@ def rescan_reasons(res):
         n = int(prot.get("unreadable") or 0) + int(prot.get("not_read") or 0)
         out.append((f"{n:,} copy-protection sectors" if n else "its copy-protection sectors")
                    + " are blank in this copy (the drive refuses them); " + BETTER_DRIVE + " copies them exactly")
-    if res.get("bad_sectors"):
-        out.append(f"{int(res['bad_sectors']):,} damaged sector(s) could not be read; another drive often reads "
+    import diagnose
+    bad = int(res.get("bad_sectors") or 0) - diagnose.written_gaps(res)
+    if bad > 0:
+        out.append(f"{bad:,} damaged sector(s) could not be read; another drive often reads "
                    "different spots, so a second read can fill them in")
     return out
 

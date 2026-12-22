@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.16.4"
+APP_VERSION = "0.16.5"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -151,6 +151,17 @@ def roots():
     """(original, files) folders, plus the library itself via library_root()."""
     lib = library_root()
     return os.path.join(lib, "original"), os.path.join(lib, "files")
+
+
+def read_result(ddir):
+    """A saved disc's read result: read_result.json (deep read) or standard_read.json (standard reads), or {}."""
+    for name in ("read_result.json", "standard_read.json"):
+        try:
+            with open(os.path.join(ddir, name), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            continue
+    return {}
 
 
 def copy_root(copy):
@@ -939,7 +950,9 @@ def disc_info(pkg, disc):
                                 "files": len(fs), "size": sum(os.path.getsize(os.path.join(dd, f)) for f in fs
                                                               if os.path.isfile(os.path.join(dd, f)))}
     try:
-        r = json.load(open(os.path.join(copy_root("original"), pkg, f"Disc_{nn}", "read_result.json"), encoding="utf-8"))
+        r = read_result(os.path.join(copy_root("original"), pkg, f"Disc_{nn}"))
+        if not r:
+            raise ValueError("no read result")
         out["verdict"] = r.get("verdict")
         out["status"] = r.get("status")
         out["impact"] = r.get("impact")
@@ -2368,8 +2381,8 @@ def job_diagnosis(meta, lines):
     r = {}
     try:
         if meta.get("package") and str(meta.get("disc", "")).isdigit():
-            r = json.load(open(os.path.join(copy_root("original"), norm_name(meta["package"]),
-                                            f"Disc_{int(meta['disc']):02d}", "read_result.json"), encoding="utf-8"))
+            r = read_result(os.path.join(copy_root("original"), norm_name(meta["package"]),
+                                         f"Disc_{int(meta['disc']):02d}"))
     except (OSError, ValueError):
         r = {}
     return diagnose.disc(r, lines)
