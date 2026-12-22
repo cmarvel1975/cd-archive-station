@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.10] - 2026-12-22
+
+### Fixed
+- **Repair takes only this game's disc image from an archive.org item that holds many games.** Some Internet Archive items are collections of many games' CDs (for example a set of Linux game CDs). Repair used to fetch the first three disc images in such an item, whatever games they held: hundreds of MB of the wrong games, and the right one often never reached. Now repair ranks the images by how well their names match the game (its title, the titles it searched for, and the damaged file's own name, so CIVCTP.TAR finds "civctp-1.0.iso"). In an item with more images than repair fetches, only matching images are fetched. If none match, repair skips them and says so. Items with one or two images work as before, best match first.
+
+### Tested
+- Tests: only the matching image is fetched from a six-game collection, also when only the damaged file's name matches; a collection with no match fetches nothing and says why; words like "linux", "game" and "disc" don't count as a match; loose files of the right name and size still come before whole images; the repair job passes its titles through. Full suite: 808 passed, 1 skipped.
+
 ## [0.16.9] - 2026-12-22
 
 ### Fixed
