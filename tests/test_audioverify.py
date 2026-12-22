@@ -176,7 +176,7 @@ class SavedDiscTests(unittest.TestCase):
         before = [open(p, "rb").read() for p, _, _ in parts]
         res = av.check(self.toc, av.parts_from_cue(cue, self.toc), self.databases(), align=False)
         self.assertTrue(res["all_matched"])
-        self.assertIn("not offset-corrected", res["summary"])
+        self.assertIn("kept as they are, +102 samples from that alignment", res["summary"])
         self.assertEqual(before, [open(p, "rb").read() for p, _, _ in parts])
 
     def test_not_in_databases_uses_drive_offset(self):
@@ -193,6 +193,89 @@ class SavedDiscTests(unittest.TestCase):
         want = self.true_track(2300, self.lead)
         self.assertEqual(got[:-160], want[:-160])          # the last 40 samples are past what the drive gave: silence
 
+    def other_edition(self, real_crcs=False):
+        """CTDB's fuzzy lookup answering with an entry for another edition: same music track lengths, a bigger
+        data track, so every music track starts 500 sectors later. Its CRCs are another master's (or, with
+        real_crcs, this disc's own music)."""
+        fetch = self.databases()
+        xml = fetch("ctdb").decode()
+        tr = av.audio_tracks(self.toc)
+        other = "-0:" + ":".join(str(s + 500) for _, s, _ in tr) + f":{self.lead + 500}"
+        if not real_crcs:
+            xml = '<ctdb><entry confidence="1" stride="11760" trackcrcs="11111111 22222222 33333333" /></ctdb>'
+        xml = xml.replace("<entry ", f'<entry toc="{other}" ')
+
+        def f(url):
+            if "accuraterip" in url:
+                raise OSError("HTTP Error 404: Not Found")
+            return xml.encode()
+        return f
+
+    def test_another_editions_listing_is_not_a_mismatch(self):
+        parts, cue = self.save(0)
+        res = av.check(self.toc, av.parts_from_cue(cue, self.toc), self.other_edition(), align=False)
+        self.assertEqual(res["ctdb"], "only another edition of this disc is listed")
+        self.assertEqual([t["ctdb_match"] for t in res["tracks"]], [None, None, None])
+        self.assertNotIn("0/3", res["summary"])
+        self.assertIn("another edition", res["summary"])
+        self.assertFalse(res["all_matched"])
+        self.assertNotIn("no match", "\n".join(av.report_lines(res)))
+
+    def test_another_editions_matching_music_still_proves_it(self):
+        parts, cue = self.save(0)
+        res = av.check(self.toc, av.parts_from_cue(cue, self.toc), self.other_edition(real_crcs=True), align=False)
+        self.assertEqual([t["ctdb_match"] for t in res["tracks"]], [3, 3, 3])
+        self.assertTrue(res["all_matched"])
+
+    def test_same_toc_entry_counts_as_this_edition(self):
+        parts, cue = self.save(0)
+        good = self.databases()
+        ours = av.ctdb_toc(self.toc)
+
+        def fetch(url):
+            if "accuraterip" in url:
+                raise OSError("HTTP Error 404: Not Found")
+            return good(url).replace(b"<entry ", f'<entry toc="{ours}" '.encode())
+        with open(parts[1][0], "r+b") as f:
+            f.seek(100000)
+            f.write(b"\x01\x02\x03\x04")
+        res = av.check(self.toc, av.parts_from_cue(cue, self.toc), fetch, align=False)
+        self.assertEqual(res["ctdb"], "found")
+        self.assertEqual([t["ctdb_match"] for t in res["tracks"]], [3, 0, 3])
+
+    def test_ctdb_404_means_not_listed(self):
+        parts, cue = self.save(0)
+
+        def fetch(url):
+            raise OSError("HTTP Error 404: Not Found")
+        res = av.check(self.toc, av.parts_from_cue(cue, self.toc), fetch, align=False)
+        self.assertEqual(res["ctdb"], "not in the database")
+
+    def ctdb_only(self):
+        good = self.databases()
+
+        def fetch(url):
+            if "accuraterip" in url:
+                raise OSError("HTTP Error 404: Not Found")
+            return good(url)
+        return fetch
+
+    def test_offset_found_from_ctdb_when_accuraterip_has_nothing(self):
+        parts, cue = self.save(+102)
+        before = [open(p, "rb").read() for p, _, _ in parts]
+        res = av.check(self.toc, av.parts_from_cue(cue, self.toc), self.ctdb_only(), align=False)
+        self.assertEqual((res["shift"], res["offset_source"]), (102, "CTDB"))
+        self.assertTrue(res["all_matched"], res)
+        self.assertEqual(before, [open(p, "rb").read() for p, _, _ in parts])
+
+    def test_fresh_read_corrected_by_ctdb_offset_not_drive_list(self):
+        parts, cue = self.save(-30)
+        res = av.check(self.toc, av.parts_from_cue(cue, self.toc), self.ctdb_only(), drive_offset=40, align=True)
+        self.assertEqual((res["shift"], res["offset_source"], res.get("realigned")), (-30, "CTDB", -30))
+        self.assertTrue(res["all_matched"], res)
+        with open(parts[1][0], "rb") as f:
+            self.assertEqual(f.read(), self.true_track(1700, 2300))
+
     def test_damaged_track_is_not_matched(self):
         parts, cue = self.save(0)
         with open(parts[1][0], "r+b") as f:
@@ -201,6 +284,16 @@ class SavedDiscTests(unittest.TestCase):
         res = av.check(self.toc, av.parts_from_cue(cue, self.toc), self.databases(), align=True)
         self.assertEqual([t["accuraterip"] for t in res["tracks"]], [12, 0, 12])
         self.assertFalse(res["all_matched"])
+
+
+class RollingCrcTests(unittest.TestCase):
+    def test_rolling_crc_equals_zlib_at_every_sample(self):
+        buf = random.Random(3).randbytes(4 * 900)
+        W = 4 * 500
+        got = list(av.rolling_crc32(buf, W))
+        self.assertEqual(len(got), 401)
+        for i, c in enumerate(got):
+            self.assertEqual(c, zlib.crc32(buf[4 * i:4 * i + W]), i)
 
 
 class DiscFactsTests(unittest.TestCase):
