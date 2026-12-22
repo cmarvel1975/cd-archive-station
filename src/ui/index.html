@@ -473,6 +473,7 @@ body:not(.lx) .lx-only{display:none!important}
     <section class="view" id="v-library">
       <div class="top"><div><h1>Library</h1><p id="libsum">Everything archived so far.</p></div>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class="btn" id="imp-pick">Add a downloaded game</button>
+        <button class="btn" id="lib-export" title="Save the whole library as a printable report (LIBRARY_REPORT.html) and a spreadsheet (LIBRARY_LIST.csv) in the library folder, and open the report" aria-label="Export the library list">Export list</button>
         <input class="in" id="libq" placeholder="Search title, disc label, status, date…" title="Every word must match: a title, folder or disc label, a status (verified, errors, repaired), a date (2026-12) or closed / in progress" aria-label="Search the library" style="width:300px"></div></div>
       <div class="card glass" id="imp" style="display:none;margin-bottom:18px"><h2>Add a downloaded game</h2>
         <p class="muted" id="imp-src" style="margin:4px 0 12px"></p>
@@ -1376,6 +1377,11 @@ function drawLib() {
   document.querySelectorAll('.pkg').forEach(el => el.onclick = () => openPkg(el.dataset.p));
 }
 $('#libq').oninput = drawLib;
+$('#lib-export').onclick = async () => {
+  const b = $('#lib-export'); b.disabled = true;
+  try { const r = await api('/api/library_export', {}); toast(`Saved ${r.games} games (${r.discs} discs) to ${r.html} and ${r.csv} in the library folder`); }
+  catch (e) { toast(e.message); } finally { b.disabled = false; }
+};
 const IMP = {}, HB = {};
 $('#hb-install').onclick = async () => { try { HB.asked = true; toast((await api('/api/helpers', {op:'install'})).message); } catch (e) { toast(e.message); } };
 $('#hb-later').onclick = async () => { HB.asked = false; $('#helperbar').style.display = 'none'; try { await api('/api/helpers', {op:'dismiss'}); } catch (e) {} };

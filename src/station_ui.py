@@ -2925,6 +2925,17 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                    # noqa: BLE001
                 ok, msg = False, str(e)
             return self._send(200 if ok else 409, {"ok": ok, "message": msg} if not isinstance(msg, dict) else {"ok": ok, "result": msg})
+        if p == "/api/library_export":
+            import libreport
+            try:
+                res = libreport.export(library(), library_root(), time.strftime("%Y-%m-%d %H:%M"))
+            except OSError as e:
+                return self._send(409, {"ok": False, "message": f"Could not write the list into the library folder: {e}"})
+            try:
+                hostos.open_path(os.path.join(library_root(), res["html"]))
+            except OSError:
+                pass                                 # the files are written; opening them is a convenience
+            return self._send(200, {"ok": True, **res})
         if p == "/api/delete_game":
             pkg = str(d.get("package", ""))
             if game_busy(pkg) or movie_busy():
