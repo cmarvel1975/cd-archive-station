@@ -38,7 +38,13 @@ What the app does today, and how far each part has been proven. "Real media" mea
 - [x] Identify media classes and their appropriate preservation representations.
 - [ ] Audit every UI action and backend path against the preservation contract.
 - [x] Publish a tested capability matrix: supported, partial, unsupported, and hardware-dependent.
-- [ ] Ensure no UI option can silently delete or overwrite a preservation master.
+- [x] Ensure no UI option can silently delete or overwrite a preservation master. Audited 2026-12-22 (0.16.8):
+  reading a disc that is already saved is refused ("Nothing was overwritten"); importing an image refuses an
+  existing disc before copying; moving or renaming refuses a disc number or game that is taken and never overwrites
+  a side folder; a friend's download refuses a disc copy that is already saved; deleting needs the owner's click
+  and a confirmation that says it can't be undone. Every other delete in the code removes the app's own temporary
+  work folders. Each refusal has a test (`test_preservation_guards.py`, `test_library_move.py`,
+  `test_import_formats.py`, `test_identify_suggest.py`).
 
 ### Phase 2 — Integrity and damage-recovery foundation
 - [x] Add structured JSONL recovery records for each failed read range/sector, retry, and substitution decision.
