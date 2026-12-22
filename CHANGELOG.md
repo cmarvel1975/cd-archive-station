@@ -8,6 +8,8 @@
 - **The first and last music tracks are checked against CTDB correctly.** CTDB gives its stride in samples (5880 = 10 sectors), and the check read it as 16-bit words, so it left out half as much at the start of the first track and too little at the end of the last one: those two tracks could never match. Measured on Malkari, whose music redump.org proves: CTDB leaves out 5,880 samples at the start and 7,644 at the end.
 - **CTDB "not found" reads as not listed.** CTDB answers 404 for a disc it doesn't have; the check showed "could not ask (HTTP Error 404)".
 
+- **0.16.11 was not published on its own.** Its release build stopped on a test that checked the owner's "sent" count a moment before the server recorded the last range (the guest had already read every byte). The test now waits for the count; the app was right. 0.16.12 carries everything in 0.16.11.
+
 ### Tested
 - Tests: a rolling CRC matches zlib's CRC at every sample; an old read 102 samples off and a fresh read 30 samples early are found and matched through CTDB alone (the fresh read is corrected by CTDB's offset, not the drive's); another edition's entry gives "not listed", and still proves tracks that match; an entry for this disc still reports a damaged track as no match; a 404 means not listed; the start and end CTDB leaves out match what Malkari's real entry needs. Checked on the real Malkari, Gunlok disc 2 and Half-Life disc 1 images on DigiDesktop.
 
