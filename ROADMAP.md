@@ -100,7 +100,7 @@ What the app does today, and how far each part has been proven. "Real media" mea
 - [x] Search/filter by title, package, disc label, media type, date, and integrity status. (0.16.11: one search box matches all of these; every word must match.)
 - [ ] Visually distinguish preservation masters from access copies and repaired/patched derivatives.
 - [ ] Add playback/launch actions for supported derivatives without modifying masters.
-- [ ] Provide package-level and disc-level reports of preserved, converted, skipped, damaged, and unavailable content. (0.16.13: Library "Export list" writes a per-game and per-disc report of saved, damaged and repaired discs plus a CSV; converted and skipped content per disc is still to add.)
+- [x] Provide package-level and disc-level reports of preserved, converted, skipped, damaged, and unavailable content. (0.16.13 Library "Export list": per-game and per-disc report + CSV; 0.16.14 adds each disc's copies (repaired, patched, files taken out, music as FLAC) and a row for every disc of a set that was never saved.)
 - [ ] Make integrity state and validation scope visible in the library.
 
 ### Phase 9 — Hardware and real-media validation
