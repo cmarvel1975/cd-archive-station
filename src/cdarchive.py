@@ -2076,8 +2076,9 @@ def cmd_repair(a):
     bad = deepread.unproven_lbas(res, os.path.join(odir, _bins[0]) if _bins else None)
     import safety
     items = list(a.ia)
+    title = next((r["title"] for r in rows() if r["software_package"] == pkg and r.get("title")), pkg.replace("_", " "))
+    hints = [title]               # an archive.org item of many games: fetch only images named like this one
     if a.auto:
-        title = next((r["title"] for r in rows() if r["software_package"] == pkg and r.get("title")), pkg.replace("_", " "))
         bins = sorted(f for f in os.listdir(odir) if f.endswith(".bin"))
         img = os.path.join(odir, bins[0]) if bins else os.path.join(odir, base + ".iso")
         try:
@@ -2091,6 +2092,7 @@ def cmd_repair(a):
         for k, t in enumerate(titles, 1):
             stage(base, f"Searching the Internet Archive for {t} ({k} of {len(titles)})")
             items += [i for i in repair.auto_items(t, limit=4 if len(titles) > 1 else 8) if i not in items]
+        hints = titles
     vt_key = os.environ.get("CDAS_VT_KEY") or None      # from Settings; passed in the environment, never on the command line
 
     def check(path, label):
@@ -2099,7 +2101,8 @@ def cmd_repair(a):
         return r
     log_session(f"START repair {pkg} disc {a.disc:02d}: {len(bad)} unproven sectors; sources {a.source + ['archive.org/' + i for i in items]}")
     try:
-        rep = repair.make_fixed(odir, fdir, base, bad, a.source, say=lambda m: stage(base, m), ia_items=items, check=check)
+        rep = repair.make_fixed(odir, fdir, base, bad, a.source, say=lambda m: stage(base, m), ia_items=items, check=check,
+                                hints=hints)
     except Exception as e:                        # the Library still shows that this repair ran and why it stopped
         try:
             repair.save_result(odir, {"error": f"{type(e).__name__}: {e}"[:300],
