@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.8] - 2026-12-22
+
+### Fixed
+- **The original app icon is back.** Version 0.11.2 replaced the app icon (the rainbow disc with the green check) with a small 32-pixel picture of a disc drive that Windows had to blow up for the desktop shortcut, so it looked blurry. The original icon, which has every size Windows asks for up to 256 pixels, is back for the desktop shortcut, Start menu, taskbar, the tray and the Linux app menu.
+
+### Tested
+- Tests: the icon has the 16, 24, 32, 48 and 256 pixel sizes and is the original picture.
+
 ## [0.16.7] - 2026-12-22
 
 ### Fixed
