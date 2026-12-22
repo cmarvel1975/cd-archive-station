@@ -39,7 +39,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.16.8"
+APP_VERSION = "0.16.9"
 
 
 def library_root(c):
@@ -898,13 +898,40 @@ def mount_test_linux(iso):
         return r
 
 
+def _image_tree(iso):
+    """The image's own ISO 9660 file list, in _tree's form (long names where the disc has them)."""
+    import iso9660
+    with iso9660.Image(iso) as img:
+        return sorted(f["path"].upper() + "|" + str(f["size"]) for f in iso9660.walk(img, names="best") if not f["dir"])
+
+
+def mount_test_own_list(iso, why):
+    """Compare the disc's files with the file list the app reads from the image itself, for images Windows
+    mounts without reading them (Forsaken disc 1: an ISO 9660 tree spread over two data tracks). Names and
+    sizes first; if only the way names are written differs, the sizes alone."""
+    try:
+        disc = _tree(DRIVE + os.sep)
+        image = _image_tree(iso)
+    except Exception as e:                       # noqa: BLE001  shown as "could not run"
+        return {"ok": False, "summary": f"mount test could not run: {why}, and reading it ourselves failed: {e}"}
+    r = compare_trees(disc, image)
+    if not r["ok"]:
+        sizes = compare_trees(sorted(x.rsplit("|", 1)[1] for x in disc), sorted(x.rsplit("|", 1)[1] for x in image))
+        if sizes["ok"]:
+            r = sizes
+            why += "; names written differently, sizes only"
+    r["summary"] += f" ({why}; the image's own file list was compared)"
+    return r
+
+
 def mount_test(iso):
     """Mount the ISO in Windows and compare its whole file tree (names and sizes) with the disc in the drive."""
     if not hostos.WINDOWS:
         return mount_test_linux(iso)
     script = (
         f"$i='{iso}'; try {{ $m=Mount-DiskImage -ImagePath $i -PassThru -EA Stop; Start-Sleep 2; "
-        "$l=($m | Get-Volume).DriveLetter; if (-not $l) { throw 'the mounted image got no drive letter' }; "
+        "$v=($m | Get-Volume); $l=$v.DriveLetter; if (-not $l) { throw 'the mounted image got no drive letter' }; "
+        "if (-not $v.FileSystem) { throw 'NOFS' }; "
         f"function T($r){{ Get-ChildItem \"$r\" -Recurse -Force -File -EA 0 | % {{ $_.FullName.Substring($r.Length).ToUpper() + '|' + $_.Length }} | Sort-Object }}; "
         f"$a=T '{DRIVE}\\'; $b=T ($l + ':\\'); "
         "$d=Compare-Object $a $b; \"FILES=$($a.Count) IMAGE=$($b.Count) DIFF=$(@($d).Count)\"; $d | select -First 5 | % { $_.SideIndicator + $_.InputObject } "
@@ -914,6 +941,8 @@ def mount_test(iso):
     out = ps(script, timeout=900)
     ps(f"Dismount-DiskImage -ImagePath '{iso}' -EA 0 | Out-Null", timeout=60)
     m = re.search(r"FILES=(\d+) IMAGE=(\d+) DIFF=(\d+)", out)
+    if not m and "ERROR NOFS" in out:
+        return mount_test_own_list(iso, "Windows could not read the image's file system")
     if not m:
         return {"ok": False, "summary": "mount test could not run: " + (out.strip()[:200] or "no output from PowerShell")}
     files, img, diff = (int(x) for x in m.groups())
