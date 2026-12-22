@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.9] - 2026-12-22
+
+### Fixed
+- **The mount test works on images Windows can't read.** Windows mounts some images without being able to read their files: Forsaken disc 1 (a CD-R written in packets, whose file list is spread over two data tracks) mounted as a drive with no file system, and the mount test stopped with "A parameter cannot be found that matches parameter name 'File'". Without a mount test such a disc can never be **Files verified**. Now, when Windows can't read the mounted image, the app reads the image's file list itself (2,440 files on Forsaken) and compares names and sizes with the disc; if only the way names are written differs, it compares the sizes. The result says which way was used. Forsaken disc 1 gets the new check the next time it is read.
+
+### Tested
+- Tests: an image Windows can't read is compared through the app's own file list; a missing file still fails; names written differently fall back to sizes; normal Windows results and other errors are unchanged. Checked on DigiDesktop: Windows mounts Forsaken's image with no file system, and the app's reader lists its 2,440 files.
+
 ## [0.16.8] - 2026-12-22
 
 ### Fixed
