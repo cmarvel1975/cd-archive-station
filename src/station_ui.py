@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.16.6"
+APP_VERSION = "0.16.7"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -2577,19 +2577,10 @@ def install_update():
         pyw = python_exe()[:-4] + "w.exe"
         if not os.path.exists(pyw):
             pyw = python_exe()
-        log = os.path.join(UPDATES_DIR, "update.log")
         cmd = os.path.join(UPDATES_DIR, "run_update.cmd")
-        if inst.lower().endswith(".msi"):
-            run = f"msiexec /i \"{inst}\" /passive /norestart INSTALLDIR=\"{HERE}\" /l*v \"{log}\""
-        else:
-            run = (f"powershell -NoProfile -ExecutionPolicy Bypass -File \"{inst}\" -InstallDir \"{HERE}\" "
-                   f"-NoShortcuts -SkipRedumpDb > \"{log}\" 2>&1")
-        pid = os.getpid()
+        script = windows_update_script(inst, os.getpid(), pyw, HERE, latest)
         with open(cmd, "w", encoding="ascii", errors="replace") as f:
-            f.write("@echo off\r\n"
-                    f":wait\r\ntasklist /FI \"PID eq {pid}\" | find \"{pid}\" >nul && (timeout /t 1 /nobreak >nul & goto wait)\r\n"
-                    f"{run}\r\n"
-                    f"start \"\" \"{pyw}\" \"{os.path.join(HERE, 'station_ui.py')}\"\r\n")
+            f.write(script)
         UPDATE.update(stage="installing", message=f"Installing {latest}. The window reopens by itself in about a minute.",
                       version=latest, sha256=got)
         flags = NO_WINDOW | 0x00000200                  # + CREATE_NEW_PROCESS_GROUP
@@ -2606,6 +2597,96 @@ def install_update():
         os._exit(0)
     except Exception as e:                              # noqa: BLE001  shown to the user
         UPDATE.update(stage="error", message=str(e))
+
+
+UPDATE_RESULT = "update_result.txt"
+UPDATE_OK = ("0", "3010")                       # 3010 = installed, Windows wants a restart some time
+
+
+def windows_update_script(inst, pid, pyw, here, latest):
+    """run_update.cmd: wait for this app to close, install, write down how it went (update_result.txt, read by
+    update_outcome() when the app reopens), then start the app again.
+    An MSI that fails with 1603 is tried once more through Windows' permission prompt (run_update_admin.ps1):
+    a file that an elevated install created belongs to Administrators, and an install without elevation cannot
+    replace it (DigiDesktop 12-21: error 1310 on bugreport.py, four times, then a silent rollback)."""
+    log = os.path.join(UPDATES_DIR, "update.log")
+    result = os.path.join(UPDATES_DIR, UPDATE_RESULT)
+    msi = inst.lower().endswith(".msi")
+    lines = ["@echo off",
+             f":wait",
+             f"tasklist /FI \"PID eq {pid}\" | find \"{pid}\" >nul && (timeout /t 1 /nobreak >nul & goto wait)"]
+    if msi:
+        lines.append(f"msiexec /i \"{inst}\" /passive /norestart INSTALLDIR=\"{here}\" /l*v \"{log}\"")
+    else:
+        lines.append(f"powershell -NoProfile -ExecutionPolicy Bypass -File \"{inst}\" -InstallDir \"{here}\" "
+                     f"-NoShortcuts -SkipRedumpDb > \"{log}\" 2>&1")
+    lines.append("set RC=%ERRORLEVEL%")
+    if msi:
+        admin = os.path.join(UPDATES_DIR, "run_update_admin.ps1")
+        q = lambda x: str(x).replace("'", "''")
+        alog = os.path.join(UPDATES_DIR, "update-admin.log")
+        with open(admin, "w", encoding="utf-8") as f:
+            f.write(f"$a = '/i \"{q(inst)}\" /passive /norestart INSTALLDIR=\"{q(here)}\" /l*v \"{q(alog)}\"'\r\n"
+                    "try { $p = Start-Process msiexec -Verb RunAs -Wait -PassThru -ArgumentList $a; exit $p.ExitCode }\r\n"
+                    "catch { exit 1223 }\r\n")
+        lines += ['if not "%RC%"=="1603" goto done',
+                  f"powershell -NoProfile -ExecutionPolicy Bypass -File \"{admin}\"",
+                  "set RC=%ERRORLEVEL%",
+                  ":done"]
+    lines.append(f">\"{result}\" echo %RC% {latest}")
+    lines.append(f"start \"\" \"{pyw}\" \"{os.path.join(here, 'station_ui.py')}\"")
+    return "\r\n".join(lines) + "\r\n"
+
+
+def _installer_error(paths):
+    """The last 'Error NNNN. ...' line Windows Installer wrote, from the newest log that has one."""
+    for p in paths:
+        try:
+            with open(p, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        text = raw.decode("utf-16-le", "replace") if raw[:2] == b"\xff\xfe" or raw[1:2] == b"\0" else raw.decode("utf-8", "replace")
+        hits = re.findall(r"Error (\d{4})\.\s*([^\r\n]*)", text)
+        if hits:
+            code, rest = hits[-1]
+            return f"Error {code}. " + re.sub(r"\s+", " ", rest).strip()
+    return ""
+
+
+def update_outcome():
+    """Read what run_update.cmd wrote down (once) and say it on the update bar: a failed install is not left
+    looking like a successful one that changed nothing."""
+    path = os.path.join(UPDATES_DIR, UPDATE_RESULT)
+    try:
+        with open(path, encoding="ascii", errors="replace") as f:
+            parts = f.read().split()
+    except OSError:
+        return None
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    if len(parts) < 2 or not parts[0].lstrip("-").isdigit():
+        return None
+    rc, want = parts[0], parts[1]
+    where = os.path.join(UPDATES_DIR, "update.log")
+    if rc in UPDATE_OK and vtuple(APP_VERSION) >= vtuple(want):
+        UPDATE.update(stage="done", message=f"Updated to {APP_VERSION}.")
+        UPDATE.pop("failed", None)
+        return UPDATE
+    if rc in UPDATE_OK:
+        msg = (f"The update to {want} did not install: Windows reported success, but the app is still "
+               f"{APP_VERSION}. Details: {where}")
+    elif rc in ("1223", "1602"):
+        msg = f"The update to {want} was cancelled, so you still have {APP_VERSION}. Nothing was changed."
+    else:
+        why = _installer_error([os.path.join(UPDATES_DIR, "update-admin.log"), where])
+        msg = (f"The update to {want} did not install (Windows Installer code {rc}"
+               + (f": {why}" if why else "") + f"). You still have {APP_VERSION}; Windows put everything back, "
+               f"and your library was not touched. Details: {where}")
+    UPDATE.update(stage="error", message=msg, failed=want)
+    return UPDATE
 
 
 def linux_update_script(pkg, pid, kind):
@@ -3233,6 +3314,10 @@ def main():
     DRIVE.start()
     threading.Thread(target=command_watch, daemon=True).start()
     threading.Thread(target=refresh_redump, daemon=True).start()
+    try:
+        update_outcome()                                 # a failed in-app update says so after the reopen
+    except Exception:                                    # noqa: BLE001  never stop the app from starting
+        pass
     threading.Thread(target=update_watch, daemon=True, name="update-watch").start()
     if os.path.exists(os.path.join(STATE, "network.json")):
         threading.Thread(target=_network, daemon=True).start()

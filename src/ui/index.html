@@ -2007,16 +2007,24 @@ $('#u-install').onclick = async () => {
 function updateBar(st) {
   const a = st.update_auto || {}, bar = $('#updbar'); if (!bar) return;
   const busy = st.update && (st.update.stage === 'downloading' || st.update.stage === 'installing');
-  const show = a.newer && a.latest && !busy && localStorage.getItem('cdas-upd-later') !== a.latest;
+  const failed = st.update && st.update.stage === 'error' && st.update.failed;
+  const show = failed ? localStorage.getItem('cdas-upd-failed-seen') !== st.update.message
+    : a.newer && a.latest && !busy && localStorage.getItem('cdas-upd-later') !== a.latest;
   bar.style.display = show ? 'flex' : 'none';
   if (!show) return;
   const reading = st.job && st.job.running;
-  $('#ub-title').textContent = `Version ${a.latest} is available (you have ${st.version})`;
-  $('#ub-sub').textContent = reading ? 'A read is running: install it when the read has finished. Nothing is installed without your click.'
+  $('#ub-title').textContent = failed ? `The update to ${st.update.failed} did not install (you still have ${st.version})`
+    : `Version ${a.latest} is available (you have ${st.version})`;
+  $('#ub-sub').textContent = failed ? st.update.message
+    : reading ? 'A read is running: install it when the read has finished. Nothing is installed without your click.'
     : 'It installs in about a minute and the window reopens by itself. Your library is not touched.';
+  $('#ub-install').textContent = failed ? 'Try again' : 'Install update';
   $('#ub-install').disabled = !!reading;
 }
-$('#ub-later').onclick = () => { const a = (S && S.update_auto) || {}; if (a.latest) localStorage.setItem('cdas-upd-later', a.latest); $('#updbar').style.display = 'none'; };
+$('#ub-later').onclick = () => { const a = (S && S.update_auto) || {}, u = (S && S.update) || {};
+  if (u.stage === 'error' && u.failed) localStorage.setItem('cdas-upd-failed-seen', u.message);
+  else if (a.latest) localStorage.setItem('cdas-upd-later', a.latest);
+  $('#updbar').style.display = 'none'; };
 $('#ub-notes').onclick = () => { const b = document.querySelector('.nav[data-view=settings]'); if (b) b.click(); setTimeout(() => $('#u-check').click(), 200); };
 $('#ub-install').onclick = async () => {
   try { await api('/api/update/install', {}); $('#updbar').style.display = 'none'; toast('Starting the update…'); } catch (e) { toast(e.message); }

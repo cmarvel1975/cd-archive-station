@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.16.7] - 2026-12-22
+
+### Fixed
+- **A read no longer freezes after the drive stops answering.** Reading Blue Shift disc 1, the USB drive stopped answering at the start of the second tries on a 5,718-sector band at the disc's outer edge. The app noticed, stopped the second tries and saved everything it had read, but then waited forever for Windows to close the drive: a drive command that never finished keeps the drive busy until the drive is unplugged. The Station page showed "starting repair rounds" for half an hour while nothing happened. A drive that stopped answering is now let go in the background, so the read goes on to save its result, report and library row.
+- **The Station page says when the drive stopped answering.** It says "The drive stopped answering: second tries stopped, saving what was read. Unplug the drive and plug it back in before the next disc", in a full read and in "Read damaged parts again". Before, this was only in the read report.
+- **The update button works again, and says so when an update fails.** On DigiDesktop four in-app updates to 0.16.6 failed with Windows Installer error 1310 on bugreport.py and were rolled back, and the app reopened on 0.16.4 without a word. The cause: files that an install with administrator rights had created belonged to Administrators, and the update button installs without those rights, so it could not replace them. Now an install that fails this way is tried once more through Windows' permission prompt, and when the app reopens after a failed update the top bar says "The update to X did not install", with Windows' own reason and a **Try again** button. A cancelled permission prompt is named as a cancel.
+
+### Improved
+- **Deep reads can be Files verified.** A deep read whose unreadable sectors all lie outside every file and folder, whose mount test matched every file and whose music is proven now ends **Files verified**, like a standard read, instead of "Saved with errors". Blue Shift disc 1 is one: its 5,718 unreadable sectors lie past the end of the CD's file system. Press "Re-check discs with errors" in the Library to update discs saved before 0.16.7.
+
+### Tested
+- Tests: closing a drive that hung returns at once and the handle is closed once the drive is unplugged; a healthy drive closes as before; the Station page names the hang.
+- Tests: the update script records Windows Installer's result, retries a 1603 failure once with the permission prompt (paths with quotes included) and restarts the app; a failed, cancelled or "successful but unchanged" update is shown once after the reopen with the reason from the installer's log.
+- Tests: Blue Shift disc 1 becomes Files verified; a file hit, a failed mount test, unproven music, a mismatch or unread protection keep "Saved with errors".
+
 ## [0.16.6] - 2026-12-22
 
 ### Improved
