@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.16.9"
+APP_VERSION = "0.16.10"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -379,7 +379,7 @@ class DriveWatch(threading.Thread):
             time.sleep(2)
 
 
-DONE_TITLES = {"image": "Disc read", "refine": "Second try at damaged sectors", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
+DONE_TITLES = {"image": "Disc read", "mountcheck": "Check against the disc", "refine": "Second try at damaged sectors", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
                "extract": "File copy", "musiccheck": "Music track check", "music": "Music saved as FLAC", "health": "Library health check",
                "recovery": "Recovery files", "chd": "Compact copies", "prove": "Re-check of saved discs"}
 
@@ -769,6 +769,10 @@ def run_action(d):
         if len(args) == 5:
             return False, "Add at least one place to look (a file, folder, archive, disc image, link or archive.org item)."
         return JOB.start("repair", args, meta, env={"CDAS_VT_KEY": get_secret("virustotal_key")})
+    if a == "mountcheck":
+        if not (pkg and disc.isdigit()):
+            return False, "Choose a disc first."
+        return JOB.start("mountcheck", ["mountcheck", "--package", pkg, "--disc", disc], meta)
     if a == "refine":
         if not (pkg and disc.isdigit()):
             return False, "Choose a disc first."
@@ -900,6 +904,46 @@ def delete_copies(pkg, disc, copy):
         with hostos.file_lock(inv):
             _drop_rows(inv, pkg, disc)
     return gone
+
+
+GAME_SIDE = ("play", "patches", "music", os.path.join("artwork", "games"))   # a game's folders outside the copies
+
+
+def delete_game(pkg):
+    """Delete a whole game, whether it has discs or not: every copy of every disc, its installed copy,
+    patches, FLAC music, cover and INVENTORY.csv rows. A disc set waiting for this game ends. Returns the
+    places that held something."""
+    if not pkg or pkg in (".", "..") or pkg.startswith(".") or any(ch in pkg for ch in "\\/:"):
+        raise ValueError("bad game name")
+    lib = library_root()
+    gone = []
+    for c in COPIES:
+        target = os.path.join(copy_root(c), pkg)
+        if os.path.isdir(target) and inside_roots(target):
+            shutil.rmtree(target)
+            gone.append(c)
+    for side in GAME_SIDE:
+        target = os.path.join(lib, side, pkg)
+        if os.path.isdir(target) and inside_roots(target):
+            shutil.rmtree(target)
+            gone.append(side.replace(os.sep, "/"))
+    inv = os.path.join(lib, "INVENTORY.csv")
+    if os.path.exists(inv):
+        with hostos.file_lock(inv):
+            _drop_rows(inv, pkg, "")
+    c = cfg()
+    if (c.get("game_set") or {}).get("package", "").lower() == pkg.lower():
+        c["game_set"] = None
+        save_cfg(c)
+    return gone
+
+
+def game_busy(pkg):
+    """Is a running task working on this game, or on the whole library (a task that names no game)?"""
+    if not JOB.running():
+        return False
+    other = str(((JOB.info or {}).get("meta") or {}).get("package") or "")
+    return not other or norm_name(other).lower() == pkg.lower()
 
 
 def _drop_rows(inv, pkg, disc):
@@ -2881,6 +2925,17 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                    # noqa: BLE001
                 ok, msg = False, str(e)
             return self._send(200 if ok else 409, {"ok": ok, "message": msg} if not isinstance(msg, dict) else {"ok": ok, "result": msg})
+        if p == "/api/delete_game":
+            pkg = str(d.get("package", ""))
+            if game_busy(pkg) or movie_busy():
+                return self._send(409, {"ok": False, "message": "A task is working on this game. Delete it when that task has finished."})
+            try:
+                gone = delete_game(pkg)
+            except ValueError:
+                return self._send(400, {"ok": False, "message": "bad request"})
+            except OSError as e:
+                return self._send(409, {"ok": False, "message": f"Could not delete everything: {e}. Close any window or program using the game's files and try again."})
+            return self._send(200, {"ok": True, "deleted": gone})
         if p == "/api/delete":
             if JOB.running():
                 return self._send(409, {"ok": False, "message": "Wait until the current task finishes."})

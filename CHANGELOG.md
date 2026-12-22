@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.16.10] - 2026-12-22
+
+### Fixed
+- **Repair takes only this game's disc image from an archive.org item that holds many games.** Some Internet Archive items are collections of many games' CDs (for example a set of Linux game CDs). Repair used to fetch the first three disc images in such an item, whatever games they held: hundreds of MB of the wrong games, and the right one often never reached. Now repair ranks the images by how well their names match the game (its title, the titles it searched for, and the damaged file's own name) and by the folders they sit in. Short names count: "Linux CivCTP 1.0" and CIVCTP.TAR find "[Linux] Civilization Call to Power/Civilization Call to Power.iso", because CIVCTP is made of the starts of CIVilization Call To Power. In an item with more images than repair fetches, only matching images are fetched. If none match, repair skips them and says so. Items with one or two images work as before, best match first.
+
+
+### Added
+- **Delete a whole game from the Library, with or without discs.** The game page has a new trash button next to Rename. Before, only a disc could be deleted (from its disc box), so a game with no disc left, such as a disc set that was started and never read, stayed in the Library for good. Deleting a game asks first, then removes every copy of its discs (original, fixed, patched, files), the installed game, patches, FLAC music, cover and its inventory rows, and ends a disc set that was waiting for it. It can be deleted while a task runs on another game; a task on this game, or one that checks the whole library, has to finish first.
+- **Check a saved disc against the disc, without reading it again.** A disc saved with standard reads whose mount test failed or could not run (Forsaken disc 1, before 0.16.9) shows **Check against the disc**. Put the disc in and press Start: only the mount test runs (about a minute instead of an hour's read), the library row gets the new mount test line, and the disc gets the status a full read would give (Forsaken: Files verified). It refuses a different disc in the drive (volume label and serial are checked first), and the saved image is not changed.
+
+### Tested
+- Tests: only the matching image is fetched from a six-game collection, also when only the damaged file's name matches; a collection with no match fetches nothing and says why; words like "linux", "game" and "disc" don't count as a match; a short name finds its game in a ten-game Linux collection and needs three words; loose files of the right name and size still come before whole images; the repair job passes its titles through. Deleting a game with discs removes it everywhere and leaves other games alone; a game with no disc is removed and its disc set ends; bad names are refused; the endpoint refuses while a task works on that game. Check against the disc: a passed mount test makes Forsaken Files verified and replaces the old mount test line; a failed one keeps the status and records why; another disc, the same label with another serial, an empty drive and deep reads are refused before any test. Checked in a real browser: the Check against the disc button shows for a Forsaken-like row and opens its form; the trash button sits between Rename and Close with its tooltip, asks first, deletes and reloads the Library. Full suite: 808 passed, 1 skipped (before the short-name change; the repair tests pass after it).
+
 ## [0.16.9] - 2026-12-22
 
 ### Fixed

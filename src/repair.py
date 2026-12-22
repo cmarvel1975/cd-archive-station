@@ -260,13 +260,63 @@ def ia_fetch(identifier, path, dest_dir, max_bytes=800 << 20):
     return out
 
 
-def ia_candidates(identifier, want_names, want_sizes, work, say=lambda m: None, max_bytes=800 << 20):
+# words that name no game: an image called "linux_game_disc_1.iso" says nothing about which game it holds
+NOT_A_GAME_WORD = {"linux", "windows", "win", "win95", "win98", "dos", "mac", "pc", "cd", "cdrom", "dvd", "disc",
+                   "disk", "game", "games", "the", "and", "for", "iso", "img", "bin", "image", "images", "full",
+                   "version", "edition", "setup", "install", "data", "loki", "usa", "europe", "english", "rev"}
+
+
+def _game_words(s):
+    return [w for w in re.findall(r"[a-z0-9]+", str(s).lower())
+            if len(w) >= 3 and not w.isdigit() and w not in NOT_A_GAME_WORD and not re.fullmatch(r"v?\d+[a-z]?", w)]
+
+
+def _short_for(token, words):
+    """Is token a short name made of the starts of three or more words in a row ("civctp" = CIVilization
+    Call To Power)? The first piece must be at least two letters."""
+    def fits(t, i, used):
+        if not t:
+            return used >= 3
+        if i >= len(words):
+            return False
+        w = words[i]
+        return any(t.startswith(w[:k]) and fits(t[k:], i + 1, used + 1)
+                   for k in range(min(len(w), len(t)), 0 if used else 1, -1))
+    return len(token) >= 4 and any(fits(token, i, 0) for i in range(len(words)))
+
+
+def image_score(name, hints):
+    """How well a disc image's name (with the folders it sits in) matches the game: 0 = nothing in common.
+    A hint (a title, or a damaged file's name without extension) counts when its words, run together, appear
+    in the name ("CIVCTP" in "civctp-1.0.iso"), when one of its words is a short name of the game's words
+    ("Linux CivCTP 1.0" and "Civilization Call to Power"), or when they share words."""
+    path = os.path.splitext(str(name).replace("\\", "/"))[0]
+    words = set(_game_words(path))
+    every = re.findall(r"[a-z0-9]+", path.lower())
+    compact = "".join(every)
+    score = 0
+    for h in hints:
+        hw = _game_words(h)
+        joined = "".join(hw)
+        if len(joined) >= 4 and joined in compact:
+            score += 10
+        score += 5 * sum(1 for w in hw if w not in words and _short_for(w, every))
+        score += len(words & set(hw))
+    return score
+
+
+def ia_candidates(identifier, want_names, want_sizes, work, say=lambda m: None, max_bytes=800 << 20, hints=()):
     """Look inside an archive.org item for the wanted files: loose files of the right name/size, members of
-    ZIPs (fetched individually), and disc images (fetched whole only if under max_bytes)."""
+    ZIPs (fetched individually), and disc images (fetched whole only if under max_bytes).
+
+    Disc images come last, best match to the game first (hints: its titles; the damaged files' own names
+    count too). An item with more images than MAX_IMAGES is a collection of many games: there only images
+    whose names match the game are fetched."""
     names = {n.lower() for n in want_names}
+    hints = list(hints) + [os.path.splitext(n)[0] for n in want_names]
     files = ia_files(identifier)
     dl = os.path.join(work, "ia_" + re.sub(r"\W+", "_", identifier)[:40])
-    images = [0]          # whole images/archives fetched from this item (each can be hundreds of MB)
+    found = []            # disc images and archives worth fetching whole: (path in item, size, zip it sits in)
     for f in files:
         n = f["name"]
         if not safety.allowed_name(n):
@@ -285,21 +335,28 @@ def ia_candidates(identifier, want_names, want_sizes, work, say=lambda m: None, 
                 if (sz in want_sizes) if sz else (os.path.basename(m).lower() in names):
                     say(f"archive.org: fetching {m} from inside {n}")
                     yield f"archive.org/{identifier}/{n}/{m}", ia_fetch(identifier, f"{n}/{m}", dl, max_bytes)
-                elif m.lower().endswith(IMAGE_EXT) and sz and sz <= max_bytes and images[0] < MAX_IMAGES:
+                elif m.lower().endswith(IMAGE_EXT) and sz and sz <= max_bytes:
                     # the game's disc image (redump sets keep "Game (USA).bin" in a ZIP): fetch just that member
-                    images[0] += 1
-                    say(f"archive.org: fetching disc image {m} ({sz >> 20} MB) from inside {n}")
-                    p = ia_fetch(identifier, f"{n}/{m}", dl, max_bytes)
-                    for lbl, q in local_candidates(p, want_names, want_sizes, work):
-                        yield f"archive.org/{identifier}/{n}/{m}:{lbl}", q
-        elif n.lower().endswith(IMAGE_EXT + (".7z", ".rar")) and f["size"] and f["size"] <= max_bytes \
-                and images[0] < MAX_IMAGES:
-            images[0] += 1
-            kind = "disc image" if n.lower().endswith(IMAGE_EXT) else "archive"
-            say(f"archive.org: fetching {kind} {n} ({f['size'] >> 20} MB)")
-            p = ia_fetch(identifier, n, dl, max_bytes)
-            for lbl, q in local_candidates(p, want_names, want_sizes, work):
-                yield f"archive.org/{identifier}/{n}:{lbl}", q
+                    found.append((m, sz, n))
+        elif n.lower().endswith(IMAGE_EXT + (".7z", ".rar")) and f["size"] and f["size"] <= max_bytes:
+            found.append((n, f["size"], None))
+    ranked = sorted(found, key=lambda x: -image_score(x[0], hints))       # stable: item order among equals
+    if len(found) > MAX_IMAGES:
+        ranked = [x for x in ranked if image_score(x[0], hints) > 0]
+        if not ranked:
+            say(f"archive.org: {identifier} holds {len(found)} disc images, none named like this game; skipped them")
+    for m, sz, z in ranked[:MAX_IMAGES]:
+        if z:
+            say(f"archive.org: fetching disc image {m} ({sz >> 20} MB) from inside {z}")
+            p = ia_fetch(identifier, f"{z}/{m}", dl, max_bytes)
+            lab = f"archive.org/{identifier}/{z}/{m}"
+        else:
+            kind = "disc image" if m.lower().endswith(IMAGE_EXT) else "archive"
+            say(f"archive.org: fetching {kind} {m} ({sz >> 20} MB)")
+            p = ia_fetch(identifier, m, dl, max_bytes)
+            lab = f"archive.org/{identifier}/{m}"
+        for lbl, q in local_candidates(p, want_names, want_sizes, work):
+            yield f"{lab}:{lbl}", q
 
 
 # ---------------------------------------------------------------- build the fixed copy
@@ -499,9 +556,10 @@ def _container(label):
     return re.split(r"[\\/]", label.rsplit("/", 1)[0] if "/" in label else os.path.dirname(label))[-1] if label else ""
 
 
-def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None, ia_items=(), check=None):
+def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None, ia_items=(), check=None, hints=()):
     """Try every source for every damaged file; write the fixed image if anything was repaired.
-    Returns a report dict (also written to FIXES.json / FIXES.md in fixed_dir)."""
+    Returns a report dict (also written to FIXES.json / FIXES.md in fixed_dir). hints: the game's titles, so
+    that an archive.org item holding many games' disc images gives up only this game's."""
     bins = sorted(f for f in os.listdir(orig_dir) if f.endswith(".bin"))
     iso = os.path.join(orig_dir, base + ".iso")
     src_img = os.path.join(orig_dir, bins[0]) if bins else iso
@@ -599,7 +657,7 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
                 break
             step(f"Looking inside archive.org item {item}")
             try:
-                for label, path in ia_candidates(item, want_names, want_sizes, work, say):
+                for label, path in ia_candidates(item, want_names, want_sizes, work, say, hints=hints):
                     consider(label, path)
                     if not todo:
                         break
