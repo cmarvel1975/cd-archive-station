@@ -1560,7 +1560,7 @@ def cmd_refine(a):
     mt = mount_test(iso) if os.path.exists(iso) else {"ok": True, "summary": "no data track"}
     r["mount_test"] = mt["summary"]
     mt_ok = mt["ok"] or "could not run" in mt["summary"]
-    status = disc_status(r, mt_ok)
+    status = disc_status(r, mt_ok, imp)
     verdict = _verdict(r, imp)
     r.update(impact=imp, status=status, verdict=verdict)
     with open(os.path.join(ddir, "read_result.json"), "w", encoding="utf-8") as fo:
@@ -1626,15 +1626,15 @@ def prove_saved(pkg, disc):
     r = deepread.reassess(ddir, base, res, find_games, find_first)
     mt_ok = "passed" in str(r.get("mount_test", "")) or "could not run" in str(r.get("mount_test", "")) \
         or not r.get("mount_test")
-    status = disc_status(r, mt_ok)
-    if status == was and r.get("bad_sectors") == res.get("bad_sectors") and r.get("redump_game") == res.get("redump_game"):
-        return was, was
     bad = deepread.unproven_lbas(r)
     bins = sorted(f for f in os.listdir(ddir) if f.startswith(base) and f.endswith(".bin"))
     try:
         imp = iso9660.impact(os.path.join(ddir, bins[0]), bad) if bad and bins else {"files": [], "outside": 0}
     except Exception as e:                       # noqa: BLE001
         imp = {"files": [], "outside": len(bad), "error": str(e)}
+    status = disc_status(r, mt_ok, imp)
+    if status == was and r.get("bad_sectors") == res.get("bad_sectors") and r.get("redump_game") == res.get("redump_game"):
+        return was, was
     verdict = _verdict(r, imp)
     r.update(impact=imp, status=status, verdict=verdict)
     with open(os.path.join(ddir, "read_result.json"), "w", encoding="utf-8") as fo:
@@ -1728,9 +1728,10 @@ def standard_status(r, imp, mt_ok, clean, music_ok=False):
     return "COMPLETED_WITH_ERRORS"
 
 
-def disc_status(r, mt_ok):
-    """VERIFIED, PROTECTED, FILES_VERIFIED (every file proven; only run-out sectors after the file system are
-    unread) or COMPLETED_WITH_ERRORS, from a deep read's result and its mount test."""
+def disc_status(r, mt_ok, imp=None):
+    """VERIFIED, PROTECTED, FILES_VERIFIED (every file proven: only run-out sectors after the file system are
+    unread, or, given the impact, no file or folder lies on an unreadable sector) or COMPLETED_WITH_ERRORS,
+    from a deep read's result and its mount test."""
     prot = r.get("protection") or {}
     if r.get("verified") and mt_ok:
         return "VERIFIED"
@@ -1738,6 +1739,11 @@ def disc_status(r, mt_ok):
         return "PROTECTED"      # every file proven; only the protection area's made-unreadable sectors are blank
     if mt_ok and r.get("files_verified"):
         return "FILES_VERIFIED"
+    music_ok = all(t.get("passes_agree") and not t.get("bad_count") and not t.get("c2_left")
+                   for t in r.get("tracks", []) if t.get("kind") != "data")
+    if (mt_ok and isinstance(imp, dict) and "error" not in imp and not imp.get("files") and music_ok
+            and not r.get("mismatch") and not (prot.get("unreadable") or prot.get("not_read"))):
+        return "FILES_VERIFIED"   # the unreadable sectors hold no file (past the file system's end, or between files)
     return "COMPLETED_WITH_ERRORS"
 
 
@@ -1973,7 +1979,7 @@ def cmd_deep(a):
     mt = mount_test(iso) if iso else {"ok": True, "summary": "no data track"}
     r["mount_test"] = mt["summary"]
     mt_ok = mt["ok"] or "could not run" in mt["summary"]
-    status = disc_status(r, mt_ok)
+    status = disc_status(r, mt_ok, imp)
     if (status == "COMPLETED_WITH_ERRORS" and mc and mc.get("all_matched") and mt_ok and not r["tracks"][0]["bad_count"]
             and r["tracks"][0]["proven"] == r["tracks"][0]["sectors"]):
         status = "VERIFIED"                      # data proven sector by sector, music proven by AccurateRip/CTDB
