@@ -271,19 +271,36 @@ def _game_words(s):
             if len(w) >= 3 and not w.isdigit() and w not in NOT_A_GAME_WORD and not re.fullmatch(r"v?\d+[a-z]?", w)]
 
 
+def _short_for(token, words):
+    """Is token a short name made of the starts of three or more words in a row ("civctp" = CIVilization
+    Call To Power)? The first piece must be at least two letters."""
+    def fits(t, i, used):
+        if not t:
+            return used >= 3
+        if i >= len(words):
+            return False
+        w = words[i]
+        return any(t.startswith(w[:k]) and fits(t[k:], i + 1, used + 1)
+                   for k in range(min(len(w), len(t)), 0 if used else 1, -1))
+    return len(token) >= 4 and any(fits(token, i, 0) for i in range(len(words)))
+
+
 def image_score(name, hints):
-    """How well a disc image's file name matches the game: 0 = nothing in common. A hint (a title, or a
-    damaged file's name without extension) counts when its words, run together, appear in the image name
-    ("CIVCTP" in "civctp-1.0.iso") or when they share words ("Call to Power" and "Call_to_Power_Loki.iso")."""
-    stem = os.path.splitext(os.path.basename(str(name)))[0]
-    words = set(_game_words(stem))
-    compact = "".join(re.findall(r"[a-z0-9]+", stem.lower()))
+    """How well a disc image's name (with the folders it sits in) matches the game: 0 = nothing in common.
+    A hint (a title, or a damaged file's name without extension) counts when its words, run together, appear
+    in the name ("CIVCTP" in "civctp-1.0.iso"), when one of its words is a short name of the game's words
+    ("Linux CivCTP 1.0" and "Civilization Call to Power"), or when they share words."""
+    path = os.path.splitext(str(name).replace("\\", "/"))[0]
+    words = set(_game_words(path))
+    every = re.findall(r"[a-z0-9]+", path.lower())
+    compact = "".join(every)
     score = 0
     for h in hints:
         hw = _game_words(h)
         joined = "".join(hw)
         if len(joined) >= 4 and joined in compact:
             score += 10
+        score += 5 * sum(1 for w in hw if w not in words and _short_for(w, every))
         score += len(words & set(hw))
     return score
 

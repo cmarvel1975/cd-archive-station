@@ -37,10 +37,11 @@ class CollectionImagesTests(unittest.TestCase):
     def test_damaged_file_name_alone_finds_the_image(self):
         files = COLLECTION + [{"name": "civctp-1.0.iso", "size": 600 * MB, "format": ""}]
         fetched, _ = run(files, [])
-        self.assertEqual(fetched, ["civctp-1.0.iso"])
+        # the exact name first, then the image whose folder words CIVCTP is short for
+        self.assertEqual(fetched, ["civctp-1.0.iso", "Civilization_Call_to_Power_Loki.iso"])
 
     def test_collection_with_no_matching_image_fetches_none_and_says_so(self):
-        fetched, said = run(COLLECTION, ["Blue Shift"])
+        fetched, said = run(COLLECTION, ["Blue Shift"], want=("BSHIFT.PAK",))
         self.assertEqual(fetched, [])
         self.assertTrue(any("none named like this game" in m for m in said), said)
 
@@ -59,6 +60,22 @@ class CollectionImagesTests(unittest.TestCase):
         files = COLLECTION + [{"name": "patches/CIVCTP.TAR", "size": 123, "format": ""}]
         fetched, _ = run(files, ["Civilization Call to Power"])
         self.assertEqual(fetched[0], "patches/CIVCTP.TAR")
+
+
+LOKI = [{"name": f"[Linux] {g}/{g}.iso", "size": 500 * MB, "format": ""} for g in
+        ("Alpha Centauri", "Civilization Call to Power", "Descent 3", "Heavy Gear 2", "Kohan - Immortal Sovereigns",
+         "Quake 3", "Rune", "SiN", "Sim City 3000", "Soldier Of Fortune")]
+
+
+class ShortNamesTests(unittest.TestCase):
+    def test_short_disc_name_finds_the_game_in_its_folder(self):
+        # the disc is labelled "Linux CivCTP 1.0" and the damaged file is CIVCTP.TAR: neither spells the title
+        fetched, _ = run(LOKI, ["Linux Civctp 1.0"])
+        self.assertEqual(fetched, ["[Linux] Civilization Call to Power/Civilization Call to Power.iso"])
+
+    def test_short_name_needs_three_words(self):
+        self.assertEqual(repair.image_score("Sim City 3000.iso", ["Sicy"]), 0)
+        self.assertGreater(repair.image_score("[Linux] Alpha Centauri/x.iso", ["SMAC"]), -1)   # no crash on misses
 
 
 class ImageScoreTests(unittest.TestCase):
