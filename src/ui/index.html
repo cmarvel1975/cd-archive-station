@@ -1492,6 +1492,11 @@ function lastRepairHtml(r) {
   const tip = (r.files || []).map(f => f.path + ' ← ' + f.source).concat((r.still_damaged || []).map(p => p + ' (still damaged)')).join('\n');
   return `<div class="verdict ${r.repaired && !left && !r.error && !r.unproven ? 'ok' : 'warn'}" style="font-size:13.5px" title="${esc(tip)}">🛠 <b>Last repair</b> ${esc(r.time || '')}${esc(how)}: ${esc(what)} · ${r.sources || 0} source(s) tried${r.rejected ? `, ${r.rejected} copy(ies) refused` : ''}</div>`;
 }
+function mountCheckable(row, info, cs) {
+  // a standard read (no deep-read result) saved with errors whose mount test did not pass
+  return !!(row && row.verification_status === 'COMPLETED_WITH_ERRORS' && cs.includes('original') && !info.verdict
+    && /mount test/.test(row.notes || '') && !/mount test passed:/.test(row.notes || ''));
+}
 function discBox(pkg, n, info, row) {
   const cs = Object.keys(info.copies || {}); const st = row ? row.verification_status : info.status;
   const v = info.verdict || (row && row.notes ? row.notes.split('; ')[0] : '');
@@ -1508,6 +1513,7 @@ function discBox(pkg, n, info, row) {
     <div class="acts">
       <button class="btn" onclick="goPlay('${esc(pkg)}','${n}')">▶ Mount &amp; Play</button>
       ${info.refinable && cs.includes('original') ? `<button class="btn" onclick="toggleForm('${id}t')">💿 Read damaged parts again</button>` : ''}
+      ${mountCheckable(row, info, cs) ? `<button class="btn" onclick="toggleForm('${id}k')" title="Compare the saved image with the disc in the drive, without reading it again">💿 Check against the disc</button>` : ''}
       ${info.has_music && cs.includes('original') ? `<button class="btn" onclick="doAction('musiccheck','${esc(pkg)}','${n}',{})" title="Compare the music tracks with AccurateRip and the CUETools database">🎵 Check music online</button>` : ''}
       ${info.has_music && cs.includes('original') ? (info.flac ? `<button class="btn" onclick="openPath('${esc(pkg)}','music','Disc_${String(n).padStart(2, '0')}')" title="Open the folder with this disc's music as FLAC files">🎶 Open music (FLAC)</button>` : `<button class="btn" onclick="doAction('music','${esc(pkg)}','${n}',{})" title="Save every music track as a FLAC file that plays anywhere, proven identical to the disc">🎶 Save music as FLAC</button>`) : ''}
       ${cs.includes('original') ? `<button class="btn" onclick="toggleForm('${id}r')">🛠 Repair</button><button class="btn" onclick="toggleForm('${id}p')">⬆ Patch</button>
@@ -1522,6 +1528,10 @@ function discBox(pkg, n, info, row) {
       <div><label class="f" for="${id}mn">Disc #</label><input class="in" id="${id}mn" type="number" min="1" max="99" value="${n}"></div></div>
       <datalist id="pkglist">${LIB.filter(x => x.package !== pkg).map(x => `<option value="${esc(x.package)}">${esc(x.title)}</option>`).join('')}</datalist>
       <button class="btn primary" style="margin-top:10px" onclick="runMove('${esc(pkg)}','${n}','${id}')">Move disc</button>
+    </div>
+    <div class="subform" id="${id}k">
+      <b>Check against the disc</b><p class="muted" style="font-size:13px;margin:4px 0 10px">The mount test, which compares every file in the saved image with the disc, did not pass when this disc was saved. Put this disc in the drive, then press Start: only the mount test runs (about a minute), and the disc gets the status a full read would give. The saved image is not changed.</p>
+      <button class="btn primary" onclick="doAction('mountcheck','${esc(pkg)}','${n}',{})">Start</button>
     </div>
     <div class="subform" id="${id}t">
       <b>Read the damaged parts again</b><p class="muted" style="font-size:13px;margin:4px 0 10px">${info.bad_sectors} sector(s) of this disc were never proven. Clean the disc (or put it in another drive), put it in, then press Start: only those sectors are read, and every one that now checks out goes into the saved image. Nothing that is already proven is touched.</p>

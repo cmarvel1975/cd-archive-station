@@ -379,7 +379,7 @@ class DriveWatch(threading.Thread):
             time.sleep(2)
 
 
-DONE_TITLES = {"image": "Disc read", "refine": "Second try at damaged sectors", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
+DONE_TITLES = {"image": "Disc read", "mountcheck": "Check against the disc", "refine": "Second try at damaged sectors", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
                "extract": "File copy", "musiccheck": "Music track check", "music": "Music saved as FLAC", "health": "Library health check",
                "recovery": "Recovery files", "chd": "Compact copies", "prove": "Re-check of saved discs"}
 
@@ -769,6 +769,10 @@ def run_action(d):
         if len(args) == 5:
             return False, "Add at least one place to look (a file, folder, archive, disc image, link or archive.org item)."
         return JOB.start("repair", args, meta, env={"CDAS_VT_KEY": get_secret("virustotal_key")})
+    if a == "mountcheck":
+        if not (pkg and disc.isdigit()):
+            return False, "Choose a disc first."
+        return JOB.start("mountcheck", ["mountcheck", "--package", pkg, "--disc", disc], meta)
     if a == "refine":
         if not (pkg and disc.isdigit()):
             return False, "Choose a disc first."

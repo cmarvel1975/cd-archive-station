@@ -2613,6 +2613,65 @@ def recheck_standard_reads():
     return changed
 
 
+class MountCheckError(ValueError):
+    pass
+
+
+def mount_check_saved(pkg, disc):
+    """Compare a disc saved with standard reads with the same disc in the drive (the mount test only, about a
+    minute) and give it the status a read would give: a saved image whose mount test failed or could not run
+    becomes Files verified without reading the disc again. Returns (old status, new status, mount test line)."""
+    nn = f"{int(disc):02d}"
+    base = f"{pkg}_Disc_{nn}"
+    d = os.path.join(ROOT, pkg, f"Disc_{nn}")
+    row = next((r for r in rows() if r["software_package"] == pkg and str(r["disc_number"]) == str(int(disc))), None)
+    path, iso = os.path.join(d, "standard_read.json"), os.path.join(d, base + ".iso")
+    if not row or not os.path.exists(path) or not os.path.exists(iso):
+        raise MountCheckError(f"{pkg} disc {int(disc)} has no saved standard read with an ISO to check")
+    if os.path.exists(os.path.join(d, "read_result.json")):
+        raise MountCheckError(f"{pkg} disc {int(disc)} was saved by a deep read: use Re-check instead")
+    vi = volume_info()
+    label, serial = (row.get("volume_label") or "").strip(), (row.get("volume_serial") or "").strip()
+    if not vi or (vi.get("label") or "").strip().lower() != label.lower() or \
+            (serial and vi.get("serial") and vi["serial"].upper() != serial.upper()):
+        raise MountCheckError(f"put {row.get('title') or pkg} disc {int(disc)} in the drive first "
+                              f"(the drive holds {(vi or {}).get('label') or 'no disc'})")
+    with open(path, encoding="utf-8") as f:
+        sr = json.load(f)
+    stage(base, "Mount test: comparing every file in the saved ISO with the disc")
+    mt = mount_test(iso)
+    was = row.get("verification_status", "")
+    now = was
+    if was == "COMPLETED_WITH_ERRORS":
+        now = standard_status(sr, sr.get("impact"), mt["ok"], False, music_ok=False)
+    parts = [x for x in str(row.get("notes") or "").split("; ") if x and not x.lstrip().startswith("mount test")]
+    row = dict(row, verification_status=now, notes="; ".join(parts[:1] + [mt["summary"]] + parts[1:]))
+    append_inventory(row)
+    if now != was:
+        sr["status"] = now
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(sr, f, indent=1, default=str)
+        os.replace(tmp, path)
+    update_pkg_md(pkg, row.get("title") or pkg)
+    log_session(f"mount check {pkg} disc {nn} against the disc: {mt['summary']}; {was} -> {now}")
+    return was, now, mt["summary"]
+
+
+def cmd_mountcheck(a):
+    pkg = norm(a.package)
+    try:
+        was, now, line = mount_check_saved(pkg, a.disc)
+    except MountCheckError as e:
+        stage(f"{pkg}_Disc_{a.disc:02d}", f"Not checked: {e}")
+        print("MOUNTCHECK", json.dumps({"ok": False, "message": str(e)}), flush=True)
+        sys.exit(2)
+    if now != was:
+        cmd_report(None)
+    stage(f"{pkg}_Disc_{a.disc:02d}", f"Finished: {line}" + (f"; now {now.replace('_', ' ').lower()}" if now != was else ""))
+    print("MOUNTCHECK", json.dumps({"ok": True, "was": was, "now": now, "line": line}), flush=True)
+
+
 def rows():
     if not os.path.exists(INV):
         return []
@@ -3020,6 +3079,8 @@ def main():
     dp.add_argument("--eject", action="store_true")
     pv = sp.add_parser("prove", help="re-check saved discs with today's rules (run-out sectors, redump.org at its dump size)")
     pv.add_argument("--package"); pv.add_argument("--disc", type=int, default=1); pv.add_argument("--all", action="store_true")
+    mc = sp.add_parser("mountcheck", help="compare a saved standard read with the same disc in the drive (mount test only)")
+    mc.add_argument("--package", required=True); mc.add_argument("--disc", type=int, required=True)
     rf = sp.add_parser("refine", help="read only the damaged sectors of a saved deep read again")
     rf.add_argument("--package", required=True); rf.add_argument("--disc", type=int, required=True)
     rf.add_argument("--plan", choices=["quick", "deep", "max"], default="deep")
@@ -3061,7 +3122,7 @@ def main():
     a = ap.parse_args()
     fn = {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
      "finish": cmd_finish, "set": cmd_set, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill,
-     "deep": cmd_deep, "refine": cmd_refine, "prove": cmd_prove, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
+     "deep": cmd_deep, "refine": cmd_refine, "prove": cmd_prove, "mountcheck": cmd_mountcheck, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
      "musiccheck": cmd_musiccheck, "music": cmd_music, "health": cmd_health, "recovery": cmd_recovery, "chd": cmd_chd, "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
     code = 0
     if a.c in AWAKE_COMMANDS:
