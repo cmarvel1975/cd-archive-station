@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: write
+  checks: read
 
 concurrency:
   group: release
@@ -42,6 +43,8 @@ jobs:
 
       - name: Build MSI and fallback installer
         if: steps.exists.outputs.found == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           for t in python3 curl gh wixl; do
             command -v "$t" >/dev/null || { echo "::error::$t is missing on this runner"; exit 1; }
@@ -54,7 +57,16 @@ jobs:
           export PYTHONPATH="$RUNNER_TEMP/cdarchive-deps:$RUNNER_TEMP/cdarchive-pip${PYTHONPATH:+:$PYTHONPATH}"
           python3 -m pip --version
           python3 -m py_compile src/*.py
-          python3 -m unittest discover -s tests -v
+          # The Test workflow runs the same suite on this same commit (~15 min on the one runner). Run it again
+          # here only when that run has not passed (still queued, failed, or missing).
+          passed=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/check-runs?check_name=test" \
+                   --jq '[.check_runs[] | select(.conclusion == "success")] | length' 2>/dev/null) || passed=0
+          case "$passed" in ''|*[!0-9]*) passed=0 ;; esac
+          if [ "$passed" -gt 0 ]; then
+            echo "The Test workflow already passed on ${{ github.sha }}: not running the suite twice."
+          else
+            python3 -m unittest discover -s tests -v
+          fi
           python3 tools/build_msi.py
           python3 tools/build_installer.py
           python3 tools/build_linux.py deb
