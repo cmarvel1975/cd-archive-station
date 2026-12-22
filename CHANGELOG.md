@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.16.11] - 2026-12-22
+
+### Changed
+- **Library search finds more.** The search box looked at a game's title and folder name only. It now also matches each disc's volume label, kind, imaging date and redump.org name, the status shown on the badges (verified, files verified, errors, repaired) and closed / in progress. Every word you type must match, so "2026-12 errors" lists the discs saved with errors this month and "mw3" finds MechWarrior 3 by its disc label. When nothing matches, the Library says so instead of "Nothing archived yet".
+- **Written CD-Rs read faster.** On a CD-R written in packets (Forsaken disc 1) the link blocks between packets can never be read, and every failed try costs the drive about 11 seconds. The first pass already tried such a sector 2 times; the second pass now tries it once more instead of 2 more times. A sector that only reads late is still recovered.
+
+### Tested
+- Tests: a link block on a packet track gets 3 tries in all (2 + 1), a pressed track keeps every try, and a sector that reads only in the second pass is still recovered. Checked in a real browser with three games: searches by title, label, status, date, several words, and a search with no match.
+
 ## [0.16.10] - 2026-12-22
 
 ### Fixed

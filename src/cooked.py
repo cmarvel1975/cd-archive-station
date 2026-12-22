@@ -26,6 +26,7 @@ DATA_CHUNK = 64          # sectors per cooked read (128 KB)
 AUDIO_CHUNK = 20         # sectors per RAW_READ (drivers cap the transfer size)
 TRIES = 6                # per-sector attempts on a failing chunk
 PACKET_TRIES = 2         # on a track recorded in packets (CD-R): its link blocks never read, ~11 s per try
+                         # (pass 1; later passes try such a track's failing sectors once)
 
 IOCTL_CDROM_READ_TOC = 0x00024000
 IOCTL_CDROM_RAW_READ = 0x0002403E
@@ -499,8 +500,9 @@ def _image(io, ddir, base, progress, passes, find_game, zlib, rawgen):
             say(f"Track {t['n']:02d} matches redump.org exactly: second pass not needed")
         if not proven:
             for p in range(1, passes):
+                # a link block that failed every try of pass 1 fails again: on a packet track one more try is enough
                 fixed, bad, differ = _again(reader, t["start"], count, unit, chunk, copy, bad, progress,
-                                            f"{tag}, pass {p + 1} of {passes}", tries=tries)
+                                            f"{tag}, pass {p + 1} of {passes}", tries=1 if tries != TRIES else tries)
                 read += 1
                 fixed_all += fixed
                 differ_all += differ
