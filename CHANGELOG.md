@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.6] - 2026-12-22
+
+### Improved
+- **Discs saved before 0.16.5 get the new status without reading them again.** A disc saved with standard reads that ended "Saved with errors" although no file or folder lies on an unreadable sector, its mount test passed and both read passes agree, is now marked **Files verified**, like a new read would be. The saved read result and the mount test line in the library row are enough; the disc is not needed. This happens at the end of the next disc job or library check, is written to SESSION_LOG.md, and the row's notes say it was rechecked. Discs with music are left as they are, because the proof of their music wasn't saved. On DigiDesktop this applies to Forsaken disc 1.
+
+### Tested
+- Tests: Forsaken disc 1 becomes Files verified once and only once; it stays when the mount test didn't pass, when a file is hit, when the disc has music, for deep reads and for discs already verified.
+
 ## [0.16.5] - 2026-12-22
 
 ### Improved
