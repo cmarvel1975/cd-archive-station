@@ -473,7 +473,7 @@ body:not(.lx) .lx-only{display:none!important}
     <section class="view" id="v-library">
       <div class="top"><div><h1>Library</h1><p id="libsum">Everything archived so far.</p></div>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class="btn" id="imp-pick">Add a downloaded game</button>
-        <input class="in" id="libq" placeholder="Search…" style="width:280px"></div></div>
+        <input class="in" id="libq" placeholder="Search title, disc label, status, date…" title="Every word must match: a title, folder or disc label, a status (verified, errors, repaired), a date (2026-12) or closed / in progress" aria-label="Search the library" style="width:300px"></div></div>
       <div class="card glass" id="imp" style="display:none;margin-bottom:18px"><h2>Add a downloaded game</h2>
         <p class="muted" id="imp-src" style="margin:4px 0 12px"></p>
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
@@ -1355,16 +1355,24 @@ function drawDash() {
     + tile('noart', 'No cover art', st.noart.length, st.noart.length ? 'click to list them' : 'all have art');
   box.querySelectorAll('button[data-f]').forEach(b => { if (b.dataset.f) b.onclick = () => { LIBFILTER = LIBFILTER === b.dataset.f ? '' : b.dataset.f; drawLib(); }; });
 }
+// what the Library search looks in: names, disc labels and kinds, dates, redump.org names and the status words shown
+function libText(p) {
+  const label = st => badge(st).replace(/<[^>]+>/g, '').replace(/[^\p{L}\p{N} ,-]/gu, ' ');
+  const parts = [p.title, p.package, p.state === 'COMPLETE' ? 'closed' : 'in progress', label(pkgStatus(p))];
+  for (const d of p.discs || []) parts.push(d.volume_label, d.disc_kind, d.imaging_date, d.redump, d.verification_status, label(d.verification_status));
+  return parts.filter(Boolean).join(' ').toLowerCase();
+}
 function drawLib() {
   const q = $('#libq').value.toLowerCase();
   drawDash();
   const st = libStats(LIB), pick = LIBFILTER ? new Set(st[LIBFILTER].map(p => p.package)) : null;
-  const items = LIB.filter(p => (!q || (p.title + ' ' + p.package).toLowerCase().includes(q)) && (!pick || pick.has(p.package)));
+  const words = q.split(/\s+/).filter(Boolean);
+  const items = LIB.filter(p => (!words.length || words.every(w => libText(p).includes(w))) && (!pick || pick.has(p.package)));
   $('#libsum').textContent = `${LIB.length} game${LIB.length === 1 ? '' : 's'} · ${LIB.reduce((a, p) => a + p.discs.length, 0)} disc images · ${fmtB(LIB.reduce((a, p) => a + p.size, 0))}`;
   $('#lib').innerHTML = items.length ? items.map((p, n) => `<div class="card glass pkg" data-p="${esc(p.package)}">${p.art ? `<img class="cover" alt="" src="${artUrl('games', p.package, p.art)}">` : `<div class="art" style="--a:${(n * 67) % 360}deg"></div>`}<div style="min-width:0">
       <h3>${esc(p.title)}</h3><div class="meta">${esc(p.package)} · ${p.discs.length} disc${p.discs.length === 1 ? '' : 's'}${p.size ? ' · ' + fmtB(p.size) : ''}</div>
       <div class="row">${badge(pkgStatus(p))}${p.state === 'COMPLETE' ? '<span class="badge b-ok">Closed</span>' : '<span class="badge b-info">In progress</span>'}</div><div class="copies" style="margin-top:8px">${copyChips(p.copies)}</div></div></div>`).join('')
-    : `<div class="empty">Nothing archived yet.</div>`;
+    : `<div class="empty">${LIB.length ? (q ? `No game matches “${esc(q)}”.` : 'No game in this list.') : 'Nothing archived yet.'}</div>`;
   document.querySelectorAll('.pkg').forEach(el => el.onclick = () => openPkg(el.dataset.p));
 }
 $('#libq').oninput = drawLib;
