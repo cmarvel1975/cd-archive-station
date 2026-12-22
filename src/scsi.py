@@ -277,9 +277,18 @@ class Drive:
             self.fd = None
             return
         if self.h:
-            _k32.CloseHandle(self.h)
-            _k32.VirtualFree(self.buf, 0, 0x8000)
-            self.h = None
+            h, buf, self.h = self.h, self.buf, None
+            if getattr(self, "hangs", 0):
+                # a command the driver never finished keeps the handle busy: closing it waits until the drive is
+                # unplugged (seen live, Blue Shift 21 Dec 2026: the read sat frozen after saving everything).
+                # Close it in the background so the read can finish and save its result.
+                def release():
+                    _k32.CloseHandle(h)
+                    _k32.VirtualFree(buf, 0, 0x8000)
+                threading.Thread(target=release, name="close-hung-drive", daemon=True).start()
+                return
+            _k32.CloseHandle(h)
+            _k32.VirtualFree(buf, 0, 0x8000)
 
     def __enter__(self):
         return self

@@ -75,5 +75,75 @@ class StopOnHangTests(unittest.TestCase):
         self.assertGreater(len(deepread.unproven_lbas(res)), 0)
 
 
+    def test_the_station_page_says_the_drive_stopped_answering(self):
+        bad = set(range(5000, 5010))
+        msgs = []
+        with tempfile.TemporaryDirectory() as d:
+            deepread.MAP_FILE = os.path.join(d, ".readmap.json")
+            deepread.LOG = os.path.join(d, "read_log.jsonl")
+            drive = HungDrive(20000, [("A.DAT", 24, 19000)], bad=bad, clock=Clock(), hang_from={5003})
+            orig = drive.read_cd
+            first_pass = [True]
+
+            def read_cd(lba, n, c2=True, audio=False):
+                if first_pass[0] and n > 1:
+                    return FakeDrive.read_cd(drive, lba, n, c2, audio)
+                return orig(lba, n, c2, audio)
+            drive.read_cd = read_cd
+            try:
+                with patch.object(deepread, "Drive", lambda letter: drive), patch.object(deepread, "time", drive.clock):
+                    deepread.image("E", d, "Test", progress=msgs.append, plan="deep", budget_min=30)
+            finally:
+                deepread.MAP_FILE = deepread.LOG = None
+        said = " ".join(m for m in msgs if "unplug" in m.lower())
+        self.assertIn("stopped answering", said)
+
+
+class FakeK32:
+    """CloseHandle on a drive whose last command never finished in the driver blocks until it is unplugged."""
+
+    def __init__(self):
+        self.unplugged = threading.Event()
+        self.closed = []
+
+    def CloseHandle(self, h):
+        self.unplugged.wait(5)
+        self.closed.append(h)
+        return 1
+
+    def VirtualFree(self, *a):
+        return 1
+
+
+class CloseAfterHangTests(unittest.TestCase):
+    def drive(self, hangs):
+        d = object.__new__(scsi.Drive)
+        d.fd, d.h, d.buf, d.hangs = None, 1234, 5678, hangs
+        return d
+
+    def test_closing_a_hung_drive_does_not_wait_for_it(self):
+        k = FakeK32()
+        d = self.drive(hangs=2)
+        with patch.object(scsi, "_k32", k):
+            t = time.time()
+            d.close()
+            self.assertLess(time.time() - t, 1)        # the read goes on to save its result
+            self.assertIsNone(d.h)
+            k.unplugged.set()                          # unplugging lets the handle close in the background
+            for _ in range(50):
+                if k.closed:
+                    break
+                time.sleep(0.05)
+        self.assertEqual(k.closed, [1234])
+
+    def test_a_healthy_drive_closes_at_once(self):
+        k = FakeK32()
+        k.unplugged.set()
+        d = self.drive(hangs=0)
+        with patch.object(scsi, "_k32", k):
+            d.close()
+        self.assertEqual(k.closed, [1234])
+
+
 if __name__ == "__main__":
     unittest.main()

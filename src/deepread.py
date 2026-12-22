@@ -1128,6 +1128,7 @@ class DataReader:
         try:
             return self._recover()
         except DriveHung as e:
+            self.hung = str(e)
             self.notes.append(f"{e}. Re-reading stopped; everything read so far is saved. Unplug the drive and "
                               "plug it back in before the next disc (use 'Read damaged parts again' later)")
             log("drive_hung", error=str(e))
@@ -1418,6 +1419,9 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
             if r.map.bad:
                 say(f"{len(r.map.bad)} sector(s) not proven after the first read; starting repair rounds")
                 r.recover()
+                if getattr(r, "hung", None):
+                    say("The drive stopped answering: second tries stopped, saving what was read. Unplug the drive "
+                        "and plug it back in before the next disc")
             out.flush()
             if cut:
                 out.truncate(data_count * RAW)
@@ -1651,6 +1655,9 @@ def refine(drive, ddir, base, res, progress=None, find_games=None, plan="deep", 
             log("refine", sectors=len(todo), plan=plan)
             r.sweep_turns(todo, time.time() + (budget_min * 60 if budget_min else 3600) / 2)
             r.recover()
+            if getattr(r, "hung", None):
+                say("The drive stopped answering: second tries stopped, saving what was read. Unplug the drive "
+                    "and plug it back in before the next disc")
             out.flush()
         got = [l for l in todo if 0 <= l < count and r.status[l] in (GOOD, RECOVERED)]
         still = [l for l in todo if l not in set(got)]
