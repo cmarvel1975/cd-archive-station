@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.16.12"
+APP_VERSION = "0.16.13"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -2179,6 +2179,10 @@ def drive_card(letter):
                     except Exception:              # noqa: BLE001  optional line on the card
                         pass
                     try:
+                        res["bus"] = d.bus()
+                    except Exception:              # noqa: BLE001  optional line on the card
+                        pass
+                    try:
                         import subq
                         res["caps"]["subq"] = subq.parse_q(d.read_q(0, 1)[0]) is not None
                     except Exception:              # noqa: BLE001  no disc, or no subchannel reads
@@ -2196,7 +2200,8 @@ def drive_card(letter):
         return {"ok": False, "message": "The drive is busy reading; the report card shows once it is free."}
     if is_virtual_inquiry(info["inq"]):
         return {"ok": False, "message": "This is a virtual drive (Windows' own image mounter), not a disc reader. Pick your real drive above."}
-    c = drivecard.card(info["inq"], info["caps"], _offsets())
+    c = drivecard.card(info["inq"], info["caps"], _offsets(), bus=info.get("bus"),
+                       usb_suspend=hostos.usb_suspend() if info.get("bus") == "usb" else None)
     c["ok"], c["loading_offsets"] = True, OFFSETS["loading"]
     return c
 
@@ -2925,6 +2930,23 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                    # noqa: BLE001
                 ok, msg = False, str(e)
             return self._send(200 if ok else 409, {"ok": ok, "message": msg} if not isinstance(msg, dict) else {"ok": ok, "result": msg})
+        if p == "/api/library_export":
+            import libreport
+            try:
+                res = libreport.export(library(), library_root(), time.strftime("%Y-%m-%d %H:%M"))
+            except OSError as e:
+                return self._send(409, {"ok": False, "message": f"Could not write the list into the library folder: {e}"})
+            try:
+                hostos.open_path(os.path.join(library_root(), res["html"]))
+            except OSError:
+                pass                                 # the files are written; opening them is a convenience
+            return self._send(200, {"ok": True, **res})
+        if p == "/api/drive_fix":
+            if d.get("fix") != "usb_suspend":
+                return self._send(400, {"ok": False, "message": "unknown fix"})
+            ok, msg = hostos.set_usb_suspend(False)
+            applog_ui(f"drive fix usb_suspend: {msg}")
+            return self._send(200 if ok else 409, {"ok": ok, "message": msg})
         if p == "/api/delete_game":
             pkg = str(d.get("package", ""))
             if game_busy(pkg) or movie_busy():

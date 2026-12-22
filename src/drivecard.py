@@ -118,8 +118,10 @@ def load_offsets(state_dir, fetch=None, now=None):
     return table
 
 
-def card(inq, caps, offsets=None, raw_ok=True):
-    """The report card for one drive: {tier, headline, lines: [(ok|warn|info, text)], offset}."""
+def card(inq, caps, offsets=None, raw_ok=True, bus=None, usb_suspend=None):
+    """The report card for one drive: {tier, headline, lines: [(ok|warn|info, text)], offset}, plus fix="usb_suspend"
+    when Windows may cut a USB drive's power between commands (bus: how the drive is connected; usb_suspend: the
+    power plan's {"ac", "dc"} setting)."""
     vendor, product, fw = inq.get("vendor", ""), inq.get("product", ""), inq.get("firmware", "")
     tier, want_fw, fw_ok = redump_status(vendor, product, fw)
     lines = []
@@ -167,8 +169,20 @@ def card(inq, caps, offsets=None, raw_ok=True):
                       + (f", {off[2]}% agree" if off[2] is not None else "") + "); music tracks are corrected by it"))
     elif offsets:
         lines.append(("info", "Not in AccurateRip's offset list: music tracks are matched to redump.info's offset instead"))
+    fix = None
+    if bus == "usb" and usb_suspend is not None:
+        if usb_suspend.get("ac") or usb_suspend.get("dc"):
+            fix = "usb_suspend"
+            lines.append(("warn", "USB selective suspend is on (Windows power plan): Windows may cut this USB drive's "
+                          "power when it looks idle, and the drive then has to spin up again between commands. Long "
+                          "reads of damaged discs are where USB drives stop answering, so turning it off is safer"))
+        else:
+            lines.append(("ok", "USB selective suspend: off (Windows keeps the USB drive powered during long reads)"))
     if tier in ("exact", "limited"):
         lines.append(("info", "Copy-protected discs (SafeDisc) read fine, but proving their protection signature needs a "
                       "drive that reads data as audio (most Plextor drives, the ASUS BW-16D1HT)"))
-    return {"tier": tier, "headline": head, "lines": lines, "offset": off[0] if off else None,
-            "drive": f"{vendor} {product}".strip(), "firmware": fw}
+    out = {"tier": tier, "headline": head, "lines": lines, "offset": off[0] if off else None,
+           "drive": f"{vendor} {product}".strip(), "firmware": fw}
+    if fix:
+        out["fix"] = fix
+    return out
