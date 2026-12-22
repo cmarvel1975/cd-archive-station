@@ -39,7 +39,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.16.5"
+APP_VERSION = "0.16.6"
 
 
 def library_root(c):
@@ -1229,6 +1229,11 @@ def cmd_health(a):
         if repaired:
             res = fixity.check(roots, progress=lambda m: stage("library", m), quick=a.quick)
     res = fixity.save(LIB, res)
+    try:
+        for x in recheck_standard_reads():
+            stage("library", f"Status rechecked: {x}")
+    except Exception as e:                       # noqa: BLE001  the health check result still counts
+        applog(f"recheck of standard reads failed: {e!r}", "WARN")
     c = res["counts"]
     txt = (f"{res['checked']} disc folder(s) checked: " + ("every file unchanged" if not res["damaged"] else
            f"{res['damaged']} damaged ({c['changed']} changed, {c['size']} different size, {c['missing']} missing): see LIBRARY_HEALTH.md"))
@@ -2522,6 +2527,54 @@ def append_inventory(row):
         os.replace(tmp, INV)
 
 
+def recheck_standard_reads():
+    """Give discs saved by standard reads before 0.16.5 the status 0.16.5 gives (Files verified when no file
+    or folder is hit, the mount test passed and both passes agree), from their saved result and the mount test
+    line in their library row: no disc needed. Discs with music are left alone (their proof isn't saved).
+    Returns ["<package> disc <n>: <status>", ...] for the discs it changed."""
+    changed = []
+    with hostos.file_lock(INV):
+        rs = rows()
+        for r in rs:
+            if r.get("verification_status") != "COMPLETED_WITH_ERRORS":
+                continue
+            try:
+                d = os.path.join(ROOT, r["software_package"], f"Disc_{int(r['disc_number']):02d}")
+            except (TypeError, ValueError):
+                continue
+            path = os.path.join(d, "standard_read.json")
+            if os.path.exists(os.path.join(d, "read_result.json")) or not os.path.exists(path):
+                continue
+            try:
+                with open(path, encoding="utf-8") as f:
+                    sr = json.load(f)
+            except (OSError, ValueError):
+                continue
+            mt_ok = "mount test passed:" in (r.get("notes") or "")
+            st = standard_status(sr, sr.get("impact"), mt_ok, False, music_ok=False)
+            if st == r["verification_status"]:
+                continue
+            r["verification_status"] = st
+            r["notes"] = "; ".join(x for x in (r.get("notes"), f"status rechecked by {APP_VERSION}: no file or folder "
+                                               "is on an unreadable sector") if x)
+            sr["status"] = st
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(sr, f, indent=1, default=str)
+            os.replace(tmp, path)
+            changed.append(f"{r['software_package']} disc {r['disc_number']}: {st}")
+        if changed:
+            tmp = f"{INV}.{os.getpid()}.tmp"
+            with open(tmp, "w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, FIELDS, extrasaction="ignore")
+                w.writeheader()
+                w.writerows(rs)
+            os.replace(tmp, INV)
+    for c in changed:
+        log_session(f"RECHECK {c} (saved standard read, no disc needed)")
+    return changed
+
+
 def rows():
     if not os.path.exists(INV):
         return []
@@ -2775,6 +2828,10 @@ def rescan_list():
 
 
 def cmd_report(a):
+    try:
+        recheck_standard_reads()
+    except Exception as e:                       # noqa: BLE001  the report must still be written
+        applog(f"recheck of standard reads failed: {e!r}", "WARN")
     rs = rows()
     du = shutil.disk_usage("C:\\" if hostos.WINDOWS else (LIB if os.path.isdir(LIB) else os.path.expanduser("~")))
     total = sum(int(r["image_size_bytes"] or 0) for r in rs)
