@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.16.13] - 2026-12-22
+
+### Added
+- **Library: Export list.** A new "Export list" button next to "Add a downloaded game" writes two files into the library folder and opens the first: LIBRARY_REPORT.html, a printable page with one table per game (each disc's status, label, kind, date, size, unreadable sectors, redump.org name, repaired copy and SHA-256), and LIBRARY_LIST.csv, one row per disc for a spreadsheet. A game with no disc saved yet is listed too. The summary at the top counts games, discs, total size, discs that need attention and sets with missing discs. Cells that start with = + - or @ get a leading apostrophe so a spreadsheet never runs them as formulas. Both files are written to a temporary name first and then swapped in, so a half-written list never replaces a good one.
+- **Drive report card: USB selective suspend.** On Windows, a drive on USB can be powered down by Windows between reads ("USB selective suspend"), which can stall a long read or make the drive vanish mid-read. The drive card now shows how the drive is connected (USB, SATA and so on). For a USB drive it says whether USB selective suspend is on, and if it is, offers one button, "Turn off USB selective suspend", which turns it off in the current power plan (plugged in and on battery). Nothing changes until you press it.
+
+### Tested
+- Tests: 8 for the export (rows per disc, a game with no disc, plain status words, the formula guard, HTML escaping and counts, the endpoint writes and opens the report, the token check) and 12 for USB suspend (reading powercfg's output, the exact commands, a refusal, the bus type from the Windows storage descriptor and from Linux sysfs, the card lines, the endpoint). Checked in a real browser: the Export list button does not touch its neighbours at 1280, 900 and 700 px wide; the drive card shows the warning and button, and after a click shows "off". On the real Windows PC: the GT50N drive reports bus "usb", USB selective suspend is on there, and powercfg accepts the change without admin rights (tested by writing back the current value, so nothing changed).
+
 ## [0.16.11] - 2026-12-22
 
 ### Changed
