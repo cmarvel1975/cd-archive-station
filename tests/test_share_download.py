@@ -255,6 +255,17 @@ class DownloadManagerServingTests(ShareDownloadTests):
 class OwnerProgressTests(ShareDownloadTests):
     """The owner sees how far each guest download has got, and that a download is being prepared."""
 
+    def sent_when(self, rid, want, wait=5.0):
+        """The owner's row once it shows `want` bytes sent (or after `wait` s). The server records a range after
+        its last byte is written, so the guest can have read everything a moment before the count moves."""
+        import time
+        end = time.time() + wait
+        while True:
+            r = next(x for x in self.S.owner_view()["requests"] if x["id"] == rid)
+            if r.get("sent_bytes") == want or time.time() > end:
+                return r
+            time.sleep(0.02)
+
     def test_owner_sees_the_share_of_the_zip_that_went_out(self):
         rid = self.ask_and_approve()
         self.approve(rid)
@@ -264,12 +275,12 @@ class OwnerProgressTests(ShareDownloadTests):
         for rng in (f"bytes=0-{half - 1}", f"bytes=0-99"):             # the same bytes twice count once
             c.request("GET", f"/dl/{rid}", headers={"Host": "127.0.0.1", "Cookie": self.cookie, "Range": rng})
             c.getresponse().read()
-        r = next(x for x in self.S.owner_view()["requests"] if x["id"] == rid)
+        r = self.sent_when(rid, half)
         self.assertEqual(r["sent_bytes"], half)
         self.assertEqual(r["total_bytes"], total)
         c.request("GET", f"/dl/{rid}", headers={"Host": "127.0.0.1", "Cookie": self.cookie, "Range": f"bytes={half}-"})
         c.getresponse().read()
-        r = next(x for x in self.S.owner_view()["requests"] if x["id"] == rid)
+        r = self.sent_when(rid, total)
         self.assertEqual(r["sent_bytes"], total)
         self.assertNotIn("sent", r)                                     # raw byte ranges stay internal
 

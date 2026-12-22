@@ -32,7 +32,7 @@ SEARCH = 5 * FRAME - 1           # read offsets tried when looking for the offse
 M32 = 0xFFFFFFFF
 AR_URL = "https://www.accuraterip.com/accuraterip/{a:x}/{b:x}/{c:x}/dBAR-{n:03d}-{id1:08x}-{id2:08x}-{cddb:08x}.bin"
 CTDB_URLS = ("https://db.cuetools.net/lookup2.php", "http://db.cuetools.net/lookup2.php")
-CTDB_STRIDE = 10 * FRAME * 2     # CTDB's default stride, in 16-bit words
+CTDB_STRIDE = 10 * FRAME         # CTDB's default stride, in samples (its answers say stride="5880")
 
 
 # ---------------------------------------------------------------------------------------------- disc identity
@@ -140,6 +140,15 @@ def parse_ctdb(xml, ntracks):
     return crcs, strides or {CTDB_STRIDE}
 
 
+def ctdb_other_edition(xml, toc):
+    """True when CTDB's (fuzzy) answer lists only other editions of the disc: every entry carries a TOC and none is
+    this disc's. Such an entry has the same music track lengths at other positions (often a bigger data track), so
+    its CRCs can prove the music when they match, but a mismatch says nothing about this read."""
+    ours = ctdb_toc(toc)
+    tocs = [dict(re.findall(r'(\w+)="([^"]*)"', m.group(1))).get("toc") for m in re.finditer(r"<entry\b([^>]*)>", xml)]
+    return bool(tocs) and all(t and t.strip() != ours for t in tocs)
+
+
 # ---------------------------------------------------------------------------------------------- checksums
 def _samples(b):
     a = array.array("I")
@@ -172,12 +181,46 @@ def frame450(samples):
     return sum(map(operator.mul, range(1, FRAME + 1), seg)) & M32
 
 
+def ctdb_trim(stride, total):
+    """(samples CTDB leaves out at the start of the first music track, samples it leaves out at the end of the last)
+    for a disc of `total` music samples: one stride at the start, one stride plus total % stride at the end
+    (CUETools: stride/2 and laststride/2 with strides counted in 16-bit words). Measured on Malkari (USA)."""
+    return stride, stride + total % stride
+
+
 def ctdb_crc(data, first, last, prefix, suffix):
     """CTDB's track CRC: a normal CRC32 of the track's bytes, without `prefix` samples at the start of the
     first track and `suffix` samples at the end of the last track."""
     a = prefix * 4 if first else 0
     b = len(data) - suffix * 4 if last else len(data)
     return zlib.crc32(memoryview(data)[a:max(a, b)]) & M32
+
+
+def rolling_crc32(buf, W):
+    """zlib.crc32 of every W-byte window of `buf` that starts on a sample (every 4 bytes), in order. One full CRC,
+    then each next window costs 4 one-byte updates: the byte that leaves is taken out with a table of its CRC
+    followed by W zero bytes (CRC32 is affine in its input, and leading zeros don't change the raw CRC)."""
+    zeros = bytes(W)
+    kw = zlib.crc32(zeros)
+    kw1 = zlib.crc32(zeros, zlib.crc32(b"\0"))
+    bit = [zlib.crc32(zeros, zlib.crc32(bytes([1 << j]))) ^ kw1 for j in range(8)]
+    out_tab = []
+    for b in range(256):
+        v = kw1 ^ kw
+        for j in range(8):
+            if b >> j & 1:
+                v ^= bit[j]
+        out_tab.append(v)
+    c = zlib.crc32(memoryview(buf)[0:W])
+    last = len(buf) - W
+    o = 0
+    while True:
+        if o % 4 == 0:
+            yield c
+        if o >= last:
+            return
+        c = zlib.crc32(buf[o + W:o + W + 1], c) ^ out_tab[buf[o]]
+        o += 1
 
 
 # ---------------------------------------------------------------------------------------------- saved tracks
@@ -266,6 +309,35 @@ def find_offset(area, tracks, f450, lim=SEARCH):
     return max(votes, key=lambda s: (votes[s], -abs(s)))
 
 
+def find_offset_ctdb(area, tracks, ctdb, lim=SEARCH, most=3):
+    """The offset (samples) at which the most of up to `most` music tracks match a CTDB track CRC, closest to 0 on
+    a tie; None when none does. For discs AccurateRip doesn't know: CTDB keeps its entries at AccurateRip's
+    alignment, so this finds the drive's read offset (or how far a redump.org-aligned image sits from it)."""
+    ct_crc, strides = ctdb
+    total = sum(e - s for _, s, e in tracks) * FRAME
+    order = sorted(range(len(tracks)), key=lambda k: (k in (0, len(tracks) - 1), tracks[k][2] - tracks[k][1]))
+    votes = {}
+    for k in order[:most]:
+        want = ct_crc[k] if k < len(ct_crc) else {}
+        if not want:
+            continue
+        _, s, e = tracks[k]
+        for st in strides:
+            pre, suf = ctdb_trim(st, total)
+            a = pre if k == 0 else 0
+            b = suf if k == len(tracks) - 1 else 0
+            count = (e - s) * FRAME - a - b
+            if count <= 0:
+                continue
+            buf = area.read(s * FRAME + a - lim, count + 2 * lim)
+            for j, c in enumerate(rolling_crc32(buf, count * 4)):
+                if c in want:
+                    votes[j - lim] = votes.get(j - lim, 0) + 1
+    if not votes:
+        return None
+    return max(votes, key=lambda x: (votes[x], -abs(x)))
+
+
 def verify(toc, area, shift, ar=None, ctdb=None, progress=None):
     """Check every music track at `shift` against the AccurateRip and CTDB answers.
     Returns [{n, ar_v1, ar_v2, ctdb, accuraterip: confidence|0|None, ctdb_match: confidence|0|None}] where None means
@@ -288,8 +360,7 @@ def verify(toc, area, shift, ar=None, ctdb=None, progress=None):
         if ct_crc is not None:
             best = 0
             for st in strides:
-                suffix = st // 2 + (total * 2 % st) // 2
-                c = ctdb_crc(data, first, last, st // 2, suffix)
+                c = ctdb_crc(data, first, last, *ctdb_trim(st, total))
                 row["ctdb"] = f"{c:08x}"
                 best = max(best, ct_crc[k].get(c, 0) if k < len(ct_crc) else 0)
             row["ctdb_match"] = best
@@ -348,13 +419,20 @@ def check(toc, parts, fetch, drive_offset=None, align=False, progress=None):
     except Exception as e:                                          # noqa: BLE001  404 = disc not in AccurateRip
         res["accuraterip"] = "not in the database" if "404" in str(e) else f"could not ask ({str(e)[:80]})"
     say("Looking the music tracks up in the CUETools database")
+    other = False
     for i in range(len(CTDB_URLS)):
         try:
-            got = parse_ctdb(fetch(ctdb_url(toc, i)).decode("utf-8", "replace"), n)
+            xml = fetch(ctdb_url(toc, i)).decode("utf-8", "replace")
+            got = parse_ctdb(xml, n)
             ctdb = got if any(got[0]) else None
-            res["ctdb"] = "found" if ctdb else "not in the database"
+            other = bool(ctdb) and ctdb_other_edition(xml, toc)
+            res["ctdb"] = ("only another edition of this disc is listed" if other else
+                           "found" if ctdb else "not in the database")
             break
-        except Exception as e:                                      # noqa: BLE001
+        except Exception as e:                                      # noqa: BLE001  404 = disc not in CTDB
+            if "404" in str(e):
+                res["ctdb"] = "not in the database"
+                break
             res["ctdb"] = f"could not ask ({str(e)[:80]})"
     area = AudioArea(parts)
     shift = 0
@@ -363,6 +441,11 @@ def check(toc, parts, fetch, drive_offset=None, align=False, progress=None):
         found = find_offset(area, tracks, ar[1])
         if found is not None:
             shift, res["offset_source"] = found, "AccurateRip"
+    if res["offset_source"] is None and ctdb:
+        say("Finding the read offset from the CUETools database")
+        found = find_offset_ctdb(area, tracks, ctdb)
+        if found is not None:
+            shift, res["offset_source"] = found, "CTDB"
     if res["offset_source"] is None and align and drive_offset:
         shift, res["offset_source"] = drive_offset, "drive"
     if align and shift:
@@ -375,16 +458,22 @@ def check(toc, parts, fetch, drive_offset=None, align=False, progress=None):
         check_shift = shift
     res["shift"] = shift
     res["tracks"] = verify(toc, area, check_shift, ar, ctdb, say)
+    if other:                                    # another edition's CRCs: a match proves the track, a miss is unknown
+        for t in res["tracks"]:
+            if not t["ctdb_match"]:
+                t["ctdb_match"] = None
     ok = [t for t in res["tracks"] if (t["accuraterip"] or 0) > 0 or (t["ctdb_match"] or 0) > 0]
     res["matched"] = len(ok)
     res["all_matched"] = len(ok) == n
-    if ar is None and ctdb is None:
-        res["summary"] = "music tracks: not in AccurateRip or CTDB (nothing to compare with)"
+    if ar is None and (ctdb is None or other and not ok):
+        res["summary"] = ("music tracks: not in AccurateRip; CTDB lists only another edition of this disc (other track "
+                          "positions), so there is nothing to compare with" if other else
+                          "music tracks: not in AccurateRip or CTDB (nothing to compare with)")
     else:
         res["summary"] = (f"music tracks: {len(ok)}/{n} match AccurateRip/CTDB"
                           + (f" (read offset {shift:+d} samples from {res['offset_source']})" if shift else ""))
         if not align and shift:
-            res["summary"] += "; the saved files are not offset-corrected"
+            res["summary"] += f"; the saved files are kept as they are, {shift:+d} samples from that alignment"
     return res
 
 
