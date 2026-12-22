@@ -902,6 +902,46 @@ def delete_copies(pkg, disc, copy):
     return gone
 
 
+GAME_SIDE = ("play", "patches", "music", os.path.join("artwork", "games"))   # a game's folders outside the copies
+
+
+def delete_game(pkg):
+    """Delete a whole game, whether it has discs or not: every copy of every disc, its installed copy,
+    patches, FLAC music, cover and INVENTORY.csv rows. A disc set waiting for this game ends. Returns the
+    places that held something."""
+    if not pkg or pkg in (".", "..") or pkg.startswith(".") or any(ch in pkg for ch in "\\/:"):
+        raise ValueError("bad game name")
+    lib = library_root()
+    gone = []
+    for c in COPIES:
+        target = os.path.join(copy_root(c), pkg)
+        if os.path.isdir(target) and inside_roots(target):
+            shutil.rmtree(target)
+            gone.append(c)
+    for side in GAME_SIDE:
+        target = os.path.join(lib, side, pkg)
+        if os.path.isdir(target) and inside_roots(target):
+            shutil.rmtree(target)
+            gone.append(side.replace(os.sep, "/"))
+    inv = os.path.join(lib, "INVENTORY.csv")
+    if os.path.exists(inv):
+        with hostos.file_lock(inv):
+            _drop_rows(inv, pkg, "")
+    c = cfg()
+    if (c.get("game_set") or {}).get("package", "").lower() == pkg.lower():
+        c["game_set"] = None
+        save_cfg(c)
+    return gone
+
+
+def game_busy(pkg):
+    """Is a running task working on this game, or on the whole library (a task that names no game)?"""
+    if not JOB.running():
+        return False
+    other = str(((JOB.info or {}).get("meta") or {}).get("package") or "")
+    return not other or norm_name(other).lower() == pkg.lower()
+
+
 def _drop_rows(inv, pkg, disc):
     """Drop the INVENTORY.csv rows of a deleted game or disc (caller holds the inventory lock)."""
     try:
@@ -2881,6 +2921,17 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:                    # noqa: BLE001
                 ok, msg = False, str(e)
             return self._send(200 if ok else 409, {"ok": ok, "message": msg} if not isinstance(msg, dict) else {"ok": ok, "result": msg})
+        if p == "/api/delete_game":
+            pkg = str(d.get("package", ""))
+            if game_busy(pkg) or movie_busy():
+                return self._send(409, {"ok": False, "message": "A task is working on this game. Delete it when that task has finished."})
+            try:
+                gone = delete_game(pkg)
+            except ValueError:
+                return self._send(400, {"ok": False, "message": "bad request"})
+            except OSError as e:
+                return self._send(409, {"ok": False, "message": f"Could not delete everything: {e}. Close any window or program using the game's files and try again."})
+            return self._send(200, {"ok": True, "deleted": gone})
         if p == "/api/delete":
             if JOB.running():
                 return self._send(409, {"ok": False, "message": "Wait until the current task finishes."})

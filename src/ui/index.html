@@ -1417,6 +1417,7 @@ async function openPkg(name) {
   DR = {name, p, infos};
   $('#drawer').innerHTML = `<div style="display:flex;align-items:center;gap:12px"><h2 style="font-size:24px">${esc(p.title)}</h2>
       <button class="iconbtn" style="margin-left:auto" onclick="toggleForm('dr-ren')" title="Rename this game" aria-label="Rename this game"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button>
+      <button class="iconbtn" id="dr-del" title="Delete this game" aria-label="Delete this game"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
       <button class="iconbtn" onclick="closeDrawer()" title="Close" aria-label="Close">✕</button></div>
     <div class="muted" style="margin:4px 0 6px">${esc(p.package)}</div>
     <div class="subform" id="dr-ren">
@@ -1436,8 +1437,14 @@ async function openPkg(name) {
   if ($('#dr-close')) $('#dr-close').onclick = async () => {
     try { await api('/api/run', {action:'finish', package:name, title:p.title, expected:String(p.expected || '')}); toast('Closing ' + p.title); setTimeout(async () => { await loadLibrary(); openPkg(name); }, 2500); } catch (e) { toast(e.message); }
   };
+  $('#dr-del').onclick = () => delGame(name, p.title, discs.length);
   artPanel($('#dr-art'), 'games', name, p.title, p.art);
   patchPanel(name, discs[0] || '1');
+}
+async function delGame(pkg, title, n) {
+  const what = n ? `${title} and its ${n} disc${n === 1 ? '' : 's'} (every copy, the installed game, patches, music and cover)` : title;
+  if (!confirm(`Delete ${what}? This can't be undone.`)) return;
+  try { await api('/api/delete_game', {package:pkg}); toast('Deleted ' + title); closeDrawer(); loadLibrary(); } catch (e) { toast(e.message); }
 }
 let PATCH_TIMER = null;
 async function patchOp(body) { return (await api('/api/patches', body)).result; }
