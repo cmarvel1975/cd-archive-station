@@ -10,6 +10,7 @@ import ctypes
 import threading
 import ctypes.wintypes as wt
 import os
+import re
 import struct
 import time
 
@@ -17,6 +18,26 @@ RAW = 2352
 C2_LEN = 294
 IOCTL_SCSI_PASS_THROUGH_DIRECT = 0x4D014
 IOCTL_DISK_GET_LENGTH_INFO = 0x7405C
+IOCTL_STORAGE_QUERY_PROPERTY = 0x2D1400
+BUS_TYPES = {1: "scsi", 2: "atapi", 3: "ata", 7: "usb", 10: "sas", 11: "sata", 17: "nvme"}
+
+
+def bus_from_descriptor(b):
+    """STORAGE_DEVICE_DESCRIPTOR (IOCTL_STORAGE_QUERY_PROPERTY, StorageDeviceProperty) -> 'usb', 'sata', ... or None.
+    BusType is the DWORD at byte 28."""
+    if len(b) < 32:
+        return None
+    return BUS_TYPES.get(struct.unpack_from("<I", b, 28)[0])
+
+
+def bus_from_sysfs(path):
+    """The resolved /sys/block/srN/device path -> 'usb', 'sata' (libata) or None."""
+    parts = path.split("/")
+    if any(p.startswith("usb") for p in parts):
+        return "usb"
+    if any(re.fullmatch(r"ata\d+", p) for p in parts):
+        return "sata"
+    return None
 
 SENSE_TEXT = {
     (0x02, 0x04): "drive not ready (spinning up)",
@@ -558,6 +579,20 @@ class Drive:
             return True
         except ScsiError:
             return False
+
+    def bus(self):
+        """How the drive is connected: 'usb', 'sata', 'atapi', ... or None when the system won't say."""
+        if self.fd is not None:
+            try:
+                return bus_from_sysfs(os.path.realpath(f"/sys/block/{os.path.basename(self.letter)}/device"))
+            except OSError:
+                return None
+        q = ctypes.create_string_buffer(struct.pack("<II", 0, 0) + bytes(4))   # StorageDeviceProperty, standard query
+        out = ctypes.create_string_buffer(1024)
+        got = wt.DWORD()
+        if _k32.DeviceIoControl(self.h, IOCTL_STORAGE_QUERY_PROPERTY, q, 12, out, 1024, ctypes.byref(got), None):
+            return bus_from_descriptor(out.raw[:got.value])
+        return None
 
     def length_windows(self):
         if self.fd is not None:

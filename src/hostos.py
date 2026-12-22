@@ -430,6 +430,49 @@ def open_path(path):
                          start_new_session=True)
 
 
+USB_SUB = "2a737441-1930-4402-8d77-b2bebba308a3"          # power plan subgroup "USB settings"
+USB_SUSPEND = "48e6b7a6-50f5-4782-a5d4-53bb8f07e226"      # "USB selective suspend setting" (0 off, 1 on)
+
+
+def parse_usb_suspend(text):
+    """powercfg /q output -> {"ac": on?, "dc": on?}, or None when the setting isn't in it."""
+    got = dict(re.findall(r"Current (AC|DC) Power Setting Index:\s*0x([0-9a-fA-F]+)", text or ""))
+    if set(got) != {"AC", "DC"}:
+        return None
+    return {"ac": int(got["AC"], 16) != 0, "dc": int(got["DC"], 16) != 0}
+
+
+def usb_suspend(run=subprocess.run, windows=WINDOWS):
+    """Windows' USB selective suspend in the current power plan, {"ac", "dc"}; None elsewhere or when unknown."""
+    if not windows:
+        return None
+    try:
+        r = run(["powercfg", "/q", "SCHEME_CURRENT", USB_SUB, USB_SUSPEND], capture_output=True, text=True,
+                timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return parse_usb_suspend(r.stdout) if r.returncode == 0 else None
+
+
+def set_usb_suspend(on, run=subprocess.run, windows=WINDOWS):
+    """Turn USB selective suspend on or off in the current power plan (plugged in and on battery).
+    Returns (ok, message). Windows lets the signed-in user change their own power plan."""
+    if not windows:
+        return False, "USB selective suspend is a Windows setting"
+    v = "1" if on else "0"
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    for cmd in (["powercfg", "/setacvalueindex", "SCHEME_CURRENT", USB_SUB, USB_SUSPEND, v],
+                ["powercfg", "/setdcvalueindex", "SCHEME_CURRENT", USB_SUB, USB_SUSPEND, v],
+                ["powercfg", "/setactive", "SCHEME_CURRENT"]):
+        try:
+            r = run(cmd, capture_output=True, text=True, timeout=15, creationflags=flags)
+        except (OSError, subprocess.SubprocessError) as e:
+            return False, f"Windows refused the change: {e}"
+        if r.returncode != 0:
+            return False, "Windows refused the change: " + ((r.stderr or r.stdout or "").strip() or f"exit code {r.returncode}")
+    return True, "USB selective suspend is " + ("on" if on else "off") + " in the current power plan"
+
+
 def notify(title, text):
     """Desktop notice (notify-send, part of every GNOME/KDE desktop)."""
     exe = shutil.which("notify-send")
