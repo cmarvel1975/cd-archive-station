@@ -25,6 +25,7 @@ RAW = 2352
 DATA_CHUNK = 64          # sectors per cooked read (128 KB)
 AUDIO_CHUNK = 20         # sectors per RAW_READ (drivers cap the transfer size)
 TRIES = 6                # per-sector attempts on a failing chunk
+PACKET_TRIES = 2         # on a track recorded in packets (CD-R): its link blocks never read, ~11 s per try
 
 IOCTL_CDROM_READ_TOC = 0x00024000
 IOCTL_CDROM_RAW_READ = 0x0002403E
@@ -121,7 +122,7 @@ def _write_map(label, start, count, done, bad, t0, unit):
         pass
 
 
-def _pass(reader, start, count, unit, chunk, out_path, progress, label, sink=None):
+def _pass(reader, start, count, unit, chunk, out_path, progress, label, sink=None, tries=None):
     """Read count sectors from start into out_path (None = hash only). Returns (sha256, bad_lbas).
     sink(first_lba, data, bad_lbas_of_this_chunk) sees every chunk as it is read."""
     h = hashlib.sha256()
@@ -136,7 +137,7 @@ def _pass(reader, start, count, unit, chunk, out_path, progress, label, sink=Non
             except OSError:
                 parts = []
                 for k in range(n):
-                    for _ in range(TRIES):
+                    for _ in range(tries or TRIES):
                         try:
                             parts.append(reader(start + done + k, 1))
                             break
@@ -173,7 +174,7 @@ def iso_length(f, track_len):
     return n if 0 < n <= track_len else track_len
 
 
-def _again(reader, start, count, unit, chunk, path, bad_before, progress, label, file_start=None):
+def _again(reader, start, count, unit, chunk, path, bad_before, progress, label, file_start=None, tries=None):
     """Read the range again and compare it with the copy in path, sector by sector.
     * a sector unreadable before that reads now is written into the copy (it was zero-filled)
     * a sector read both times but with different bytes is reported (the drive gave two answers)
@@ -199,7 +200,7 @@ def _again(reader, start, count, unit, chunk, path, bad_before, progress, label,
                     fixed.append(lba)
                 elif old[i * unit:(i + 1) * unit] != new:
                     differ.append(lba)
-        _pass(reader, start, count, unit, chunk, None, progress, label, sink=sink)
+        _pass(reader, start, count, unit, chunk, None, progress, label, sink=sink, tries=tries)
     return fixed, sorted(before & now_bad), differ
 
 
@@ -445,6 +446,12 @@ def _image(io, ddir, base, progress, passes, find_game, zlib, rawgen):
         gap_bad.extend(g)
         return [b for b in bad if b >= t["start"] + t["pregap"]]
 
+    ctrl_by_n = {x["n"]: int(x.get("ctrl") or 0) for x in tr_list}
+
+    def packet(n):
+        """Data track recorded incrementally (control 0101): a CD-R written in packets."""
+        return (ctrl_by_n.get(n, 0) & 0b0101) == 0b0101
+
     # 1. data tracks
     user = {}       # track index -> file of 2048-byte user data (for the ISO)
     modes = {}
@@ -465,7 +472,12 @@ def _image(io, ddir, base, progress, passes, find_game, zlib, rawgen):
             tag += " (Mode 2)"
         else:
             reader, unit, chunk, copy = io.cooked, SECTOR, DATA_CHUNK, tmp
-        _, bad1 = _pass(reader, t["start"], count, unit, chunk, copy, progress, f"{tag}, pass 1 of {passes}")
+        tries = PACKET_TRIES if packet(t["n"]) else TRIES
+        if tries != TRIES:
+            say(f"Track {t['n']:02d} was written in packets (a CD-R): the gaps between packets can't be read, so a "
+                f"failing sector is tried {tries} times, not {TRIES}")
+        _, bad1 = _pass(reader, t["start"], count, unit, chunk, copy, progress, f"{tag}, pass 1 of {passes}",
+                        tries=tries)
 
         def finish_copy():
             if mode == 2:
@@ -488,7 +500,7 @@ def _image(io, ddir, base, progress, passes, find_game, zlib, rawgen):
         if not proven:
             for p in range(1, passes):
                 fixed, bad, differ = _again(reader, t["start"], count, unit, chunk, copy, bad, progress,
-                                            f"{tag}, pass {p + 1} of {passes}")
+                                            f"{tag}, pass {p + 1} of {passes}", tries=tries)
                 read += 1
                 fixed_all += fixed
                 differ_all += differ
