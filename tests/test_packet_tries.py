@@ -52,7 +52,8 @@ class PacketTriesTests(unittest.TestCase):
         return io.tries[300]
 
     def test_incremental_track_tries_fewer_times(self):
-        self.assertEqual(self.tries_on_link(5), 2 * cooked.PACKET_TRIES)        # two passes
+        # pass 1 tries PACKET_TRIES times; pass 2 tries a sector pass 1 could not read once more, not again in full
+        self.assertEqual(self.tries_on_link(5), cooked.PACKET_TRIES + 1)
 
     def test_pressed_track_keeps_every_try(self):
         self.assertEqual(self.tries_on_link(4), 2 * cooked.TRIES)
