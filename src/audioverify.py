@@ -32,7 +32,7 @@ SEARCH = 5 * FRAME - 1           # read offsets tried when looking for the offse
 M32 = 0xFFFFFFFF
 AR_URL = "https://www.accuraterip.com/accuraterip/{a:x}/{b:x}/{c:x}/dBAR-{n:03d}-{id1:08x}-{id2:08x}-{cddb:08x}.bin"
 CTDB_URLS = ("https://db.cuetools.net/lookup2.php", "http://db.cuetools.net/lookup2.php")
-CTDB_STRIDE = 10 * FRAME * 2     # CTDB's default stride, in 16-bit words
+CTDB_STRIDE = 10 * FRAME         # CTDB's default stride, in samples (its answers say stride="5880")
 
 
 # ---------------------------------------------------------------------------------------------- disc identity
@@ -181,6 +181,13 @@ def frame450(samples):
     return sum(map(operator.mul, range(1, FRAME + 1), seg)) & M32
 
 
+def ctdb_trim(stride, total):
+    """(samples CTDB leaves out at the start of the first music track, samples it leaves out at the end of the last)
+    for a disc of `total` music samples: one stride at the start, one stride plus total % stride at the end
+    (CUETools: stride/2 and laststride/2 with strides counted in 16-bit words). Measured on Malkari (USA)."""
+    return stride, stride + total % stride
+
+
 def ctdb_crc(data, first, last, prefix, suffix):
     """CTDB's track CRC: a normal CRC32 of the track's bytes, without `prefix` samples at the start of the
     first track and `suffix` samples at the end of the last track."""
@@ -316,8 +323,9 @@ def find_offset_ctdb(area, tracks, ctdb, lim=SEARCH, most=3):
             continue
         _, s, e = tracks[k]
         for st in strides:
-            a = st // 2 if k == 0 else 0
-            b = st // 2 + (total * 2 % st) // 2 if k == len(tracks) - 1 else 0
+            pre, suf = ctdb_trim(st, total)
+            a = pre if k == 0 else 0
+            b = suf if k == len(tracks) - 1 else 0
             count = (e - s) * FRAME - a - b
             if count <= 0:
                 continue
@@ -352,8 +360,7 @@ def verify(toc, area, shift, ar=None, ctdb=None, progress=None):
         if ct_crc is not None:
             best = 0
             for st in strides:
-                suffix = st // 2 + (total * 2 % st) // 2
-                c = ctdb_crc(data, first, last, st // 2, suffix)
+                c = ctdb_crc(data, first, last, *ctdb_trim(st, total))
                 row["ctdb"] = f"{c:08x}"
                 best = max(best, ct_crc[k].get(c, 0) if k < len(ct_crc) else 0)
             row["ctdb_match"] = best

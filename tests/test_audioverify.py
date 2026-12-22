@@ -142,8 +142,11 @@ class SavedDiscTests(unittest.TestCase):
             v1, v2 = av.ar_crcs(smp, k == 0, k == len(tr) - 1)
             blob += struct.pack("<BII", 12, v2, av.frame450(smp))
             data = self.true_track(s, e)
-            crcs.append(av.ctdb_crc(data, k == 0, k == len(tr) - 1, 5880, 5880 + (total * 2 % 11760) // 2))
-        xml = f'<ctdb><entry confidence="3" stride="11760" trackcrcs="{" ".join(f"{c:08x}" for c in crcs)}" /></ctdb>'
+            # CTDB leaves out `stride` samples at the start of the disc and stride + (total % stride) at its end;
+            # its answer gives the stride in samples (5880 = 10 sectors). Measured on Malkari (USA), whose music
+            # redump.org proves: first track prefix 5880, last track suffix 7644 for 43,172,724 samples.
+            crcs.append(av.ctdb_crc(data, k == 0, k == len(tr) - 1, 5880, 5880 + total % 5880))
+        xml = f'<ctdb><entry confidence="3" stride="5880" trackcrcs="{" ".join(f"{c:08x}" for c in crcs)}" /></ctdb>'
 
         def fetch(url):
             if "accuraterip" in url:
@@ -202,7 +205,7 @@ class SavedDiscTests(unittest.TestCase):
         tr = av.audio_tracks(self.toc)
         other = "-0:" + ":".join(str(s + 500) for _, s, _ in tr) + f":{self.lead + 500}"
         if not real_crcs:
-            xml = '<ctdb><entry confidence="1" stride="11760" trackcrcs="11111111 22222222 33333333" /></ctdb>'
+            xml = '<ctdb><entry confidence="1" stride="5880" trackcrcs="11111111 22222222 33333333" /></ctdb>'
         xml = xml.replace("<entry ", f'<entry toc="{other}" ')
 
         def f(url):
@@ -294,6 +297,11 @@ class RollingCrcTests(unittest.TestCase):
         self.assertEqual(len(got), 401)
         for i, c in enumerate(got):
             self.assertEqual(c, zlib.crc32(buf[4 * i:4 * i + W]), i)
+
+
+class CtdbEdgesTests(unittest.TestCase):
+    def test_prefix_and_suffix_as_measured_on_malkari(self):
+        self.assertEqual(av.ctdb_trim(5880, 43172724), (5880, 7644))
 
 
 class DiscFactsTests(unittest.TestCase):
