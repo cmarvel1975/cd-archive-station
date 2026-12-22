@@ -1471,9 +1471,10 @@ async function patchPanel(pkg, disc) {
   clearTimeout(PATCH_TIMER);
   if (st.busy) PATCH_TIMER = setTimeout(() => patchPanel(pkg, disc), 1500);
 }
-const DIAG_ICON = {software: '🐞', protection: '🔒', media: '💿'};
+const DIAG_ICON = {software: '🐞', protection: '🔒', media: '💿', writing: '📝'};
+const DIAG_NAME = {software: 'App problem', protection: 'Copy protection', media: 'Disc damage', writing: 'How the disc was written'};
 function diagnosisHtml(list) {
-  return (list || []).map(f => `<div class="verdict ${f.kind === 'protection' && !f.report ? 'ok' : 'warn'}" style="font-size:13.5px" title="${esc(f.detail || '')}">${DIAG_ICON[f.kind] || '🔎'} <b>${f.kind === 'media' ? 'Disc damage' : f.kind === 'protection' ? 'Copy protection' : 'App problem'}:</b> ${esc(f.cause)}${f.report ? ' <b>Worth a report.</b>' : ''}</div>`).join('');
+  return (list || []).map(f => `<div class="verdict ${(f.kind === 'protection' || f.kind === 'writing') && !f.report ? 'ok' : 'warn'}" style="font-size:13.5px" title="${esc(f.detail || '')}">${DIAG_ICON[f.kind] || '🔎'} <b>${DIAG_NAME[f.kind] || 'Cause'}:</b> ${esc(f.cause)}${f.report ? ' <b>Worth a report.</b>' : ''}</div>`).join('');
 }
 function lastRepairHtml(r) {
   if (!r) return '';

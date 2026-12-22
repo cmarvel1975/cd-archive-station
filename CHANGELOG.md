@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.16.5] - 2026-12-22
+
+### Improved
+- **A CD-R written in packets is no longer called damaged.** Forsaken disc 1 is a CD-R written with packet writing (like Adaptec DirectCD: a UDF disc whose second data track was recorded bit by bit, as its table of contents says). Between the packets such a disc has short link blocks (up to 7 sectors) that no drive can read and that hold no data. The read found 34 of them, none inside a file, yet the disc was marked "Saved with errors" and its cause would have been guessed as "small damaged spots". Now unreadable runs of up to 7 sectors on a disc recorded this way, when no file or folder lies on them, are named **How the disc was written** in the Library (📝, not a warning) instead of disc damage, are never offered as a problem report, and are no longer a reason to read the disc again with another drive. Longer runs, or any run that touches a file, are still judged as damage.
+- **Discs read with standard reads can be Files verified.** A standard read (used when the drive can't do raw reads, or the disc has several data tracks) could only end Verified or Saved with errors. Like the deep read, it now ends **Files verified** when some sectors are unreadable but none of them belong to a file or folder, the mount test matched every file with the disc, both read passes agree, and any music on the disc is proven.
+- **The Library explains standard reads too.** It read only the deep read's result file, so a disc read with standard reads (Forsaken, for one) showed no verdict and no cause in the Library. It now reads their result too, and a standard read saves its status and mount test result with it.
+
+### Tested
+- Tests from the real Forsaken read: its 34 sectors are link blocks; the same sectors on a disc recorded in one go are still damage; a link block inside a file is still damage; a long run on a packet disc is still damage; the status needs every condition (files, mount test, both passes, music); and the Library reads a standard read's result.
+
 ## [0.16.4] - 2026-12-21
 
 ### Improved

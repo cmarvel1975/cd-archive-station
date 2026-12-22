@@ -1,5 +1,5 @@
 """What caused a disc's read errors: the disc itself (scratch, missing reflective layer, pinholes, dirt),
-copy protection, or the app.
+copy protection, the way a CD-R was written (packet-writing link blocks), or the app.
 
 The answer decides what to do next: damage to the disc can only be cleaned, read in another drive or filled
 from another copy (Repair); copy protection and app problems are things the app can be taught to handle, so
@@ -12,19 +12,54 @@ about 9 sectors near the hub and about 22 at the rim):
 - a missing or lifted reflective layer (foil peeling, disc rot, a deep scuff along the tracks) leaves a band of
   thousands of sectors in a row that the laser can't see at all, very often at the outer edge where rot starts;
 - pinholes and rot spots are tiny holes spread over the whole disc;
-- the last one or two sectors (run-out) are often unreadable on any disc and are not damage.
+- the last one or two sectors (run-out) are often unreadable on any disc and are not damage;
+- a CD-R written in packets (packet writing such as DirectCD: a data track recorded incrementally, control
+  bits 0101 in the table of contents) has link blocks of up to 7 sectors between packets that no drive can
+  read; they hold no data, so when no file lies on them they are not damage either.
 """
 import deepread
 
 BAND = 1000          # sectors in a row (about 45 turns at the rim) = the laser sees no reflection there
 RIM = 300000         # sector numbers past this lie in the outermost few millimetres of a 74/80-minute disc
+LINK = 7             # a packet-writing link block: 1 link + 4 run-in + 2 run-out sectors
+LEADOUT = (0xAA, 170)
 
 
 def _runs(r):
     runs = r.get("unrecovered_runs")
-    if runs is None:
+    if runs is None and "unrecovered" in r:
         runs = deepread.lba_runs(x["lba"] for x in r.get("unrecovered", []))
+    if runs is None:                              # a standard read (standard_read.json): per-track lists
+        runs = deepread.lba_runs(sorted({b for t in r.get("tracks", []) if t.get("kind") == "data"
+                                         for b in list(t.get("bad_lbas") or []) + list(t.get("differ_lbas") or [])}))
     return [list(x) for x in runs]
+
+
+def _capacity(r):
+    cap = int(r.get("capacity") or 0)
+    if not cap:
+        cap = next((int(t.get("lba") or 0) for t in r.get("toc", []) if t.get("n") in LEADOUT), 0)
+    return cap
+
+
+def packet_written(r):
+    """True when a data track was recorded incrementally (a CD-R written in packets)."""
+    return any(t.get("data") and t.get("n") not in LEADOUT and (int(t.get("ctrl") or 0) & 0b0101) == 0b0101
+               for t in r.get("toc", []))
+
+
+def _split_gaps(r, runs):
+    """(link-block gaps, the rest): short runs on a packet-written disc whose files are all untouched."""
+    imp = r.get("impact")
+    if not packet_written(r) or not isinstance(imp, dict) or imp.get("files") or "error" in imp:
+        return [], runs                           # files hit, or nobody checked them: explain nothing away
+    return [x for x in runs if x[1] <= LINK], [x for x in runs if x[1] > LINK]
+
+
+def written_gaps(r):
+    """How many unreadable sectors are packet-writing link blocks (not damage)."""
+    runs = _runs(r or {})
+    return sum(n for _, n in _split_gaps(r or {}, runs)[0])
 
 
 def _outside(runs, areas):
@@ -55,7 +90,7 @@ def disc(r, log_lines=()):
         out.append({"kind": "software", "cause": "The app itself crashed (a program error, not the disc).",
                     "detail": "Report it: the developers can fix this.", "report": True})
     r = r or {}
-    cap = int(r.get("capacity") or 0)
+    cap = _capacity(r)
     p = r.get("protection") or {}
     runs = _runs(r)
     ro = set(r.get("runout") or [])
@@ -72,6 +107,15 @@ def disc(r, log_lines=()):
                                "report it so the app can learn this protection."),
                     "report": not handled})
     dmg = _outside(runs, p.get("areas") or [])
+    gaps, dmg = _split_gaps(r, dmg)
+    if gaps:
+        n_gap = sum(n for _, n in gaps)
+        out.append({"kind": "writing", "cause": "How the disc was written: it is a CD-R written in packets (packet "
+                    "writing, such as DirectCD), and the short link blocks between the packets hold no data. "
+                    "This is not damage.",
+                    "detail": f"{n_gap:,} sector(s) in {len(gaps)} gap(s) of up to {LINK} sectors, none of them inside a "
+                              "file. No drive can read them; the image keeps them blank. Nothing to clean or repair.",
+                    "report": False})
     total = sum(n for _, n in dmg)
     if not total:
         return out
@@ -121,5 +165,6 @@ def summary(found):
     kinds = [f["kind"] for f in found]
     if not kinds:
         return ""
-    names = {"software": "an app problem", "protection": "copy protection", "media": "damage to the disc"}
+    names = {"software": "an app problem", "protection": "copy protection", "media": "damage to the disc",
+             "writing": "the way the CD-R was written"}
     return "Cause: " + " and ".join(dict.fromkeys(names[k] for k in kinds))
