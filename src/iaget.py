@@ -27,14 +27,21 @@ BLOCK = 1 << 20
 IMAGE_FORMATS = '("ISO Image" OR "Cue Sheet")'
 MAX_DISC = 10 << 30               # a dual-layer DVD is 8.5 GB: anything bigger is not one disc
 
+DISC = "Disc library"
+MOVIE = "Movie library"
+BOOK = "Book library"
+# (id, label, query, formats searched, the OS list applies, where a download goes)
 CONTENT = [
     ("games", "Games", 'mediatype:software AND (subject:(game OR games OR gaming) OR collection:(classicpcgames OR '
-                       'softwarelibrary_win3_games OR softwarelibrary_msdos_games OR softwarelibrary_win95_games))'),
-    ("applications", "Applications", "mediatype:software AND -subject:(game OR games) AND -collection:(classicpcgames)"),
+                       'softwarelibrary_win3_games OR softwarelibrary_msdos_games OR softwarelibrary_win95_games))',
+     IMAGE_FORMATS, True, DISC),
+    ("applications", "Applications", "mediatype:software AND -subject:(game OR games) AND -collection:(classicpcgames)",
+     IMAGE_FORMATS, True, DISC),
     ("os", "Operating systems", 'mediatype:software AND (collection:(operatingsystemcds OR operatingsystemsoftware) OR '
-                                'subject:("operating system" OR "operating systems"))'),
-    ("movies", "Movies and video", "mediatype:movies"),
-    ("music", "Music and audio", "mediatype:audio"),
+                                'subject:("operating system" OR "operating systems"))', IMAGE_FORMATS, True, DISC),
+    ("books", "Books", "mediatype:texts", '(PDF OR "Text PDF" OR EPUB)', False, BOOK),
+    ("movies", "Movies and video", "mediatype:movies", '("ISO Image" OR "Cue Sheet" OR "MPEG4" OR "h.264")', False, MOVIE),
+    ("music", "Music and audio", "mediatype:audio", IMAGE_FORMATS, False, DISC),
 ]
 OS = [
     ("any", "Any", ""),
@@ -54,7 +61,7 @@ LICENSES = {"publicdomain/zero": "Public domain (CC0)", "publicdomain/mark": "Pu
 
 def choices():
     """The lists for the page's two drop-downs."""
-    return {"content": [{"id": i, "label": label} for i, label, _ in CONTENT],
+    return {"content": [{"id": i, "label": label, "os": uses_os, "library": lib} for i, label, _, _, uses_os, lib in CONTENT],
             "os": [{"id": i, "label": label} for i, label, _ in OS]}
 
 
@@ -65,16 +72,18 @@ def _words(text):
 
 
 def build_query(content, os_id, words=""):
-    c = dict((i, q) for i, _, q in CONTENT).get(content)
+    c = next((x for x in CONTENT if x[0] == content), None)
     o = dict((i, q) for i, _, q in OS).get(os_id)
     if c is None or o is None:
         raise ValueError("Pick a content type and an operating system from the lists.")
-    q = f"({c}) AND format:{IMAGE_FORMATS} AND -access-restricted-item:true"
-    if o:
+    _, _, query, formats, uses_os, _ = c
+    q = f"({query}) AND format:{formats} AND -access-restricted-item:true"
+    if o and uses_os:
         q += f" AND (subject:({o}) OR title:({o}))"
     ws = _words(words)
     if ws:
-        q += " AND title:(" + " AND ".join(ws) + ")"
+        t = " AND ".join(ws)
+        q += f" AND (title:({t}) OR subject:({t}))" if content == "books" else f" AND title:({t})"
     return q
 
 
@@ -157,11 +166,71 @@ def item(identifier):
         x["size"] = sum(f["size"] for f in x["files"])
         x["disc"] = _disc_no(x["name"])
     discs.sort(key=lambda x: (x["disc"] or 0, x["name"].lower()))
+    every = [f for f in d.get("files") or [] if f.get("name") and not str(f["name"]).lower().endswith(".torrent")]
+    books = _books(every, entry)
+    videos = _videos(every, entry)
     title = m.get("title")
     title = (title[0] if isinstance(title, list) and title else title) or identifier
     return {"id": identifier, "title": str(title), "year": str(m.get("year") or m.get("date") or "")[:4],
             "license": license_name(m.get("licenseurl")), "url": f"https://archive.org/details/{identifier}",
-            "discs": discs}
+            "author": _first(m.get("creator")), "subjects": _list(m.get("subject"))[:12],
+            "language": _first(m.get("language")), "description": _plain(_first(m.get("description")))[:600],
+            "cover": any(f.get("name") == "__ia_thumb.jpg" for f in every),
+            "discs": discs, "books": books, "videos": videos}
+
+
+def _first(v):
+    return str((v[0] if v else "") if isinstance(v, list) else (v or ""))
+
+
+def _list(v):
+    return [str(x) for x in v] if isinstance(v, list) else [x.strip() for x in str(v or "").split(";") if x.strip()]
+
+
+def _plain(text):
+    """Item descriptions are HTML: keep the words only."""
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", text or "")).strip()
+
+
+BOOK_FORMATS = {"PDF": "PDF", "Text PDF": "PDF", "EPUB": "EPUB"}
+VIDEO_FORMATS = ("MPEG4", "h.264", "512Kb MPEG4", "h.264 IA", "MPEG4 IA")
+MAX_LIST = 300
+
+
+def _pick(group):
+    """The original file first: archive.org's own conversions (derivatives) only when no original exists."""
+    return sorted(group, key=lambda f: (f.get("source") != "original", int(f.get("size") or 0)))[0]
+
+
+def _books(files, entry):
+    """[{name, size, files: [PDF, EPUB]}]: one PDF and one EPUB per book (same name without the extension)."""
+    by = {}
+    for f in files:
+        kind = BOOK_FORMATS.get(f.get("format") or "")
+        n = str(f["name"])
+        if not kind or not n.lower().endswith((".pdf", ".epub")):
+            continue
+        by.setdefault(_stem(n), {}).setdefault(kind, []).append(f)
+    out = []
+    for st, kinds in sorted(by.items(), key=lambda kv: kv[0].lower()):
+        fs = [dict(entry(_pick(kinds[k])), format=k) for k in ("PDF", "EPUB") if k in kinds]
+        out.append({"name": os.path.basename(st), "path": st, "size": sum(f["size"] for f in fs), "files": fs})
+    return out[:MAX_LIST]
+
+
+def _videos(files, entry):
+    """[{name, size, files: [MP4]}]: one MP4 per video, the original when it is an MP4."""
+    by = {}
+    for f in files:
+        n = str(f["name"])
+        if f.get("format") in VIDEO_FORMATS and n.lower().endswith(".mp4"):
+            st = re.sub(r"(_512kb|\.ia)$", "", _stem(n), flags=re.I)
+            by.setdefault(st, []).append(f)
+    out = []
+    for st, group in sorted(by.items(), key=lambda kv: kv[0].lower()):
+        f = entry(_pick(group))
+        out.append({"name": f["name"], "size": f["size"], "files": [f]})
+    return out[:MAX_LIST]
 
 
 def _sha1(path):

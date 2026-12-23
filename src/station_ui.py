@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.17.0"
+APP_VERSION = "0.18.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -465,7 +465,7 @@ class Job:
             if self.running():
                 return False, "Another task is still running."
             if movie_busy():
-                return False, "A movie backup is running (Movies page). Start this when it has finished."
+                return False, "A movie backup is running (Movie Library page). Start this when it has finished."
             cmd = [python_exe(), "-u", os.path.join(HERE, "cdarchive.py")] + args
             self.log.clear()
             self.log.append(f"> {action}: {' '.join(args)}")
@@ -912,6 +912,13 @@ def delete_copies(pkg, disc, copy):
             parent = os.path.dirname(target)
             if disc.isdigit() and os.path.isdir(parent) and not [x for x in os.listdir(parent) if not x.startswith(".")]:
                 shutil.rmtree(parent)
+    if copy == "all" and disc.isdigit():                 # the disc's FLAC music copy goes with it
+        md = os.path.join(library_root(), "music", pkg, f"Disc_{int(disc):02d}")
+        if os.path.isdir(md) and inside_roots(md):
+            shutil.rmtree(md)
+            gone.append("music")
+            if not [x for x in os.listdir(os.path.dirname(md)) if not x.startswith(".")]:
+                shutil.rmtree(os.path.dirname(md))
     if copy in ("all", "original"):
         inv = os.path.join(library_root(), "INVENTORY.csv")
         with hostos.file_lock(inv):
@@ -1725,26 +1732,13 @@ def ia_file(identifier, disc, title, number, check=None):
     import cdarchive
     import iaget
     import importer
-    import safety
     folder = ia_folder(identifier, disc["name"])
     if not inside_roots(folder):
         raise ValueError("that download would land outside your library")
     IA_STATE.update(message=f"Downloading {disc['name']} from archive.org", got=0, total=disc.get("size", 0))
     image = iaget.download(identifier, disc, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b),
                            cancelled=IA_STOP.is_set)
-    check = check or (lambda path: safety.check(path, get_secret("virustotal_key")))
-    verdicts = []
-    for f in disc["files"]:
-        IA_STATE.update(message=f"Checking {f['name']} for viruses", got=0, total=0)
-        r = check(os.path.join(folder, *f["name"].split("/")))
-        if not r["ok"]:
-            if r["verdict"].startswith("could not be checked"):
-                raise RuntimeError(f"{f['name']} {r['verdict']}. The download is kept in "
-                                   f"{folder}: add a VirusTotal key in Settings or install a virus scanner, "
-                                   "then press Download again (nothing is downloaded twice).")
-            shutil.rmtree(folder, ignore_errors=True)
-            raise RuntimeError(f"Refused: {f['name']}: {r['verdict']}. The download was deleted.")
-        verdicts.append(r["verdict"])
+    verdicts = _ia_check_all(folder, disc["files"], check)
     IA_STATE.update(message="Adding it to your library", got=0, total=0)
     r = importer.do_import(image, copy_root("original"), title=title, package=importer.safe_package(title), disc=number,
                            log=lambda m: IA_STATE.update(message=m, got=0, total=0),
@@ -1753,12 +1747,101 @@ def ia_file(identifier, disc, title, number, check=None):
                   f"virus check: {verdicts[0] if verdicts else 'none'}; " + r["notes"])
     row = importer.add_inventory_row(os.path.join(library_root(), "INVENTORY.csv"), cdarchive.FIELDS, r)
     cdarchive.applog(f"archive.org {identifier}/{disc['name']} -> {r['package']} disc {r['disc']}: {row['verification_status']}")
-    shutil.rmtree(folder, ignore_errors=True)       # the library now holds its own copy of the image
+    _ia_cleanup(folder)                             # the library now holds its own copy of the image
+    return r, row["verification_status"]
+
+
+def books_root():
+    return os.path.join(library_root(), "books")
+
+
+def _ia_check_all(folder, files, check):
+    """Virus check every file of a download: a threat deletes the download, an unchecked file keeps it."""
+    import safety
+    check = check or (lambda path: safety.check(path, get_secret("virustotal_key")))
+    verdicts = []
+    for f in files:
+        IA_STATE.update(message=f"Checking {os.path.basename(f['name'])} for viruses", got=0, total=0)
+        r = check(os.path.join(folder, *f["name"].split("/")))
+        if not r["ok"]:
+            if r["verdict"].startswith("could not be checked"):
+                raise RuntimeError(f"{os.path.basename(f['name'])} {r['verdict']}. The download is kept in {folder}: add a "
+                                   "VirusTotal key in Settings or install a virus scanner, then press Download again "
+                                   "(nothing is downloaded twice).")
+            shutil.rmtree(folder, ignore_errors=True)
+            raise RuntimeError(f"Refused: {os.path.basename(f['name'])}: {r['verdict']}. The download was deleted.")
+        verdicts.append(r["verdict"])
+    return verdicts
+
+
+def _ia_cleanup(folder):
+    shutil.rmtree(folder, ignore_errors=True)
     try:
         os.rmdir(os.path.dirname(folder))
     except OSError:
         pass
-    return r, row["verification_status"]
+
+
+def ia_book(it, book, title, check=None):
+    """Download one book of an archive.org item (its PDF and EPUB), virus check it and file it in the Book Library."""
+    import books
+    import iaget
+    folder = ia_folder(it["id"], book["path"])
+    if not inside_roots(folder):
+        raise ValueError("that download would land outside your library")
+    IA_STATE.update(message=f"Downloading {book['name']} from archive.org", got=0, total=book["size"])
+    iaget.download(it["id"], book, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b), cancelled=IA_STOP.is_set)
+    verdicts = _ia_check_all(folder, book["files"], check)
+    if it.get("cover"):
+        try:
+            iaget.download(it["id"], {"name": "__ia_thumb.jpg", "files": [{"name": "__ia_thumb.jpg", "size": 0, "sha1": ""}]},
+                           folder)
+        except Exception:                                # noqa: BLE001  a book without a cover is still a book
+            pass
+    r = books.add(books_root(), folder, book["files"],
+                  {"title": title, "author": it.get("author", ""), "year": it.get("year", ""),
+                   "subjects": it.get("subjects", []), "language": it.get("language", ""),
+                   "source": it["url"], "item": it["id"], "book": book["path"], "license": it.get("license", ""),
+                   "description": it.get("description", ""), "virus_check": verdicts[0] if verdicts else ""})
+    _ia_cleanup(folder)
+    return r
+
+
+def ia_video(it, video, title, number, check=None):
+    """Download one MP4 of an archive.org item, virus check it and file it in the Movie Library as a disc."""
+    import iaget
+    import movies
+    package = movies.safe_package(title)
+    dest = os.path.join(movies_root(), package, f"Disc_{number:02d}")
+    if os.path.exists(dest):
+        raise ValueError(f"{title} disc {number} is already in your Movie Library. Pick another disc number.")
+    folder = ia_folder(it["id"], video["name"])
+    if not inside_roots(folder) or not inside_roots(dest):
+        raise ValueError("that download would land outside your library")
+    IA_STATE.update(message=f"Downloading {video['name']} from archive.org", got=0, total=video["size"])
+    path = iaget.download(it["id"], video, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b),
+                          cancelled=IA_STOP.is_set)
+    verdicts = _ia_check_all(folder, video["files"], check)
+    base = f"{package}_Disc_{number:02d}"
+    name = base + ".mp4"
+    os.makedirs(os.path.join(dest, "movie"))
+    shutil.move(path, os.path.join(dest, "movie", name))
+    size = os.path.getsize(os.path.join(dest, "movie", name))
+    sha = hashlib.sha256()
+    with open(os.path.join(dest, "movie", name), "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            sha.update(b)
+    with open(os.path.join(dest, base + ".hashes.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"{sha.hexdigest()}  movie/{name}\n")
+    meta = {"title": title, "package": package, "disc": number, "kind": "download", "source": it["url"],
+            "label": video["name"], "movies": [{"file": name, "source": video["name"], "seconds": 0, "bytes": size}],
+            "original_kept": False, "unreadable_sectors": 0, "integrity_status": "DOWNLOADED", "codec": "h264",
+            "virus_check": verdicts[0] if verdicts else "", "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "app_version": APP_VERSION}
+    with open(os.path.join(dest, "movie.json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=1)
+    _ia_cleanup(folder)
+    return meta
 
 
 def ia_op(d):
@@ -1771,8 +1854,13 @@ def ia_op(d):
                                   page=d.get("page") or 1)
     if op == "item":
         it = iaget.item(str(d.get("id", "")))
-        for x in it["discs"]:
+        import books
+        for x in it["discs"] + it["videos"]:
             x["waiting"] = os.path.isdir(ia_folder(it["id"], x["name"]))
+        for x in it["books"]:
+            x["waiting"] = os.path.isdir(ia_folder(it["id"], x["path"]))
+            have = books.find(books_root(), it["id"], x["path"])
+            x["have"] = have["package"] if have else ""
         return True, it
     if op == "url":
         u = str(d.get("url") or "")
@@ -1788,10 +1876,16 @@ def ia_op(d):
         if IA_STATE.get("stage") == "working":
             return False, "A download from archive.org is already running."
         it = iaget.item(str(d.get("id", "")))               # the file list comes from archive.org, never the page
-        disc = next((x for x in it["discs"] if x["name"] == d.get("disc")), None)
+        kind = d.get("kind") if d.get("kind") in ("disc", "book", "video") else "disc"
+        disc = next((x for x in it[kind + "s"] if x["name"] == d.get("disc")), None)
         if not disc:
-            return False, "That disc is not in the item any more."
+            return False, "That file is not in the item any more."
         title = re.sub(r"[\x00-\x1f]", "", str(d.get("title") or it["title"])).strip()[:80] or it["title"][:80]
+        if kind == "book":
+            import books
+            have = books.find(books_root(), it["id"], disc["path"])
+            if have:
+                return False, f"{have['title']} is already in your Book Library."
         try:
             number = max(1, min(99, int(d.get("number") or disc.get("disc") or 1)))
         except (TypeError, ValueError):
@@ -1801,17 +1895,58 @@ def ia_op(d):
 
         def run():
             try:
+                if kind == "book":
+                    r = ia_book(it, disc, title)
+                    IA_STATE.update(stage="done", package=r["package"], got=0, total=0, library="books",
+                                    message=f"{r['title']} is in your Book Library. Open Book Library to read it.")
+                    return
+                if kind == "video":
+                    r = ia_video(it, disc, title, number)
+                    IA_STATE.update(stage="done", package=r["package"], got=0, total=0, library="movies",
+                                    message=f"{r['title']} disc {r['disc']} is in your Movie Library. Open Movie Library to play it.")
+                    return
                 r, st = ia_file(it["id"], disc, title, number)
-                IA_STATE.update(stage="done", package=r["package"], status=st, got=0, total=0,
-                                message=f"{r['title']} disc {r['disc']} is in your library as {r['format']}: " +
+                IA_STATE.update(stage="done", package=r["package"], status=st, got=0, total=0, library="discs",
+                                message=f"{r['title']} disc {r['disc']} is in your Disc Library as {r['format']}: " +
                                 {"VERIFIED": "bit-identical to the redump.org copy.",
-                                 "ERRORS": "it has problems (see its notes in the Library).",
+                                 "ERRORS": "it has problems (see its notes in the Disc Library).",
                                  "IMPORTED": "every data sector checks out."}[st] +
                                 " Open Mount & Play to mount it and install.")
             except Exception as e:                       # noqa: BLE001  shown to the user
                 IA_STATE.update(stage="error", message=str(e), got=0, total=0)
         threading.Thread(target=run, daemon=True).start()
         return True, "started"
+    return False, "unknown"
+
+
+def book_op(d):
+    import books
+    op = d.get("op")
+    if op == "list":
+        return True, {"books": books.library(books_root()), "root": books_root()}
+    pkg = str(d.get("package", ""))
+    if op == "open":                                     # the PC's own reader (EPUB, or any of the book's files)
+        p = books.book_file(books_root(), pkg, str(d.get("file", "")))
+        if not p:
+            return False, "not found"
+        hostos.open_path(p)
+        return True, "Opened."
+    if op == "folder":
+        dd = os.path.join(books_root(), pkg)
+        if not books._valid(pkg) or not os.path.isdir(dd):
+            return False, "not found"
+        hostos.open_path(dd)
+        return True, "Opened."
+    if op == "url":
+        u = str(d.get("url") or "")
+        if not u.startswith("https://archive.org/details/"):
+            return False, "Not an archive.org item link."
+        import webbrowser
+        webbrowser.open(u)
+        return True, "Opened in the browser."
+    if op == "delete":
+        books.delete(books_root(), pkg)
+        return True, "Deleted."
     return False, "unknown"
 
 
@@ -2042,6 +2177,22 @@ def patch_op(d):
 def movie_op(d):
     import movies
     op = d.get("op")
+    if op == "delete":
+        if movie_busy():
+            return False, "A movie is being made right now. Delete when it has finished."
+        pkg = str(d.get("package", ""))
+        try:
+            disc = None if d.get("disc") in (None, "") else int(d.get("disc"))
+            if not inside_roots(os.path.join(movies_root(), pkg)):
+                raise ValueError("That movie is not in the Movie Library.")
+            gone = movies.delete(movies_root(), pkg, disc)
+        except (TypeError, ValueError) as e:
+            return False, str(e) if isinstance(e, ValueError) and "Library" in str(e) else "That movie is not in the Movie Library."
+        if gone:
+            import artwork
+            artwork.remove(library_root(), "movies", pkg)
+        applog_ui(f"Movie Library: deleted {pkg}" + (f" disc {disc}" if disc else ""))
+        return True, "Deleted."
     if op == "list":
         lib = movies.library(movies_root())
         return True, {"movies": [{"package": p["package"], "title": p["title"], "art": art_stamp("movies", p["package"]),
@@ -2071,7 +2222,7 @@ def movie_op(d):
         if movie_busy():
             return False, "A movie backup is already running."
         if JOB.running():
-            return False, "A disc is being read on the Station page. Start the movie when it has finished."
+            return False, "A disc is being read on the Disc Reader page. Start the movie when it has finished."
         r = MOVIE_SCANS.get(str(d.get("source", "")))
         if not r:
             return False, "Scan the disc or file again first."
@@ -2113,7 +2264,7 @@ def movie_op(d):
         if movie_busy():
             return False, "A movie backup is already running."
         if JOB.running():
-            return False, "A disc is being read on the Station page. Make the movie when it has finished."
+            return False, "A disc is being read on the Disc Reader page. Make the movie when it has finished."
         pkg = str(d.get("package", ""))
         try:
             disc = int(d.get("disc") or 0)
@@ -2170,7 +2321,7 @@ def _files_complete(txt):
 def share_catalogue(hidden=None):
     """Only finished work is offered to guests: a game must be closed ("Close game") and each disc
     shown must be VERIFIED, REPAIRED or PROTECTED (every file proven); movies only once every MP4 in movie.json exists.
-    hidden (a list) collects what was left out and why, for the owner's Sharing page."""
+    hidden (a list) collects what was left out and why, for the owner's Share My Library page."""
     import artwork
     out = []
     for p in library():
@@ -2253,7 +2404,7 @@ def _share():
 
 def board_server(c):
     """The notice board for 'my link is now ...' (beacon.py): ntfy.sh unless the owner set their own or
-    turned it off on the Network page."""
+    turned it off on the Friends' Libraries page."""
     import beacon
     if not c.get("link_board_on", True):
         return None
@@ -2958,6 +3109,21 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def _send_file(self, path, ctype):
+        """Stream a file (a book can be 70 MB) instead of reading it into memory; nosniff so it is only ever shown
+        as what it is."""
+        size = os.path.getsize(path)
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Disposition", "inline")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with open(path, "rb") as f:
+            for b in iter(lambda: f.read(1 << 20), b""):
+                self.wfile.write(b)
+
     def _auth(self):
         return self._ok_origin() and secrets.compare_digest(self.headers.get("X-Token", ""), TOKEN)
 
@@ -2977,6 +3143,13 @@ class H(BaseHTTPRequestHandler):
                 return self._send(404, {"error": "no cover"})
             ext = f.rsplit(".", 1)[-1]
             return self._send(200, open(f, "rb").read(), "image/" + ("jpeg" if ext == "jpg" else ext))
+        if u.path == "/api/book" and secrets.compare_digest(q.get("t", [""])[0], TOKEN):
+            import books
+            f = books.book_file(books_root(), q.get("package", [""])[0], q.get("file", [""])[0])
+            ext = (f or "").lower().rsplit(".", 1)[-1]
+            if not f or ext not in ("pdf", "jpg") or (ext == "pdf" and not books._is_pdf(f)):
+                return self._send(404, {"error": "not found"})
+            return self._send_file(f, "application/pdf" if ext == "pdf" else "image/jpeg")
         if not self._auth():
             return self._send(403, {"error": "forbidden"})
         if u.path == "/api/window":                     # a second launch asks whether a window is open
@@ -3080,6 +3253,12 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/patches":
             try:
                 ok, msg = patch_op(d)
+            except Exception as e:                    # noqa: BLE001  shown to the user
+                ok, msg = False, str(e)
+            return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
+        if p == "/api/books":
+            try:
+                ok, msg = book_op(d)
             except Exception as e:                    # noqa: BLE001  shown to the user
                 ok, msg = False, str(e)
             return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
@@ -3547,7 +3726,7 @@ def main():
                 show_existing("")
             return
     try:
-        os.makedirs(movies_root(), exist_ok=True)      # the library's movies folder (Movies page)
+        os.makedirs(movies_root(), exist_ok=True)      # the library's movies folder (Movie Library page)
     except OSError:
         pass
     global SERVER

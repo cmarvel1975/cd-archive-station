@@ -50,7 +50,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .glass{background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--edge) border-box;border:1px solid transparent;
   border-radius:var(--radius);box-shadow:var(--shadow);backdrop-filter:blur(22px) saturate(140%)}
 /* sidebar */
-.side{padding:20px 12px;display:flex;flex-direction:column;gap:4px;border-right:1px solid var(--line);background:color-mix(in srgb,var(--bg2) 55%,transparent);backdrop-filter:blur(24px)}
+.side{padding:20px 12px;display:flex;flex-direction:column;gap:2px;overflow-y:auto;border-right:1px solid var(--line);background:color-mix(in srgb,var(--bg2) 55%,transparent);backdrop-filter:blur(24px)}
 .brand{display:flex;align-items:center;gap:11px;padding:2px 8px 20px}
 .brand .logo{width:38px;height:38px;border-radius:50%;flex:none;position:relative;
   background:conic-gradient(from 200deg,#4fd1ff,#9b7bff,#ff7ad9,#ffc552,#34e3a0,#4fd1ff);box-shadow:0 0 22px rgba(155,123,255,.45)}
@@ -64,7 +64,9 @@ button,input,select,textarea{font:inherit;color:inherit}
 .nav.on{background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 16%,transparent),transparent);color:var(--text);font-weight:600}
 .nav.on::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:3px;background:linear-gradient(var(--accent),var(--accent2));box-shadow:0 0 12px var(--accent)}
 .nav svg{width:19px;height:19px;flex:none}
-.side .spacer{flex:1}
+.side .spacer{flex:1;min-height:12px}
+.navgroup{padding:9px 12px 2px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.brand+.navgroup{padding-top:0}
 .drivecard{padding:13px;font-size:13.5px;border-radius:16px}
 .drivecard .row{display:flex;align-items:center;gap:8px}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--muted);flex:none}
@@ -202,7 +204,7 @@ details.log summary::-webkit-details-marker{display:none}
 pre#log{font:12.5px/1.55 var(--mono);background:color-mix(in srgb,var(--bg) 70%,transparent);border:1px solid var(--line);border-radius:12px;padding:12px;
   overflow:auto;white-space:pre-wrap;word-break:break-all;margin:0;color:var(--text2);flex:1;min-height:0}
 pre#log .e{color:var(--bad)} pre#log .w{color:var(--warn)} pre#log .k{color:var(--accent)} pre#log .g{color:var(--ok)}
-/* the Station page fills the window: the activity card takes the height left over */
+/* the Disc Reader page fills the window: the activity card takes the height left over */
 main{display:flex;flex-direction:column}
 main > .view.on{flex:none}
 #v-station.on{display:flex;flex-direction:column;flex:1 1 0;min-height:0}
@@ -297,6 +299,13 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
 .shclear{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px;font-size:12.5px}
 .mvbar{height:8px;border-radius:8px;background:var(--todo);overflow:hidden;margin-top:12px}
 .mvbar i{display:block;height:100%;width:0;border-radius:8px;background:linear-gradient(90deg,var(--ok),var(--accent),var(--accent2));transition:width .6s ease}
+.book{display:grid;grid-template-columns:64px 1fr auto;gap:14px;align-items:start}
+.book img.cover{width:64px;height:84px;object-fit:cover;border-radius:10px;box-shadow:0 8px 20px -10px #000}
+.book .art{width:64px;height:84px;border-radius:10px;background:linear-gradient(160deg,hsl(var(--h,200) 60% 45%),hsl(var(--h,200) 60% 25%))}
+.book.hl{outline:2px solid var(--accent);outline-offset:2px}
+.book .artacts{display:flex;gap:6px}
+.book .btns{display:flex;flex-wrap:wrap}
+.book .btns .btn{min-width:120px}
 .pkg img.cover{width:64px;height:84px;object-fit:cover;border-radius:10px;box-shadow:0 8px 20px -10px #000}
 .mvitem.hasart{grid-template-columns:54px 1fr auto}
 .mvitem img.cover{width:54px;height:72px;object-fit:cover;border-radius:8px}
@@ -348,15 +357,21 @@ body:not(.lx) .lx-only{display:none!important}
       <div class="logo" aria-hidden="true"></div>
       <div><b>CD Archive Station</b><small id="ver">v0.6.7</small></div>
     </div>
-    <button class="nav on" data-view="station"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>Station</button>
-    <button class="nav" data-view="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="12" y="4" width="4" height="16" rx="1"/><path d="M18 5l3 .6-2.6 14.6-3-.6"/></svg>Library</button>
+    <div class="navgroup" aria-hidden="true">Add</div>
+    <button class="nav on" data-view="station"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>Disc Reader</button>
+    <button class="nav" data-view="ia"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 9l9-5 9 5"/><path d="M4 9h16M6 9v9M10 9v9M14 9v9M18 9v9M3 20h18"/></svg>Internet Archive Search</button>
+    <div class="navgroup" aria-hidden="true">My libraries</div>
+    <button class="nav" data-view="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="12" y="4" width="4" height="16" rx="1"/><path d="M18 5l3 .6-2.6 14.6-3-.6"/></svg>Disc Library</button>
+    <button class="nav" data-view="movies"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Movie Library</button>
+    <button class="nav" data-view="books"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0-2 2z"/><path d="M4 20a2 2 0 0 0 2 2h13v-4"/><path d="M9 7h6M9 10.5h4"/></svg>Book Library</button>
+    <div class="navgroup" aria-hidden="true">Play</div>
     <button class="nav" data-view="play"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="5" width="19" height="13" rx="2.5"/><path d="M10 9l5 2.5-5 2.5z" fill="currentColor"/><path d="M8 21h8"/></svg>Mount &amp; Play</button>
-    <button class="nav" data-view="movies"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Movies</button>
-    <button class="nav" data-view="ia"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 9l9-5 9 5"/><path d="M4 9h16M6 9v9M10 9v9M14 9v9M18 9v9M3 20h18"/></svg>Internet Archive</button>
-    <button class="nav" data-view="share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>Sharing<span class="navbadge" id="sharebadge" style="display:none"></span></button>
-    <button class="nav" data-view="net"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M12 7.5v4M12 11.5L6.6 16M12 11.5l5.4 4.5M7.5 18h9"/></svg>Network<span class="navbadge" id="netbadge" style="display:none"></span></button>
-    <button class="nav" data-view="logs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 11h7M9 15h7M9 19h4"/></svg>Logs</button>
+    <div class="navgroup" aria-hidden="true">Friends</div>
+    <button class="nav" data-view="net"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M12 7.5v4M12 11.5L6.6 16M12 11.5l5.4 4.5M7.5 18h9"/></svg>Friends' Libraries<span class="navbadge" id="netbadge" style="display:none"></span></button>
+    <button class="nav" data-view="share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>Share My Library<span class="navbadge" id="sharebadge" style="display:none"></span></button>
+    <div class="navgroup" aria-hidden="true">More</div>
     <button class="nav" data-view="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
+    <button class="nav" data-view="logs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 11h7M9 15h7M9 19h4"/></svg>Logs</button>
     <div class="spacer"></div>
     <div class="drivecard glass">
       <div class="row"><span class="dot" id="ddot"></span><b id="dname">Drive</b></div>
@@ -379,7 +394,7 @@ body:not(.lx) .lx-only{display:none!important}
     <!-- STATION -->
     <section class="view on" id="v-station">
       <div class="top">
-        <div><h1>Station</h1><p id="toptext">Insert a disc, identify it, then image it.</p></div>
+        <div><h1>Disc Reader</h1><p id="toptext">Insert a disc, identify it, then image it.</p></div>
         <button class="iconbtn" id="theme" title="Switch light / dark"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
       </div>
       <div class="grid">
@@ -472,7 +487,7 @@ body:not(.lx) .lx-only{display:none!important}
 
     <!-- LIBRARY -->
     <section class="view" id="v-library">
-      <div class="top"><div><h1>Library</h1><p id="libsum">Everything archived so far.</p></div>
+      <div class="top"><div><h1>Disc Library</h1><p id="libsum">Everything archived so far.</p></div>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class="btn" id="imp-pick">Add a downloaded game</button>
         <button class="btn" id="lib-export" title="Save the whole library as a printable report (LIBRARY_REPORT.html) and a spreadsheet (LIBRARY_LIST.csv) in the library folder, and open the report" aria-label="Export the library list">Export list</button>
         <input class="in" id="libq" placeholder="Search title, disc label, status, date…" title="Every word must match: a title, folder or disc label, a status (verified, errors, repaired), a date (2026-12) or closed / in progress" aria-label="Search the library" style="width:300px"></div></div>
@@ -552,16 +567,24 @@ body:not(.lx) .lx-only{display:none!important}
     </section>
 
     <!-- INTERNET ARCHIVE -->
+    <!-- BOOKS -->
+    <section class="view" id="v-books">
+      <div class="top"><div><h1>Book Library</h1><p id="bk-sum">Books you downloaded with Internet Archive Search. PDFs open right here; EPUBs open in your PC's e-book reader.</p></div>
+        <div class="btns"><button class="btn primary" id="bk-find" title="Find books on archive.org" aria-label="Find books on archive.org">Find books</button></div></div>
+      <div class="frow" style="grid-template-columns:1fr;margin-bottom:14px"><div><label class="f" for="bk-q">Search your books</label><input class="in" id="bk-q" maxlength="80" placeholder="Title, author or topic"></div></div>
+      <div id="bk-list" class="muted">No books yet. Press Find books, pick Books, type a topic such as dogs or cats, and download one.</div>
+    </section>
+
     <section class="view" id="v-ia">
-      <div class="top"><div><h1>Internet Archive</h1><p>Find CD and DVD images on archive.org and add one to your library, ready to mount and play.</p></div></div>
+      <div class="top"><div><h1>Internet Archive Search</h1><p>Search archive.org for disc images, books and videos. What you download goes into the right library: Disc Library, Book Library or Movie Library.</p></div></div>
       <div class="grid">
         <div class="stack">
           <div class="card glass"><h2>Search</h2>
             <div class="frow" style="grid-template-columns:1fr 1fr"><div><label class="f" for="ia-content">Content</label><select class="in" id="ia-content"></select></div>
-              <div><label class="f" for="ia-os">Operating system</label><select class="in" id="ia-os"></select></div></div>
-            <div class="frow" style="grid-template-columns:1fr auto"><div><label class="f" for="ia-words">Title words (optional)</label><input class="in" id="ia-words" maxlength="120" placeholder="e.g. quake"></div>
+              <div id="ia-oswrap"><label class="f" for="ia-os">Operating system</label><select class="in" id="ia-os"></select></div></div>
+            <div class="frow" style="grid-template-columns:1fr auto"><div><label class="f" for="ia-words" id="ia-wlabel">Title words (optional)</label><input class="in" id="ia-words" maxlength="120" placeholder="e.g. quake"></div>
               <div style="align-self:end"><button class="btn primary" id="ia-search">Search</button></div></div>
-            <div id="ia-found" class="muted" style="font-size:13.5px;margin-top:12px">Pick what you want and press Search. Only items with a disc image (ISO, or CUE with BIN) that anyone may download are shown.</div>
+            <div id="ia-found" class="muted" style="font-size:13.5px;margin-top:12px">Pick what you want and press Search. Only items that anyone may download are shown.</div>
           </div>
           <div class="card glass" id="ia-prog" style="display:none"><h2>Downloading <span class="sub" id="ia-ptitle"></span></h2>
             <div id="ia-msg"></div><div class="mvbar"><i id="ia-fill"></i></div>
@@ -572,10 +595,10 @@ body:not(.lx) .lx-only{display:none!important}
         <div class="stack">
           <div class="card glass" id="ia-item" style="display:none"></div>
           <div class="card glass how"><h2 style="color:var(--text)">How it works</h2>
-            <ul><li><span>1</span><div>The search asks archive.org for items with a disc image, by content type and operating system. Items that can only be borrowed while logged in, and anything offering cracks or key generators, are left out.</div></li>
-              <li><span>2</span><div>Download fetches one disc straight from archive.org over HTTPS. A stopped download carries on where it stopped, and each file must match the SHA-1 that archive.org lists for it.</div></li>
-              <li><span>3</span><div>Then the virus check runs (VirusTotal by fingerprint and your PC's virus scanner), and the image goes into your library like "Add a downloaded game": checked against redump.org, with its own hash list.</div></li>
-              <li><span>4</span><div>Open Mount &amp; Play to mount it and run its installer. Use your own CD key when the installer asks.</div></li></ul>
+            <ul><li><span>1</span><div>The search asks archive.org for items by content type (and operating system for software). Books are found by topic or title, as PDF or EPUB. Items that can only be borrowed while logged in, and anything offering cracks or key generators, are left out.</div></li>
+              <li><span>2</span><div>Download fetches one disc, book or video straight from archive.org over HTTPS. A stopped download carries on where it stopped, and each file must match the SHA-1 that archive.org lists for it.</div></li>
+              <li><span>3</span><div>Then the virus check runs (VirusTotal by fingerprint and your PC's virus scanner). A disc image goes into the Disc Library like "Add a downloaded game", checked against redump.org. A book goes into the Book Library, a video into the Movie Library.</div></li>
+              <li><span>4</span><div>Open Mount &amp; Play to mount a disc and run its installer (use your own CD key when it asks), Book Library to read a book, or Movie Library to watch a video.</div></li></ul>
             <p style="margin:10px 0 0">Respect each item's license and copyright: many items on archive.org are shared for preservation, not as free software.</p></div>
         </div>
       </div>
@@ -584,7 +607,7 @@ body:not(.lx) .lx-only{display:none!important}
     <!-- SHARING -->
     <!-- MOVIES -->
     <section class="view" id="v-movies">
-      <div class="top"><div><h1>Movies</h1><p>Back up home videos from CD or DVD (VCD, SVCD, DVD-Video or plain video files) as MP4 that plays anywhere.</p></div></div>
+      <div class="top"><div><h1>Movie Library</h1><p>Back up home videos from CD or DVD (VCD, SVCD, DVD-Video or plain video files) as MP4 that plays anywhere.</p></div></div>
       <div class="grid">
         <div class="stack">
           <div class="card glass"><h2>1. Pick the video</h2>
@@ -625,7 +648,7 @@ body:not(.lx) .lx-only{display:none!important}
 
     <!-- SHARING -->
     <section class="view" id="v-share">
-      <div class="top"><div><h1>Sharing</h1><p>Let someone you trust browse your library with a private link and a code. Nothing downloads until you approve it.</p></div></div>
+      <div class="top"><div><h1>Share My Library</h1><p>Let someone you trust browse your library with a private link and a code. Nothing downloads until you approve it.</p></div></div>
       <div class="grid">
         <div class="stack">
           <div class="card glass"><h2>Share link <span class="sub" id="sh-online"></span></h2>
@@ -665,7 +688,7 @@ body:not(.lx) .lx-only{display:none!important}
 
     <!-- NETWORK -->
     <section class="view" id="v-net">
-      <div class="top"><div><h1>Network</h1><p>Your friends' libraries: search them, browse them, and download discs straight from their PC.</p></div>
+      <div class="top"><div><h1>Friends' Libraries</h1><p>Your friends' libraries: search them, browse them, and download discs straight from their PC.</p></div>
         <div class="ntabs" role="tablist"><button class="ntab on" data-ntab="search" role="tab">Search</button><button class="ntab" data-ntab="friends" role="tab">Friends <span class="cnt" id="n-fcnt">0</span></button><button class="ntab" data-ntab="transfers" role="tab">Transfers <span class="cnt" id="n-tcnt">0</span></button></div></div>
       <div class="npane on" id="n-search"><div class="card glass">
         <div class="nbar"><input class="in" id="n-q" placeholder="Search every friend's library…" style="flex:1 1 280px;width:auto">
@@ -741,7 +764,7 @@ body:not(.lx) .lx-only{display:none!important}
         <div class="grid2" style="margin-bottom:14px"><div><label class="f" for="c-updh" title="The app looks for a new version when it opens and then every this many hours while it stays open. It never installs without your click. 0 = only when you press Check for updates">Check for updates every (hours, 0 = off)</label><input class="in" id="c-updh" type="number" min="0" max="168"></div></div>
         <label class="check" style="margin-bottom:14px" title="After a read, BinaryObjectScanner looks through the saved image's programs and names the copy protection (SafeDisc 2.70, SecuROM, StarForce...)"><input type="checkbox" id="c-prot"> Scan the saved image for copy protection</label>
         <label class="check" style="margin-bottom:14px" title="When a read leaves game files damaged, the app looks for the same files online (Internet Archive, by the game's title and its redump.org name), uses only a copy that equals every byte the disc gave, virus-checks it and writes a fixed copy. The original image is never changed."><input type="checkbox" id="c-autorep"> Repair damaged files on their own after a read</label>
-        <label class="check" style="margin-bottom:14px" title="When the app itself crashes during a task, it files the problem as a GitHub issue (or adds to the one already open for it), at most once a day per problem. Off until you switch it on. Needs a GitHub token in Settings that may write issues on the app's repository; the issue is filed under that token's GitHub account and is public. User and PC names, folders, links, addresses and keys are removed first. Without a token, the Station page offers a Report button that opens the issue page for you to submit."><input type="checkbox" id="c-autoreport"> Send crash reports to the developers on their own</label>
+        <label class="check" style="margin-bottom:14px" title="When the app itself crashes during a task, it files the problem as a GitHub issue (or adds to the one already open for it), at most once a day per problem. Off until you switch it on. Needs a GitHub token in Settings that may write issues on the app's repository; the issue is filed under that token's GitHub account and is public. User and PC names, folders, links, addresses and keys are removed first. Without a token, the Disc Reader page offers a Report button that opens the issue page for you to submit."><input type="checkbox" id="c-autoreport"> Send crash reports to the developers on their own</label>
         <label class="check" style="margin-bottom:14px" title="After a read, also save a MAME CHD next to the CUE/BIN: about half the size and opened directly by emulators. It is kept only when unpacking it gives back exactly the same bytes"><input type="checkbox" id="c-chd"> Also save a compact copy (CHD) for emulators</label>
         <div class="grid2" style="margin-bottom:14px"><div><label class="f" for="c-rec" title="PAR2 recovery files saved next to each image: they repair damage to the saved files on disk (bit rot) without a second copy. 0 = off">Recovery files (% of the image, 0 = off)</label><input class="in" id="c-rec" type="number" min="0" max="30"></div></div>
         <button class="btn primary" id="c-save">Save settings</button>
@@ -816,6 +839,7 @@ document.querySelectorAll('.nav').forEach(b => b.onclick = () => {
   if (b.dataset.view === 'share') loadShare();
   if (b.dataset.view === 'movies') loadMovies();
   if (b.dataset.view === 'ia') loadArchive();
+  if (b.dataset.view === 'books') loadBooks();
   if (b.dataset.view === 'net') loadNet(true);
   refit();
 });
@@ -834,18 +858,23 @@ async function loadMovies() {
   $('#mv-list').innerHTML = r.movies.length ? r.movies.map(p => p.discs.map(d => `<div class="mvitem${p.art ? ' hasart' : ''}">${p.art ? `<img class="cover" alt="" src="${artUrl('movies', p.package, p.art)}">` : ''}<div style="min-width:0"><b>${esc(p.title)}</b> <span class="muted">disc ${d.disc}</span>
       <div class="copies" style="margin-top:6px"><span class="cp movie on">MP4${d.codec ? ' ' + esc(d.codec) : ''} · ${fmtB(d.sizes.movie)}</span>${d.original ? ` <span class="cp original on">original · ${fmtB(d.sizes.original)}</span>` : ''}${d.unreadable ? ` <span class="badge b-warn">${d.unreadable} blank spot(s)</span>` : ''}</div>
       ${d.movies.map(m => `<div class="muted" style="font-size:13px;margin-top:4px"><a href="#" data-mvplay="${esc(p.package)}|${d.disc}|${esc(m.file)}">▶ ${esc(m.file)}</a>${m.seconds ? ' · ' + fmtDur(m.seconds) : ''}</div>`).join('')}</div>
-      <div class="artacts"><button class="iconbtn" data-mvart="${esc(p.package)}" data-title="${esc(p.title)}" title="Cover picture" aria-label="Cover picture"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg></button><button class="iconbtn" data-mvopen="${esc(p.package)}|${d.disc}" title="Open the folder" aria-label="Open the folder"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></div></div>`).join('')).join('') : 'No movies yet.';
+      <div class="artacts"><button class="iconbtn" data-mvart="${esc(p.package)}" data-title="${esc(p.title)}" title="Cover picture" aria-label="Cover picture"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg></button><button class="iconbtn" data-mvopen="${esc(p.package)}|${d.disc}" title="Open the folder" aria-label="Open the folder"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button><button class="iconbtn" data-mvdel="${esc(p.package)}|${d.disc}" data-title="${esc(p.title)} disc ${d.disc}" title="Delete this disc" aria-label="Delete ${esc(p.title)} disc ${d.disc}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></div></div>`).join('')).join('') : 'No movies yet.';
   const unf = r.unfinished || [];
   $('#mv-unf-card').style.display = unf.length ? '' : 'none';
   $('#mv-unf').innerHTML = unf.map(u => `<div class="mvitem"><div style="min-width:0"><b>${esc(u.title)}</b> <span class="muted">disc ${u.disc}</span>
       <div class="copies" style="margin-top:6px"><span class="cp original on">original · ${fmtB(u.size)}</span></div>
       <div class="muted" style="font-size:13px;margin-top:4px">${u.interrupted ? 'The copy of the disc was cut off. Put the disc in and read it again with disc number ' + u.disc + '.'
         : (u.error ? 'Last try: ' + esc(u.error) + '. ' : '') + 'The movie can be made from the saved original: the disc is not needed.'}</div></div>
-      ${u.interrupted ? '' : `<div class="artacts"><button class="btn" data-mvretry="${esc(u.package)}|${u.disc}" title="Make the MP4 again from the saved original, with the same quality and format as the first try" aria-label="Make the movie again from the saved original">Make the movie again</button></div>`}</div>`).join('');
+      <div class="artacts">${u.interrupted ? '' : `<button class="btn" data-mvretry="${esc(u.package)}|${u.disc}" title="Make the MP4 again from the saved original, with the same quality and format as the first try" aria-label="Make the movie again from the saved original">Make the movie again</button>`}<button class="iconbtn" data-mvunfdel="${esc(u.package)}|${u.disc}" data-title="${esc(u.title)} disc ${u.disc}" title="Delete the saved original" aria-label="Delete the saved original of ${esc(u.title)} disc ${u.disc}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></div></div>`).join('');
   document.querySelectorAll('[data-mvretry]').forEach(b => b.onclick = async () => { const [package, disc] = b.dataset.mvretry.split('|'); b.disabled = true;
     try { await mvOp({op:'retry', package, disc}); MV.watch = true; } catch (x) { toast(x.message); b.disabled = false; } });
   document.querySelectorAll('[data-mvplay]').forEach(a => a.onclick = e => { e.preventDefault(); const [package, disc, file] = a.dataset.mvplay.split('|'); mvOp({op:'play', package, disc, file}).catch(x => toast(x.message)); });
   document.querySelectorAll('[data-mvart]').forEach(b => b.onclick = () => artDialog('movies', b.dataset.mvart, b.dataset.title));
+  document.querySelectorAll('[data-mvdel],[data-mvunfdel]').forEach(b => b.onclick = async () => {
+    const [package, disc] = (b.dataset.mvdel || b.dataset.mvunfdel).split('|');
+    if (!confirm(b.dataset.mvdel ? `Delete ${b.dataset.title} (the MP4 and the disc's original files) from your Movie Library? This can't be undone.`
+                                 : `Delete the saved original of ${b.dataset.title}? The movie can't be made from it after that. This can't be undone.`)) return;
+    try { await mvOp({op:'delete', package, disc}); toast('Deleted ' + b.dataset.title); loadMovies(); } catch (x) { toast(x.message); } });
   document.querySelectorAll('[data-mvopen]').forEach(b => b.onclick = () => { const [package, disc] = b.dataset.mvopen.split('|'); mvOp({op:'open', package, disc}).catch(x => toast(x.message)); });
 }
 function mvShow(r) {
@@ -888,25 +917,34 @@ function drawMovie(m) {
 }
 
 /* Internet Archive */
-const IA = {page:1, watch:false, choices:false, item:null};
+const IA = {page:1, watch:false, choices:false, item:null, content:null, want:null};
 async function iarchOp(body) { const r = await api('/api/archive', body); return r.result || r; }
 async function loadArchive() {
   if (IA.choices) return;
   try { const c = await iarchOp({op:'choices'});
+    IA.content = c.content;
     $('#ia-content').innerHTML = c.content.map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join('');
     $('#ia-os').innerHTML = c.os.map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join('');
-    IA.choices = true; } catch (e) { toast(e.message); }
+    IA.choices = true; if (IA.want) { $('#ia-content').value = IA.want; IA.want = null; } iarchKind(); } catch (e) { toast(e.message); }
 }
+function iarchKind() {
+  const c = (IA.content || []).find(x => x.id === $('#ia-content').value) || {};
+  $('#ia-oswrap').style.visibility = c.os === false ? 'hidden' : '';
+  const book = c.id === 'books';
+  $('#ia-wlabel').textContent = book ? 'Topic or title words' : 'Title words (optional)';
+  $('#ia-words').placeholder = book ? 'e.g. dogs, cats, gardening' : c.id === 'movies' ? 'e.g. night of the living dead' : 'e.g. quake';
+}
+$('#ia-content').onchange = iarchKind;
 async function iarchSearch(page) {
   IA.page = page; const btn = $('#ia-search'); btn.disabled = true;
   $('#ia-found').textContent = 'Searching archive.org…';
   try {
     const r = await iarchOp({op:'search', content:$('#ia-content').value, os:$('#ia-os').value, words:$('#ia-words').value, page});
-    $('#ia-found').textContent = r.total ? `${r.total.toLocaleString()} item(s) found` + (r.hidden ? `, ${r.hidden} left out on this page (lending only, or offering cracks)` : '') + '. Most downloaded first.' : 'Nothing found. Try fewer words or another operating system.';
+    $('#ia-found').textContent = r.total ? `${r.total.toLocaleString()} item(s) found` + (r.hidden ? `, ${r.hidden} left out on this page (lending only, or offering cracks)` : '') + '. Most downloaded first.' : 'Nothing found. Try fewer or other words' + ($('#ia-oswrap').style.visibility ? '.' : ', or another operating system.');
     $('#ia-count').textContent = r.total ? `page ${r.page} of ${Math.max(1, Math.ceil(r.total / 50))}` : '';
     $('#ia-list').innerHTML = r.results.length ? r.results.map(x => `<div class="mvitem"><div style="min-width:0"><b>${esc(x.title)}</b> <span class="muted">${esc(x.year)}</span>
       <div class="muted" style="font-size:13px;margin-top:4px">${fmtB(x.size)} · ${x.downloads.toLocaleString()} downloads${x.license ? ' · ' + esc(x.license) : ''}</div></div>
-      <div class="artacts"><button class="btn" data-iaitem="${esc(x.id)}" title="Show the discs in this item" aria-label="Show the discs in ${esc(x.title)}">Discs</button></div></div>`).join('') : 'No results.';
+      <div class="artacts"><button class="btn" data-iaitem="${esc(x.id)}" title="Show what this item has to download" aria-label="Show what ${esc(x.title)} has to download">Open</button></div></div>`).join('') : 'No results.';
     $('#ia-pages').style.display = r.total > 50 ? '' : 'none';
     $('#ia-prev').disabled = r.page <= 1; $('#ia-next').disabled = r.page * 50 >= r.total;
     document.querySelectorAll('[data-iaitem]').forEach(b => b.onclick = () => iarchItem(b.dataset.iaitem));
@@ -917,19 +955,33 @@ async function iarchItem(id) {
   const box = $('#ia-item'); box.style.display = ''; box.innerHTML = '<div class="muted">Reading the item…</div>';
   let it; try { it = await iarchOp({op:'item', id}); } catch (e) { box.innerHTML = `<div class="verdict warn">${esc(e.message)}</div>`; return; }
   IA.item = it;
+  const dlBtn = (kind, i, name, waiting, label) => `<button class="btn primary" data-iadl="${kind}|${i}" title="${label}" aria-label="${label}: ${esc(name)}">${waiting ? 'Carry on' : 'Download'}</button>`;
+  const num = (kind, i, v) => `<label class="f" for="ia-n${kind}${i}" style="margin:0">Disc</label><input class="in" id="ia-n${kind}${i}" type="number" min="1" max="99" value="${v}" style="width:70px">`;
+  const row = (name, info, acts) => `<div class="mvitem"><div style="min-width:0"><b>${esc(name)}</b><div class="muted" style="font-size:13px;margin-top:4px">${info}</div></div><div class="artacts" style="align-items:center">${acts}</div></div>`;
+  const discs = it.discs.map((d, i) => row(d.name, `${fmtB(d.size)} · ${d.files.length} file${d.files.length > 1 ? 's' : ''}${d.waiting ? ' · partly downloaded' : ''}`,
+      num('disc', i, d.disc || i + 1) + dlBtn('disc', i, d.name, d.waiting, 'Download this disc into your Disc Library'))).join('');
+  const bks = it.books.map((d, i) => row(d.name, `${d.files.map(f => f.format).join(' + ')} · ${fmtB(d.size)}${d.waiting ? ' · partly downloaded' : ''}`,
+      d.have ? `<button class="btn" data-iahave="${esc(d.have)}" title="Show it in your Book Library" aria-label="Show ${esc(d.name)} in your Book Library">In your Book Library</button>`
+             : dlBtn('book', i, d.name, d.waiting, 'Download this book into your Book Library'))).join('');
+  const vids = it.videos.map((d, i) => row(d.name, `MP4 · ${fmtB(d.size)}${d.waiting ? ' · partly downloaded' : ''}`,
+      num('video', i, i + 1) + dlBtn('video', i, d.name, d.waiting, 'Download this video into your Movie Library'))).join('');
+  const part = (title, html) => html ? `<h3 style="margin:16px 0 2px">${title}</h3>${html}` : '';
+  const desc = it.description ? `<p class="muted" style="font-size:13px;margin:0 0 8px">${esc(it.description.length > 280 ? it.description.slice(0, 280) + '…' : it.description)}</p>` : '';
   box.innerHTML = `<h2>${esc(it.title)} <span class="sub">${esc(it.year)}</span></h2>
+    ${it.author ? `<p class="muted" style="font-size:13.5px;margin:-4px 0 8px">by ${esc(it.author)}</p>` : ''}${desc}
     <div class="frow" style="grid-template-columns:1fr"><div><label class="f" for="ia-title">Title in your library</label><input class="in" id="ia-title" maxlength="80" value="${esc(it.title)}"></div></div>
     ${it.license ? `<p class="muted" style="font-size:13px;margin:0 0 8px">License: ${esc(it.license)}</p>` : ''}
-    ${it.discs.length ? it.discs.map((d, i) => `<div class="mvitem"><div style="min-width:0"><b>${esc(d.name)}</b>
-      <div class="muted" style="font-size:13px;margin-top:4px">${fmtB(d.size)} · ${d.files.length} file${d.files.length > 1 ? 's' : ''}${d.waiting ? ' · partly downloaded' : ''}</div></div>
-      <div class="artacts" style="align-items:center"><label class="f" for="ia-n${i}" style="margin:0">Disc</label><input class="in" id="ia-n${i}" type="number" min="1" max="99" value="${d.disc || i + 1}" style="width:70px">
-      <button class="btn primary" data-iadl="${i}" title="Download this disc into your library" aria-label="Download ${esc(d.name)} into your library">${d.waiting ? 'Carry on' : 'Download'}</button></div></div>`).join('')
-      : '<div class="muted">This item has no ISO or CUE/BIN disc image.</div>'}
-    <div class="btns" style="margin-top:10px"><button class="btn" id="ia-page" title="Open the item page on archive.org" aria-label="Open the item page on archive.org">archive.org page</button></div>`;
+    ${part('Disc images, to the Disc Library', discs)}${part('Books, to the Book Library', bks)}${part('Videos, to the Movie Library', vids)}
+    ${discs || bks || vids ? '' : '<div class="muted">This item has no disc image, PDF or EPUB book, or MP4 video to download.</div>'}
+    <div class="btns" style="margin-top:12px"><button class="btn" id="ia-page" title="Open the item page on archive.org" aria-label="Open the item page on archive.org">archive.org page</button></div>`;
   $('#ia-page').onclick = () => iarchOp({op:'url', url:it.url}).catch(e => toast(e.message));
-  document.querySelectorAll('[data-iadl]').forEach(b => b.onclick = async () => {
-    const i = +b.dataset.iadl, d = it.discs[i];
-    try { await iarchOp({op:'download', id:it.id, disc:d.name, title:$('#ia-title').value, number:$('#ia-n' + i).value}); IA.watch = true; }
+  box.querySelectorAll('[data-iahave]').forEach(b => b.onclick = () => { BK.show = b.dataset.iahave; document.querySelector('.nav[data-view=books]').click(); });
+  box.querySelectorAll('[data-iadl]').forEach(b => b.onclick = async () => {
+    const [kind, i] = b.dataset.iadl.split('|'), d = it[kind + 's'][+i], n = $('#ia-n' + kind + i);
+    // a collection of many books: each book keeps its own name unless the title box was changed
+    let title = $('#ia-title').value;
+    if (kind === 'book' && it.books.length > 1 && title === it.title) title = d.name.replace(/[_]+/g, ' ');
+    try { await iarchOp({op:'download', kind, id:it.id, disc:d.name, title, number:n ? n.value : 1}); IA.watch = true; }
     catch (e) { toast(e.message); }
   });
 }
@@ -938,6 +990,47 @@ $('#ia-words').onkeydown = e => { if (e.key === 'Enter') iarchSearch(1); };
 $('#ia-prev').onclick = () => iarchSearch(Math.max(1, IA.page - 1));
 $('#ia-next').onclick = () => iarchSearch(IA.page + 1);
 $('#ia-cancel').onclick = () => iarchOp({op:'cancel'}).catch(e => toast(e.message));
+/* book library */
+const BK = {list:[], show:null};
+const bookUrl = (pkg, file) => `/api/book?package=${encodeURIComponent(pkg)}&file=${encodeURIComponent(file)}&t=${encodeURIComponent(T)}`;
+async function bookOp(body) { const r = await api('/api/books', body); return r.result || r; }
+async function loadBooks() {
+  let r; try { r = await bookOp({op:'list'}); } catch (e) { toast(e.message); return; }
+  BK.list = r.books || [];
+  const n = BK.list.length, size = BK.list.reduce((a, b) => a + (b.size || 0), 0);
+  $('#bk-sum').textContent = n ? `${n} book${n > 1 ? 's' : ''} · ${fmtB(size)}. PDFs open right here; EPUBs open in your PC's e-book reader.`
+    : "Books you downloaded with Internet Archive Search. PDFs open right here; EPUBs open in your PC's e-book reader.";
+  drawBooks();
+}
+function drawBooks() {
+  const q = $('#bk-q').value.trim().toLowerCase();
+  const items = BK.list.filter(b => !q || [b.title, b.author, b.year, ...(b.subjects || [])].join(' ').toLowerCase().includes(q));
+  const ic = (d) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  $('#bk-list').innerHTML = !BK.list.length ? 'No books yet. Press Find books, pick Books, type a topic such as dogs or cats, and download one.'
+    : !items.length ? 'No book matches that search.'
+    : items.map((b, n) => `<div class="card glass book${BK.show === b.package ? ' hl' : ''}" id="bk-${esc(b.package)}" style="margin-bottom:12px">
+      ${b.cover ? `<img class="cover" alt="" src="${bookUrl(b.package, 'cover.jpg')}">` : `<div class="art" style="--h:${(n * 67) % 360}" aria-hidden="true"></div>`}
+      <div style="min-width:0"><b>${esc(b.title)}</b> <span class="muted">${esc(b.year)}</span>
+        <div class="muted" style="font-size:13px;margin-top:4px">${b.author ? 'by ' + esc(b.author) + ' · ' : ''}${b.files.map(f => esc(f.format)).join(' + ')} · ${fmtB(b.size)}</div>
+        ${(b.subjects || []).length ? `<div class="muted" style="font-size:12.5px;margin-top:4px">${esc(b.subjects.slice(0, 6).join(', '))}</div>` : ''}
+        <div class="btns" style="margin-top:10px">${b.read ? `<button class="btn primary" data-bkread="${esc(b.package)}|${esc(b.read)}" title="Read the PDF in a new window" aria-label="Read ${esc(b.title)}">Read</button>` : ''}
+          ${b.files.filter(f => f.format === 'EPUB').map(f => `<button class="btn" data-bkopen="${esc(b.package)}|${esc(f.file)}" title="Open the EPUB in your PC's e-book reader" aria-label="Open the EPUB of ${esc(b.title)}">Open EPUB</button>`).join('')}
+          ${!b.read ? b.files.filter(f => f.format === 'PDF').map(f => `<button class="btn" data-bkopen="${esc(b.package)}|${esc(f.file)}" title="Open the PDF in your PC's PDF reader" aria-label="Open the PDF of ${esc(b.title)}">Open PDF</button>`).join('') : ''}</div></div>
+      <div class="artacts">${b.source ? `<button class="iconbtn" data-bkurl="${esc(b.source)}" title="Open its page on archive.org" aria-label="Open the archive.org page of ${esc(b.title)}">${ic('<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>')}</button>` : ''}
+        <button class="iconbtn" data-bkdir="${esc(b.package)}" title="Open the folder" aria-label="Open the folder of ${esc(b.title)}">${ic('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>')}</button>
+        <button class="iconbtn" data-bkdel="${esc(b.package)}" data-title="${esc(b.title)}" title="Delete this book" aria-label="Delete ${esc(b.title)}">${ic('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>')}</button></div></div>`).join('');
+  const L = $('#bk-list');
+  L.querySelectorAll('[data-bkread]').forEach(b => b.onclick = () => { const [p, f] = b.dataset.bkread.split('|'); window.open(bookUrl(p, f), '_blank'); });
+  L.querySelectorAll('[data-bkopen]').forEach(b => b.onclick = () => { const [p, f] = b.dataset.bkopen.split('|'); bookOp({op:'open', package:p, file:f}).catch(e => toast(e.message)); });
+  L.querySelectorAll('[data-bkdir]').forEach(b => b.onclick = () => bookOp({op:'folder', package:b.dataset.bkdir}).catch(e => toast(e.message)));
+  L.querySelectorAll('[data-bkurl]').forEach(b => b.onclick = () => bookOp({op:'url', url:b.dataset.bkurl}).catch(e => toast(e.message)));
+  L.querySelectorAll('[data-bkdel]').forEach(b => b.onclick = async () => {
+    if (!confirm(`Delete ${b.dataset.title} from your Book Library? This can't be undone.`)) return;
+    try { await bookOp({op:'delete', package:b.dataset.bkdel}); toast('Deleted ' + b.dataset.title); loadBooks(); } catch (e) { toast(e.message); } });
+  if (BK.show) { const el = document.getElementById('bk-' + BK.show); if (el) el.scrollIntoView({block:'center'}); BK.show = null; }
+}
+$('#bk-q').oninput = drawBooks;
+$('#bk-find').onclick = () => { IA.want = 'books'; if (IA.choices) { $('#ia-content').value = 'books'; iarchKind(); } document.querySelector('.nav[data-view=ia]').click(); };
 function drawIA(m) {
   if (!m || !m.stage) { $('#ia-prog').style.display = 'none'; return; }
   $('#ia-prog').style.display = '';
@@ -1040,7 +1133,7 @@ function setPct(o, run) {
   const tick = now => { const k = Math.min(1, (now - t0) / 700), v = Math.round(from + (o - from) * (1 - Math.pow(1 - k, 3))); el.textContent = v + '%'; if (k < 1 && shownPct === o) requestAnimationFrame(tick); };
   if (from === o) el.textContent = o + '%'; else requestAnimationFrame(tick);
 }
-/* fit the whole window: scale everything so the Station page shows without scrolling */
+/* fit the whole window: scale everything so the Disc Reader page shows without scrolling */
 const DESIGN_W = 1400; let Z = 99;   // 99 = not fitted yet
 function fit() {
   const app = $('#app'), main = document.querySelector('main'), st = $('#v-station');
@@ -1425,11 +1518,11 @@ async function loadHealth() {
     : h.damaged ? `Library health (${h.date}): ${h.damaged} disc folder(s) have damaged or missing files: ${h.bad.slice(0, 4).join(', ')}${h.bad.length > 4 ? '…' : ''}. See LIBRARY_HEALTH.md in the library folder.`
     : `Library health (${h.date}): all ${h.checked} disc folder(s) unchanged.` + (h.due ? ' Time for a new check (every 6 months).' : '');
   const fix = $('#health-fix'); if (fix) { fix.style.display = h.repairable ? '' : 'none'; fix.textContent = `🛠️ Repair ${h.repairable} disc(s) from recovery files`;
-    fix.onclick = async () => { try { await api('/api/run', {action:'health', repair:true}); toast('Started: watch it on the Station page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } }; }
-  const chd = $('#health-chd'); if (chd) chd.onclick = async () => { try { await api('/api/run', {action:'chd', all:true}); toast('Started: watch it on the Station page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } };
-  const par = $('#health-par'); if (par) par.onclick = async () => { try { await api('/api/run', {action:'recovery', all:true}); toast('Started: watch it on the Station page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } };
-  const pv = $('#health-prove'); if (pv) pv.onclick = async () => { try { await api('/api/run', {action:'prove', all:true}); toast('Started: watch it on the Station page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } };
-  $('#health-go').onclick = async () => { try { await api('/api/run', {action:'health'}); toast('Started: watch it on the Station page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } };
+    fix.onclick = async () => { try { await api('/api/run', {action:'health', repair:true}); toast('Started: watch it on the Disc Reader page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } }; }
+  const chd = $('#health-chd'); if (chd) chd.onclick = async () => { try { await api('/api/run', {action:'chd', all:true}); toast('Started: watch it on the Disc Reader page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } };
+  const par = $('#health-par'); if (par) par.onclick = async () => { try { await api('/api/run', {action:'recovery', all:true}); toast('Started: watch it on the Disc Reader page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } };
+  const pv = $('#health-prove'); if (pv) pv.onclick = async () => { try { await api('/api/run', {action:'prove', all:true}); toast('Started: watch it on the Disc Reader page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } };
+  $('#health-go').onclick = async () => { try { await api('/api/run', {action:'health'}); toast('Started: watch it on the Disc Reader page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } };
 }
 function pkgStatus(p) {
   const st = p.discs.map(d => d.verification_status);
@@ -1704,7 +1797,7 @@ function runMove(pkg, disc, id) {
 }
 function toggleForm(id) { const el = document.getElementById(id); el.classList.toggle('on'); }
 async function doAction(action, pkg, disc, extra) {
-  try { await api('/api/run', {action, package:pkg, disc, ...(extra || {})}); toast('Started: watch it on the Station page'); closeDrawer(); document.querySelector('.nav[data-view=station]').click(); }
+  try { await api('/api/run', {action, package:pkg, disc, ...(extra || {})}); toast('Started: watch it on the Disc Reader page'); closeDrawer(); document.querySelector('.nav[data-view=station]').click(); }
   catch (e) { toast(e.message); }
 }
 async function iaSearch(id) {
@@ -1811,7 +1904,7 @@ function drawTools(t, _) {
       row(t.dosbox && !t.dosbox_old, 'DOSBox Staging', t.dosbox_old ? 'Your system\'s DOSBox is old (no MDS images, weaker CD music). Get DOSBox Staging ' + esc(t.dosbox_pinned || '') + ' just for this app.' : 'Runs DOS games with the CD image and its music. Free, open source.', `<button class="btn" onclick="playOp('install_dosbox')" title="Download DOSBox Staging ${esc(t.dosbox_pinned || '')} (checked against its SHA-256)" aria-label="Download DOSBox Staging">Get it</button>`) +
       row(t.sevenzip, '7-Zip', 'Opens patch archives (7z, RAR, CAB, self-extracting EXE) for Repair and Patch.', hint('7z')) +
       row(t.cdemu, 'CDEmu', t.cdemu_installed && !t.cdemu ? 'Installed, but its drive is not ready yet: restart the PC once (Secure Boot may ask to enroll a key).' : 'A virtual CD drive: discs with music tracks play their music in Windows games, like WinCDEmu on Windows.', t.cdemu_installed ? '<span class="badge b-warn">Restart needed</span>' : '<button class="btn" onclick="playOp(\'cdemu_support\')" title="Install CDEmu (the system asks for your password)" aria-label="Install CDEmu">Get it</button>') +
-      row(t.ffmpeg, 'FFmpeg', 'Turns home DVDs and video files into MP4 on the Movies page.', hint('ffmpeg'));
+      row(t.ffmpeg, 'FFmpeg', 'Turns home DVDs and video files into MP4 on the Movie Library page.', hint('ffmpeg'));
     const ts = S && S.tools; $('#p-toolmsg').textContent = ts && ts.message ? ts.message : '';
     return;
   }
@@ -1899,10 +1992,10 @@ function drawNet() {
     <td><div class="nacts">${nbtn('browse', 'Browse ' + esc(f.name) + '\'s library', `data-id="${esc(f.id)}"`)}${nbtn('refresh', 'Check again', `data-id="${esc(f.id)}"`)}${nbtn('edit', 'New link or code', `data-id="${esc(f.id)}"`)}${nbtn('trash', 'Remove this friend', `data-id="${esc(f.id)}"`)}</div></td></tr>`).join('');
   const sh = v.share;
   $('#n-shst').innerHTML = sh.status === 'on' ? '<span class="badge b-ok">● Sharing is on</span> Friends can browse your library now.'
-    : 'Sharing is off, so friends can\'t see your library. <a href="#" id="n-goshare" style="color:var(--accent)">Turn it on in Sharing</a>.';
+    : 'Sharing is off, so friends can\'t see your library. <a href="#" id="n-goshare" style="color:var(--accent)">Turn it on in Share My Library</a>.';
   const gs = $('#n-goshare'); if (gs) gs.onclick = e => { e.preventDefault(); document.querySelector('.nav[data-view=share]').click(); };
   $('#n-inv').innerHTML = sh.invites.length ? sh.invites.map(i => `<label class="setline" style="margin:0 0 8px;cursor:pointer"><input type="checkbox" data-trust="${esc(i.id)}" ${i.auto ? 'checked' : ''}>
-    <span><b>${esc(i.name)}</b>: trusted friend, downloads start without asking me</span></label>`).join('') : '<div class="muted" style="font-size:13.5px">No invites yet: make one for each friend in Sharing.</div>';
+    <span><b>${esc(i.name)}</b>: trusted friend, downloads start without asking me</span></label>`).join('') : '<div class="muted" style="font-size:13.5px">No invites yet: make one for each friend in Share My Library.</div>';
   if (document.activeElement !== $('#n-name')) $('#n-name').value = v.station_name || '';
   $('#n-slots').value = String(sh.slots); $('#n-max').value = String(v.max_active);
   $('#n-direct').checked = v.direct.on;

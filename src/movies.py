@@ -905,3 +905,25 @@ def library(movies_root):
         if discs:
             out.append({"package": p, "title": discs[0]["meta"].get("title") or p.replace("_", " "), "discs": discs})
     return out
+
+
+def delete(movies_root, package, disc=None):
+    """Delete one disc of a movie (finished or not), or the whole movie when disc is None. Returns True when the
+    movie's folder is gone (no disc left)."""
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,80}", str(package or "")):
+        raise ValueError("That movie is not in the Movie Library.")
+    pd = os.path.join(movies_root, package)
+    discs = [n for n in (os.listdir(pd) if os.path.isdir(pd) else []) if re.fullmatch(r"Disc_\d+", n)]
+    if not discs:
+        raise ValueError("That movie is not in the Movie Library.")
+    if disc is None:
+        shutil.rmtree(pd)
+        return True
+    name = f"Disc_{int(disc):02d}"
+    if name not in discs:
+        raise ValueError(f"Disc {int(disc)} is not in the Movie Library.")
+    shutil.rmtree(os.path.join(pd, name))
+    if not any(re.fullmatch(r"Disc_\d+", n) for n in os.listdir(pd)):
+        shutil.rmtree(pd)
+        return True
+    return False

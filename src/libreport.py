@@ -1,5 +1,5 @@
 """The Library as a list, for records away from the app: LIBRARY_REPORT.html (printable, one table per game) and
-LIBRARY_LIST.csv (a spreadsheet, one row per disc) in the library folder. Built from the same data the Library page
+LIBRARY_LIST.csv (a spreadsheet, one row per disc) in the library folder. Built from the same data the Disc Library page
 shows; nothing in the library is changed. Both files are written whole (temporary file, then swapped in)."""
 import csv
 import html
@@ -20,7 +20,7 @@ OK = ("VERIFIED", "FILES_VERIFIED")
 
 
 def game_status(p):
-    """The game's badge, as the Library page works it out (pkgStatus in the page)."""
+    """The game's badge, as the Disc Library page works it out (pkgStatus in the page)."""
     st = [d.get("verification_status") or "" for d in p.get("discs") or []]
     if not st:
         return "FILES_ONLY" if p.get("has_files") else ""

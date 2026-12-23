@@ -220,6 +220,70 @@ class DownloadTests(unittest.TestCase):
         self.assertTrue((self.dir / "Game.iso.part").is_file())
 
 
+class BookAndVideoTests(unittest.TestCase):
+    """0.18.0: the same page finds books (PDF, EPUB) and videos (MP4) and each goes to its own library."""
+
+    def test_books_search_topics_in_titles_and_subjects(self):
+        q = iaget.build_query("books", "any", "dogs")
+        self.assertIn("mediatype:texts", q)
+        self.assertIn('format:(PDF OR "Text PDF" OR EPUB)', q)
+        self.assertIn("(title:(dogs) OR subject:(dogs))", q)
+        self.assertNotIn("ISO Image", q)
+
+    def test_books_ignore_the_operating_system(self):
+        self.assertEqual(iaget.build_query("books", "windows", "cats"), iaget.build_query("books", "any", "cats"))
+
+    def test_movies_find_disc_images_and_mp4_videos(self):
+        q = iaget.build_query("movies", "any", "")
+        self.assertIn('"ISO Image"', q)
+        self.assertIn('"MPEG4"', q)
+        self.assertIn('"h.264"', q)
+
+    def test_choices_say_which_content_uses_the_os_list_and_where_it_goes(self):
+        c = {x["id"]: x for x in iaget.choices()["content"]}
+        self.assertTrue(c["games"]["os"])
+        self.assertFalse(c["books"]["os"])
+        self.assertEqual(c["books"]["library"], "Book library")
+        self.assertEqual(c["games"]["library"], "Disc library")
+
+    def item(self, files):
+        with patch.object(iaget, "_get_json", return_value={"metadata": {"title": "Warriors", "creator": ["Erin Hunter"],
+                                                                         "subject": ["cats"], "language": "eng"},
+                                                            "files": files}):
+            return iaget.item("warriors")
+
+    def test_books_are_grouped_one_pdf_and_one_epub_each_originals_first(self):
+        files = [
+            {"name": "1. Into the Wild/Into the Wild.epub", "format": "EPUB", "source": "original", "size": "100", "sha1": "a" * 40},
+            {"name": "1. Into the Wild/Into the Wild.pdf", "format": "Text PDF", "source": "derivative", "size": "200", "sha1": "b" * 40},
+            {"name": "1. Into the Wild/Into the Wild_djvu.txt", "format": "DjVuTXT", "source": "derivative", "size": "9"},
+            {"name": "dogs.pdf", "format": "Text PDF", "source": "original", "size": "300", "sha1": "c" * 40},
+            {"name": "dogs.epub", "format": "EPUB", "source": "derivative", "size": "50", "sha1": "d" * 40},
+            {"name": "dogs_lcp.epub", "format": "LCP Encrypted EPUB", "source": "derivative", "size": "50"},
+            {"name": "__ia_thumb.jpg", "format": "Item Tile", "source": "original", "size": "5"},
+        ]
+        r = self.item(files)
+        books = {b["name"]: b for b in r["books"]}
+        self.assertEqual(sorted(books), ["Into the Wild", "dogs"])
+        self.assertEqual([f["name"] for f in books["dogs"]["files"]], ["dogs.pdf", "dogs.epub"])
+        self.assertEqual([f["format"] for f in books["Into the Wild"]["files"]], ["PDF", "EPUB"])
+        self.assertEqual(books["dogs"]["size"], 350)
+        self.assertEqual(r["author"], "Erin Hunter")
+        self.assertTrue(r["cover"])
+        self.assertEqual(r["discs"], [])
+
+    def test_videos_are_mp4_files_originals_first(self):
+        files = [
+            {"name": "film.mp4", "format": "MPEG4", "source": "original", "size": "1000", "sha1": "a" * 40},
+            {"name": "film.ogv", "format": "Ogg Video", "source": "derivative", "size": "900"},
+            {"name": "film_512kb.mp4", "format": "512Kb MPEG4", "source": "derivative", "size": "300", "sha1": "b" * 40},
+            {"name": "other.avi", "format": "Cinepack", "source": "original", "size": "10"},
+            {"name": "other.mp4", "format": "h.264", "source": "derivative", "size": "20", "sha1": "c" * 40},
+        ]
+        r = self.item(files)
+        self.assertEqual([v["name"] for v in r["videos"]], ["film.mp4", "other.mp4"])
+
+
 class ArchivePageTests(unittest.TestCase):
     """The app's /api/archive: a download is virus checked and goes into the library like a downloaded game."""
 

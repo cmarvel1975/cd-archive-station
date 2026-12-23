@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.18.0] - 2026-12-23
+
+### Added
+- **Book Library, and Internet Archive Search for books and videos.** Internet Archive Search now has Books in the Content list. Type a topic or title words, such as dogs or cats, and it finds books on archive.org whose title or subject matches and that have a PDF or EPUB anyone may download. Open an item to see its books (each one as PDF + EPUB when both exist), and press Download. The book comes from archive.org with the same SHA-1 check, resume and virus check as a disc, and goes into the new **Book Library** page with its cover, author, year and topics. There you can search your books, read a PDF right in the app (in a new window), open an EPUB in your PC's e-book reader (browsers can't show EPUB), open the folder or the archive.org page, or delete a book. A book that is already in the library shows "In your Book Library" instead of Download.
+- **Videos go into the Movie Library.** Searching Movies and video now also finds items with MP4 videos. An MP4 downloads into the Movie Library as its own disc (with a hash list), ready to play there. Disc images found the same way still go into the Disc Library. The operating system list is hidden for books, movies and music, where it means nothing.
+
+### Changed
+- **The menu is grouped by what you do, with plainer names.** Add: Disc Reader (was Station), Internet Archive Search (was Internet Archive). My libraries: Disc Library (was Library), Movie Library (was Movies), Book Library (new). Play: Mount & Play. Friends: Friends' Libraries (was Network), Share My Library (was Sharing). More: Settings, Logs. Each page heading matches its menu name, and messages that named a page use the new names. Disc Reader is still the page the app opens on. (A to Z was tried first; grouping by task puts the pages people use most at the top and the setup pages at the bottom.)
+- **Every library can delete what it holds.** The Movie Library now has a Delete button on each disc (the MP4 and the disc's original files), and on each "Not finished" disc (its saved original). Deleting a movie's last disc removes the movie and its cover. Nothing is deleted while a movie is being made. Deleting every copy of a game disc in the Disc Library now removes that disc's FLAC music copy too (it was left behind). Books can be deleted in the Book Library; games, discs, patches and covers already could.
+
+### Security
+- A book's PDF is served to the app window only after the app checks it starts like a real PDF, with "nosniff" so the browser never treats it as a web page, and only from inside the book's own folder. EPUBs are never shown inside the app: they open in the PC's own reader.
+
+### Tested
+- Tests: the Books query searches title and subject, asks only for PDF/EPUB and ignores the operating system; the Movies query finds disc images and MP4s; an item's books are grouped one PDF and one EPUB per book (the original first) and its videos one MP4 each; a book is filed with its record (author, formats, SHA-256) and cover, and listed with what can be read; the same book twice is refused, and another book with the same title gets its own folder; a fake PDF is not offered for reading; book files can't be reached outside their folder; a book with a virus is not added; an MP4 lands in the Movie Library as a disc and the same disc number twice is refused; open and delete only touch books; a movie disc, an unfinished disc and a whole movie can be deleted (the last disc takes the movie and its cover), bad names and missing discs are refused, and nothing is deleted while a movie is being made; deleting every copy of a disc removes its music copy, deleting one copy doesn't; every library page has a delete button.
+
 ## [0.17.0] - 2026-12-23
 
 ### Added
