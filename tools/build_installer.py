@@ -3,7 +3,7 @@ import base64, hashlib, io, os, re, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP_FILES = ["cdarchive.py", "nested.py", "salvage.py", "redump.py", "cooked.py", "rawgen.py", "station_ui.py", "ui_call.py",
-             "cdsector.py", "scsi.py", "deepread.py", "iso9660.py", "isowrite.py", "repair.py", "patches.py", "dvdifo.py", "tools.py", "mountplay.py", "share.py", "network.py", "direct.py", "drivecard.py", "beacon.py", "winerun.py", "wineextras.py", "importer.py", "imageconv.py", "movies.py", "artwork.py", "libmove.py", "safety.py", "hostos.py", "audioverify.py", "fixity.py", "discset.py", "protscan.py", "recovery.py", "subq.py", "musicbrainz.py", "musicflac.py", "chdcopy.py", "bugreport.py", "diagnose.py", "libreport.py", "drivehist.py", "iaget.py", "books.py",
+             "cdsector.py", "scsi.py", "deepread.py", "iso9660.py", "isowrite.py", "repair.py", "patches.py", "dvdifo.py", "tools.py", "mountplay.py", "share.py", "network.py", "direct.py", "drivecard.py", "beacon.py", "winerun.py", "wineextras.py", "importer.py", "imageconv.py", "movies.py", "artwork.py", "libmove.py", "safety.py", "hostos.py", "audioverify.py", "fixity.py", "discset.py", "protscan.py", "recovery.py", "subq.py", "musicbrainz.py", "musicflac.py", "chdcopy.py", "bugreport.py", "diagnose.py", "libreport.py", "drivehist.py", "iaget.py", "books.py", "multiget.py",
              "CDArchiveStation.ps1", "CDArchiveStation.Tray.ps1", "ui/index.html"]
 REDUMPER_TAG = "b779"
 

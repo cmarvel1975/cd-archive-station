@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.19.0] - 2026-12-23
+
+### Added
+- **Big downloads come in parallel pieces from every server that has the file.** archive.org keeps each item on two or three servers (two in the US and one in Canada), and one stream from one of them runs at about 13 to 15 MB/s. Now any file of 64 MB or more is fetched in 16 MB pieces over up to 8 connections at once (never more than 4 to one server), each taking the next piece from whichever server is free. Measured from the Fedora PC on the 760 MB Quake 2 disc: one stream 5.9 MB/s, 4 connections 13.8 MB/s, 8 connections 22.4 MB/s; the whole disc came down in 39 seconds, SHA-1 checked. A server that fails or sends the wrong bytes is tried less and then dropped, and its piece goes to another server. Servers differ a lot: measured from the Fedora PC on the Quake 2 disc, one ran at 19.5 MB/s, one at 8 MB/s and one at 0.5 MB/s. A server running at under a quarter of the fastest one's speed gets no new pieces, and at the end a piece still coming from a slow server is fetched again from a free fast one (whichever copy finishes first is kept), so one slow server can't hold up the whole download. A piece only counts when the server says exactly which bytes it sent and sends all of them. This covers disc images, books and videos from Internet Archive Search, and disc images that Repair fetches from archive.org (those are now checked against archive.org's SHA-1 too). Only archive.org's own servers are used, never torrents.
+- A stopped or cut-off big download keeps the pieces it has (listed in a small .part.json next to the file), and the next press of Download fetches only the missing ones. A half-finished download from an older version counts for the pieces it already holds. If no server will send pieces, the app falls back to one stream as before. Files inside a ZIP on archive.org (read through its ZIP view) still come in one stream.
+
+### Changed
+- **Books, documents and PDFs.** The Books choice in Internet Archive Search is now called "Books, documents and PDFs". It also finds documents and manuals: words are matched in the title, subject or description, and every kind of PDF that archive.org keeps (scanned "Image Container" PDFs and the searchable "Additional Text" copies too) counts. A searchable copy is shown with its book, not as a second book.
+
+### Tested
+- Tests: the Books, documents and PDFs query and label; every PDF kind counts; pieces come from every server and join up byte for byte; a server that is down or fails every other time is worked around; short pieces and pieces with the wrong byte range are never kept; when every server is down the pieces are kept for later; servers that only send whole files mean one stream; Stop keeps the pieces and the next try fetches only the rest; an old single-stream part file is kept; a wrong SHA-1 deletes the download; progress only goes up and ends at the size; a very slow server can't hold up the download; no more connections than allowed; only *.archive.org servers from the item's metadata are used; Internet Archive Search and Repair use the pieces for big files; a file inside a ZIP stays one stream.
+
 ## [0.18.0] - 2026-12-23
 
 ### Added

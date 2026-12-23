@@ -6,7 +6,9 @@ operating system. Items that can only be borrowed while logged in ("access-restr
 be downloaded. Titles that offer cracks, key generators or warez are left out too (the app never handles them).
 
 Download: one disc of an item (an ISO, or a CUE with its BINs) over plain HTTPS from archive.org/download/, into
-a folder of its own. A download that is cut off carries on from where it stopped (HTTP Range). Every file must
+a folder of its own. A file of 64 MB or more comes in parallel pieces from every archive.org server that holds the
+item (multiget.py: usually two in the US and one in Canada). A download that is cut off carries on from where it
+stopped (HTTP Range). Every file must
 match the SHA-1 that archive.org lists for it; a file that doesn't is deleted. The caller then runs the virus
 check (safety.check) and files the image like "Add a downloaded game" (importer.do_import).
 
@@ -19,6 +21,8 @@ import re
 import shutil
 import urllib.parse
 import urllib.request
+
+import multiget
 
 UA = {"User-Agent": "CDArchiveStation (disc search; +https://github.com/cmarvel1975/cd-archive-station)"}
 SEARCH_URL = "https://archive.org/advancedsearch.php"
@@ -39,7 +43,8 @@ CONTENT = [
      IMAGE_FORMATS, True, DISC),
     ("os", "Operating systems", 'mediatype:software AND (collection:(operatingsystemcds OR operatingsystemsoftware) OR '
                                 'subject:("operating system" OR "operating systems"))', IMAGE_FORMATS, True, DISC),
-    ("books", "Books", "mediatype:texts", '(PDF OR "Text PDF" OR EPUB)', False, BOOK),
+    ("books", "Books, documents and PDFs", "mediatype:texts",
+     '(PDF OR "Text PDF" OR "Image Container PDF" OR "Additional Text PDF" OR EPUB)', False, BOOK),
     ("movies", "Movies and video", "mediatype:movies", '("ISO Image" OR "Cue Sheet" OR "MPEG4" OR "h.264")', False, MOVIE),
     ("music", "Music and audio", "mediatype:audio", IMAGE_FORMATS, False, DISC),
 ]
@@ -83,7 +88,7 @@ def build_query(content, os_id, words=""):
     ws = _words(words)
     if ws:
         t = " AND ".join(ws)
-        q += f" AND (title:({t}) OR subject:({t}))" if content == "books" else f" AND title:({t})"
+        q += f" AND (title:({t}) OR subject:({t}) OR description:({t}))" if content == "books" else f" AND title:({t})"
     return q
 
 
@@ -192,7 +197,7 @@ def _plain(text):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", text or "")).strip()
 
 
-BOOK_FORMATS = {"PDF": "PDF", "Text PDF": "PDF", "EPUB": "EPUB"}
+BOOK_FORMATS = {"PDF": "PDF", "Text PDF": "PDF", "Image Container PDF": "PDF", "Additional Text PDF": "PDF", "EPUB": "EPUB"}
 VIDEO_FORMATS = ("MPEG4", "h.264", "512Kb MPEG4", "h.264 IA", "MPEG4 IA")
 MAX_LIST = 300
 
@@ -210,7 +215,10 @@ def _books(files, entry):
         n = str(f["name"])
         if not kind or not n.lower().endswith((".pdf", ".epub")):
             continue
-        by.setdefault(_stem(n), {}).setdefault(kind, []).append(f)
+        st = _stem(n)
+        if f.get("format") == "Additional Text PDF":           # archive.org's searchable copy: name_text.pdf
+            st = re.sub(r"_text$", "", st, flags=re.I)
+        by.setdefault(st, {}).setdefault(kind, []).append(f)
     out = []
     for st, kinds in sorted(by.items(), key=lambda kv: kv[0].lower()):
         fs = [dict(entry(_pick(kinds[k])), format=k) for k in ("PDF", "EPUB") if k in kinds]
@@ -231,6 +239,31 @@ def _videos(files, entry):
         f = entry(_pick(group))
         out.append({"name": f["name"], "size": f["size"], "files": [f]})
     return out[:MAX_LIST]
+
+
+HOST_RE = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.archive\.org")
+DIR_RE = re.compile(r"/[0-9]+/items/[A-Za-z0-9._-]+")
+
+
+def mirror_urls(meta, identifier, name):
+    """Every https URL of one file of an item: the servers archive.org lists as working for it (US and Canada),
+    then archive.org/download/ (which redirects to one of them). Only *.archive.org hosts are used."""
+    path = urllib.parse.quote(name)
+    out = []
+
+    def add(server, d):
+        server = str(server or "").lower()
+        if HOST_RE.fullmatch(server) and DIR_RE.fullmatch(str(d or "")):
+            u = f"https://{server}{d}/{path}"
+            if u not in out:
+                out.append(u)
+    for sv in meta.get("workable_servers") or [x for x in (meta.get("d1"), meta.get("d2")) if x]:
+        add(sv, meta.get("dir"))
+    for alt in ((meta.get("alternate_locations") or {}).get("workable") or []):
+        if isinstance(alt, dict):
+            add(alt.get("server"), alt.get("dir"))
+    out.append(f"https://archive.org/download/{urllib.parse.quote(identifier)}/{path}")
+    return out
 
 
 def _sha1(path):
@@ -270,6 +303,7 @@ def download(identifier, disc, dest_dir, progress=None, cancelled=None):
         raise RuntimeError(f"Not enough free space: the download needs {need / 2 ** 30:.1f} GB and the library drive "
                            f"has {free / 2 ** 30:.1f} GB free (the image needs as much again when it goes into the library).")
     done = 0
+    meta = None
     for f in files:
         out = f["out"]
         os.makedirs(os.path.dirname(out), exist_ok=True)
@@ -279,6 +313,25 @@ def download(identifier, disc, dest_dir, progress=None, cancelled=None):
             if progress:
                 progress(done, total)
             continue
+        if size >= multiget.SPLIT_AT:                   # big: parallel pieces from every server that has it
+            if meta is None:
+                try:
+                    meta = _get_json(f"https://archive.org/metadata/{urllib.parse.quote(identifier)}")
+                except Exception:                        # noqa: BLE001  archive.org/download/ alone still works
+                    meta = {}
+            base = done
+            try:
+                multiget.fetch(mirror_urls(meta, identifier, f["name"]), out, size, want, headers=UA, opener=_open,
+                               progress=(lambda a, b, base=base: progress(base + a, total)) if progress else None,
+                               cancelled=cancelled)
+                done += size
+                if progress:
+                    progress(done, total)
+                continue
+            except multiget.NoRanges:
+                for p in (out + ".part", out + ".part.json"):          # no server sends pieces: one stream
+                    if os.path.isfile(p):
+                        os.remove(p)
         part = out + ".part"
         start = os.path.getsize(part) if os.path.isfile(part) else 0
         if size and start > size:

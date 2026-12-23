@@ -226,9 +226,14 @@ class BookAndVideoTests(unittest.TestCase):
     def test_books_search_topics_in_titles_and_subjects(self):
         q = iaget.build_query("books", "any", "dogs")
         self.assertIn("mediatype:texts", q)
-        self.assertIn('format:(PDF OR "Text PDF" OR EPUB)', q)
-        self.assertIn("(title:(dogs) OR subject:(dogs))", q)
+        self.assertIn('format:(PDF OR "Text PDF" OR "Image Container PDF" OR "Additional Text PDF" OR EPUB)', q)
+        self.assertIn("(title:(dogs) OR subject:(dogs) OR description:(dogs))", q)
         self.assertNotIn("ISO Image", q)
+
+    def test_the_list_names_documents_and_pdfs_too(self):
+        c = {x["id"]: x for x in iaget.choices()["content"]}
+        self.assertEqual(c["books"]["label"], "Books, documents and PDFs")
+        self.assertEqual(iaget.BOOK_FORMATS["Image Container PDF"], "PDF")
 
     def test_books_ignore_the_operating_system(self):
         self.assertEqual(iaget.build_query("books", "windows", "cats"), iaget.build_query("books", "any", "cats"))
