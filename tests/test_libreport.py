@@ -91,6 +91,64 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(sorted(f for f in os.listdir(self.tmp.name)), ["LIBRARY_LIST.csv", "LIBRARY_REPORT.html"])
 
 
+COPIES = {("Malkari", 1): ["original", "music"], ("Mech_Warrior_3", 1): ["original", "fixed", "files"],
+          ("Mech_Warrior_3", 2): ["original"], ("Evil", 1): ["original"]}
+
+
+class CopiesAndMissingTests(unittest.TestCase):
+    """What each disc became (repaired, patched, extracted files, music as FLAC) and which discs of a set were
+    never saved: ROADMAP phase 8, "converted, skipped and unavailable content"."""
+
+    LIB = LIB + [{"package": "Half_Life", "title": "Half-Life", "discs": [disc(1, "VERIFIED"), disc(3, "VERIFIED")],
+                  "state": "COMPLETE", "copies": ["original"], "expected": 3, "size": 2}]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        cp = {**COPIES, ("Half_Life", 1): ["original"], ("Half_Life", 3): ["original", "patched"]}
+        self.out = libreport.export(self.LIB, self.tmp.name, now="2026-12-22 12:00",
+                                    copies_of=lambda pkg, n: cp.get((pkg, n), []))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def rows(self):
+        with open(os.path.join(self.tmp.name, "LIBRARY_LIST.csv"), encoding="utf-8-sig", newline="") as f:
+            return list(csv.DictReader(f))
+
+    def row(self, folder, disc_n):
+        return [x for x in self.rows() if x["Folder"] == folder and x["Disc"] == str(disc_n)][0]
+
+    def test_each_disc_lists_its_copies_in_plain_words(self):
+        self.assertEqual(self.row("Malkari", 1)["Copies"], "disc image; music as FLAC")
+        self.assertEqual(self.row("Mech_Warrior_3", 1)["Copies"], "disc image; repaired copy; files taken out")
+        self.assertEqual(self.row("Half_Life", 3)["Copies"], "disc image; patched copy")
+
+    def test_repaired_copy_is_per_disc_not_per_game(self):
+        self.assertEqual(self.row("Mech_Warrior_3", 1)["Repaired copy"], "yes")
+        self.assertEqual(self.row("Mech_Warrior_3", 2)["Repaired copy"], "")
+
+    def test_a_disc_missing_from_a_set_gets_its_own_row(self):
+        self.assertEqual(self.row("Half_Life", 2)["Status"], "Not saved: the set was closed without it")
+        self.assertEqual(self.row("Mech_Warrior_3", 2)["Status"], "Verified")
+        r = [x for x in self.rows() if x["Folder"] == "Half_Life"]
+        self.assertEqual([x["Disc"] for x in r], ["1", "2", "3"])
+
+    def test_a_disc_not_read_yet_in_an_open_set(self):
+        lib = [{"package": "Gunlok", "title": "Gunlok", "discs": [disc(2, "VERIFIED")], "state": "IN_PROGRESS",
+                "copies": ["original"], "expected": 2, "size": 1}]
+        libreport.export(lib, self.tmp.name, now="x")
+        self.assertEqual(self.row("Gunlok", 1)["Status"], "Not saved yet")
+
+    def test_report_shows_copies_and_missing_discs(self):
+        h = open(os.path.join(self.tmp.name, "LIBRARY_REPORT.html"), encoding="utf-8").read()
+        self.assertIn("<th>Copies</th>", h)
+        self.assertIn("disc image; music as FLAC", h)
+        self.assertIn("Not saved: the set was closed without it", h)
+
+    def test_counts_only_saved_discs(self):
+        self.assertEqual(self.out["discs"], 6)
+
+
 class ExportEndpointTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -120,6 +178,16 @@ class ExportEndpointTests(unittest.TestCase):
                 return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
+
+    def test_copies_come_from_the_library_folders(self):
+        for c, pkg in (("original", "Malkari"), ("music", "Malkari"), ("fixed", "Mech_Warrior_3")):
+            os.makedirs(os.path.join(self.tmp.name, c, pkg, "Disc_01"))
+        self.post()
+        with open(os.path.join(self.tmp.name, "LIBRARY_LIST.csv"), encoding="utf-8-sig", newline="") as f:
+            r = {(x["Folder"], x["Disc"]): x for x in csv.DictReader(f)}
+        self.assertEqual(r[("Malkari", "1")]["Copies"], "disc image; music as FLAC")
+        self.assertEqual(r[("Mech_Warrior_3", "1")]["Copies"], "repaired copy")
+        self.assertEqual(r[("Mech_Warrior_3", "2")]["Copies"], "")
 
     def test_writes_both_files_and_opens_the_report(self):
         code, body = self.post()

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.14] - 2026-12-22
+
+### Added
+- **Export list shows what each disc became and which discs are missing.** Each disc now has a "Copies" column in plain words: disc image, repaired copy, patched copy, files taken out, music as FLAC. "Repaired copy" is now per disc (before, every disc of a game said "yes" when any one disc had a repaired copy). A set with discs not yet saved gets a row for each missing disc: "Not saved yet" while the set is open, "Not saved: the set was closed without it" once it is closed, so a printout shows the gaps.
+
+### Tested
+- Tests: copies per disc in plain words, repaired copy per disc, a row for a missing disc in a closed set and in an open set, the report shows the new column and rows, the disc count still counts only saved discs, and the app reads the copies from the library folders (original, fixed, patched, files, music). Checked the report in a real browser: no page errors, columns fit at 1100 px.
+
 ## [0.16.13] - 2026-12-22
 
 ### Added

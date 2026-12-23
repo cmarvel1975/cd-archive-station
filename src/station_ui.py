@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.16.13"
+APP_VERSION = "0.16.14"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -1047,6 +1047,12 @@ def known_disc_count(a, pkg, gs, rs):
     nums = [int(r["disc_number"]) for r in rs
             if r.get("software_package") == pkg and str(r.get("disc_number", "")).isdigit()]
     return max(nums) if nums else 1
+
+
+def disc_copies(pkg, n):
+    """The library folders that hold disc n of a game: original, fixed, patched, files, and music (FLAC tracks)."""
+    d = f"Disc_{int(n):02d}"
+    return [c for c in COPIES + ("music",) if os.path.isdir(os.path.join(library_root(), c, pkg, d))]
 
 
 def library():
@@ -2933,7 +2939,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/library_export":
             import libreport
             try:
-                res = libreport.export(library(), library_root(), time.strftime("%Y-%m-%d %H:%M"))
+                res = libreport.export(library(), library_root(), time.strftime("%Y-%m-%d %H:%M"), copies_of=disc_copies)
             except OSError as e:
                 return self._send(409, {"ok": False, "message": f"Could not write the list into the library folder: {e}"})
             try:
