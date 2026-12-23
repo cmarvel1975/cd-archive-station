@@ -458,6 +458,43 @@ class ArchivePageTests(unittest.TestCase):
                          [("ok_item", ""), ("x-crack", "offers cracks or key generators"), ("cod", "can only be borrowed")])
         self.assertEqual(r["hidden"], 2)
 
+    def test_the_download_button_on_a_result_queues_every_disc_not_already_had(self):
+        q = self.queue_here()
+        with open(os.path.join(self.lib, "INVENTORY.csv"), "w", newline="", encoding="utf-8") as f:
+            f.write("package,disc,notes\n")
+            f.write('Pharaoh,1,"downloaded from https://archive.org/details/Some_Item (Game.iso); x"\n')
+        with patch.object(iaget, "item", return_value=self.item()):
+            ok, msg = self.ui.ia_op({"op": "getall", "id": "Some_Item"})
+            self.assertTrue(ok, msg)
+            self.assertIn("1 file added", msg)
+            self.assertEqual([(j["name"], j["number"]) for j in q.list()], [("Game2.iso", 2)])
+            ok, msg = self.ui.ia_op({"op": "getall", "id": "Some_Item"})
+        self.assertFalse(ok)
+        self.assertIn("already in your libraries or the download queue", msg)
+
+    def test_an_item_with_many_files_must_be_opened_to_pick(self):
+        self.queue_here()
+        it = self.item()
+        it["discs"] = [dict(self.disc, name=f"Game{i}.iso") for i in range(12)]
+        with patch.object(iaget, "item", return_value=it):
+            ok, msg = self.ui.ia_op({"op": "getall", "id": "Some_Item"})
+        self.assertFalse(ok)
+        self.assertIn("12 files", msg)
+
+    def test_search_passes_rows_per_page_and_sort_order(self):
+        self.queue_here()
+        with patch.object(iaget, "_get_json", return_value={"response": {"numFound": 0, "docs": []}}) as g:
+            ok, r = self.ui.ia_op({"op": "search", "content": "books", "os": "any", "rows": 100, "sort": "title"})
+        url = g.call_args[0][0]
+        self.assertIn("rows=100", url)
+        self.assertIn("titleSorter", url)
+        self.assertEqual(r["rows"], 100)
+        with patch.object(iaget, "_get_json", return_value={"response": {"numFound": 0, "docs": []}}) as g:
+            self.ui.ia_op({"op": "search", "content": "books", "os": "any", "rows": 5000, "sort": "evil"})
+        url = g.call_args[0][0]
+        self.assertIn("rows=50", url)
+        self.assertIn("downloads+desc", url)
+
     def test_only_archive_org_item_pages_can_be_opened(self):
         ok, _ = self.ui.ia_op({"op": "url", "url": "https://evil.example/details/x"})
         self.assertFalse(ok)
