@@ -43,7 +43,8 @@ CONTENT = [
      IMAGE_FORMATS, True, DISC),
     ("os", "Operating systems", 'mediatype:software AND (collection:(operatingsystemcds OR operatingsystemsoftware) OR '
                                 'subject:("operating system" OR "operating systems"))', IMAGE_FORMATS, True, DISC),
-    ("books", "Books", "mediatype:texts", '(PDF OR "Text PDF" OR EPUB)', False, BOOK),
+    ("books", "Books, documents and PDFs", "mediatype:texts",
+     '(PDF OR "Text PDF" OR "Image Container PDF" OR "Additional Text PDF" OR EPUB)', False, BOOK),
     ("movies", "Movies and video", "mediatype:movies", '("ISO Image" OR "Cue Sheet" OR "MPEG4" OR "h.264")', False, MOVIE),
     ("music", "Music and audio", "mediatype:audio", IMAGE_FORMATS, False, DISC),
 ]
@@ -87,7 +88,7 @@ def build_query(content, os_id, words=""):
     ws = _words(words)
     if ws:
         t = " AND ".join(ws)
-        q += f" AND (title:({t}) OR subject:({t}))" if content == "books" else f" AND title:({t})"
+        q += f" AND (title:({t}) OR subject:({t}) OR description:({t}))" if content == "books" else f" AND title:({t})"
     return q
 
 
@@ -196,7 +197,7 @@ def _plain(text):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", text or "")).strip()
 
 
-BOOK_FORMATS = {"PDF": "PDF", "Text PDF": "PDF", "EPUB": "EPUB"}
+BOOK_FORMATS = {"PDF": "PDF", "Text PDF": "PDF", "Image Container PDF": "PDF", "Additional Text PDF": "PDF", "EPUB": "EPUB"}
 VIDEO_FORMATS = ("MPEG4", "h.264", "512Kb MPEG4", "h.264 IA", "MPEG4 IA")
 MAX_LIST = 300
 
@@ -214,7 +215,10 @@ def _books(files, entry):
         n = str(f["name"])
         if not kind or not n.lower().endswith((".pdf", ".epub")):
             continue
-        by.setdefault(_stem(n), {}).setdefault(kind, []).append(f)
+        st = _stem(n)
+        if f.get("format") == "Additional Text PDF":           # archive.org's searchable copy: name_text.pdf
+            st = re.sub(r"_text$", "", st, flags=re.I)
+        by.setdefault(st, {}).setdefault(kind, []).append(f)
     out = []
     for st, kinds in sorted(by.items(), key=lambda kv: kv[0].lower()):
         fs = [dict(entry(_pick(kinds[k])), format=k) for k in ("PDF", "EPUB") if k in kinds]
