@@ -1800,7 +1800,7 @@ def _dl_run(j, check=None):
             have = books.find(books_root(), it["id"], f["path"])
             if have:
                 raise RuntimeError(f"{have['title']} is already in your Book Library.")
-            r = ia_book(it, f, j["title"], check)
+            r = ia_book(it, f, j["title"], check, into=j.get("folder") or "")
             lib, msg = "books", f"{r['title']} is in your Book Library. Open Book Library to read it."
         elif kind == "video":
             r = ia_video(it, f, j["title"], j["number"], check)
@@ -1966,8 +1966,9 @@ def _ia_cleanup(folder):
         pass
 
 
-def ia_book(it, book, title, check=None):
-    """Download one book of an archive.org item (its PDF and EPUB), virus check it and file it in the Book Library."""
+def ia_book(it, book, title, check=None, into=""):
+    """Download one book of an archive.org item (its PDF and EPUB), virus check it and file it in the Book Library
+    (in its folder of books "into", when one was picked)."""
     import books
     import iaget
     folder = ia_folder(it["id"], book["path"])
@@ -1986,7 +1987,8 @@ def ia_book(it, book, title, check=None):
                   {"title": title, "author": it.get("author", ""), "year": it.get("year", ""),
                    "subjects": it.get("subjects", []), "language": it.get("language", ""),
                    "source": it["url"], "item": it["id"], "book": book["path"], "license": it.get("license", ""),
-                   "description": it.get("description", ""), "virus_check": verdicts[0] if verdicts else ""})
+                   "description": it.get("description", ""), "virus_check": verdicts[0] if verdicts else ""},
+                  into=into)
     _ia_cleanup(folder)
     return r
 
@@ -2107,6 +2109,7 @@ def ia_op(d):
         if len(picks) > IA_GETALL_MAX:
             return False, f"This item has {len(picks)} files to download. Open it and pick the ones you want."
         many_books = len(it["books"]) > 1
+        shelf = books.folder_name(str(d.get("folder") or ""))
         added = 0
         for kind, i, x in picks:
             title = it["title"][:80]
@@ -2115,7 +2118,8 @@ def ia_op(d):
             number = x.get("disc") or (i + 1) if kind != "book" else 1
             try:
                 dlq().add({"item": it["id"], "kind": kind, "name": x["name"], "title": title,
-                           "number": max(1, min(99, int(number))), "size": x.get("size", 0)})
+                           "number": max(1, min(99, int(number))), "size": x.get("size", 0),
+                           "folder": shelf if kind == "book" else ""})
                 added += 1
             except ValueError:
                 pass
@@ -2138,8 +2142,12 @@ def ia_op(d):
         except (TypeError, ValueError):
             number = 1
         try:
+            shelf = ""
+            if kind == "book":
+                import books
+                shelf = books.folder_name(str(d.get("folder") or ""))
             dlq().add({"item": it["id"], "kind": kind, "name": disc["name"], "title": title, "number": number,
-                       "size": disc.get("size", 0)})
+                       "size": disc.get("size", 0), "folder": shelf})
         except ValueError as e:
             return False, str(e)
         ahead = dlq().counts()
@@ -2198,8 +2206,36 @@ def book_op(d):
         threading.Thread(target=book_pdf, args=(pkg, epub, title), daemon=True).start()
         return True, "started"
     if op == "list":
-        return True, {"books": books.library(books_root()), "root": books_root()}
+        fl = books.folders(books_root())
+        chosen = cfg().get("book_folder") or ""
+        return True, {"books": books.library(books_root()), "root": books_root(), "folders": fl,
+                      "folder": chosen if chosen in fl else ""}
+    if op in ("newfolder", "setfolder", "rmfolder"):     # the folder drop-down: new downloads go to the chosen folder
+        name = str(d.get("name") or "")
+        try:
+            if op == "newfolder":
+                name = books.make_folder(books_root(), name)
+            elif op == "rmfolder":
+                books.remove_folder(books_root(), name)
+            elif name and name not in books.folders(books_root()):
+                return False, "That folder is not in the Book Library."
+        except ValueError as e:
+            return False, str(e)
+        c = cfg()
+        keep = "" if op == "rmfolder" and c.get("book_folder") == name else (c.get("book_folder") or "")
+        c["book_folder"] = name if op != "rmfolder" else keep
+        save_cfg(c)
+        msg = {"newfolder": f"Folder {name.replace('_', ' ')} made. New books go into it.",
+               "rmfolder": f"Folder {name.replace('_', ' ')} removed.",
+               "setfolder": f"New books go into {name.replace('_', ' ')}." if name else "New books go into the Book Library itself."}[op]
+        return True, {"message": msg, "folder": c["book_folder"], "folders": books.folders(books_root())}
     pkg = str(d.get("package", ""))
+    if op == "move":
+        try:
+            new = books.move(books_root(), pkg, books.folder_name(str(d.get("folder") or "")))
+        except (ValueError, OSError) as e:
+            return False, str(e) if isinstance(e, ValueError) else f"Could not move the book: {e}"
+        return True, {"message": "Moved.", "package": new}
     if op == "open":                                     # the PC's own reader (EPUB, or any of the book's files)
         p = books.book_file(books_root(), pkg, str(d.get("file", "")))
         if not p:
@@ -2976,6 +3012,8 @@ def _file_book(t, folder, src):
     if not os.path.isfile(rec):
         raise ValueError("the download holds no book (book.json is missing)")
     root = books_root()
+    parts = str(t.get("package") or "").split("/")
+    into = books.folder_name(parts[1]) if len(parts) == 3 else ""       # books/<Folder>/<Book>: keep the friend's folder
     base = books.safe_package(t["title"])
     try:
         with open(rec, encoding="utf-8") as f:
@@ -2985,14 +3023,12 @@ def _file_book(t, folder, src):
         meta, have = {}, None
     if have:
         raise ValueError(f"{have['title']} is already in your Book Library")
-    pkg, n = base, 1
-    while os.path.exists(os.path.join(root, pkg)):
-        n += 1
-        pkg = f"{base}_{n}"
-    dest = os.path.join(root, pkg)
+    parent, into = books._folder_dir(root, into)
+    name = books._free_name(parent, base)
+    dest = os.path.join(parent, name)
     if not inside_roots(dest):
         raise ValueError("that download would land outside your library; not filed")
-    os.makedirs(root, exist_ok=True)
+    os.makedirs(parent, exist_ok=True)
     shutil.move(folder, dest)
     try:                                            # say where it came from, on top of where the friend got it
         meta["source"] = f"{src}" + (f" ({meta['source']})" if meta.get("source") else "")

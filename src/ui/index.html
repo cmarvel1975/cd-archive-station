@@ -367,6 +367,17 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
 .book img.cover{width:64px;height:84px;object-fit:cover;border-radius:10px;box-shadow:0 8px 20px -10px #000}
 .book .art{width:64px;height:84px;border-radius:10px;background:linear-gradient(160deg,hsl(var(--h,200) 60% 45%),hsl(var(--h,200) 60% 25%))}
 .book.hl{outline:2px solid var(--accent);outline-offset:2px}
+.bkfolders{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;margin-bottom:18px}
+.bkfolder{display:flex;gap:14px;align-items:center;padding:14px 16px;cursor:pointer;text-align:left;width:100%;color:inherit;font:inherit;border:1px solid var(--line)}
+.bkfolder:hover,.bkfolder:focus-visible{border-color:var(--accent)}
+.bkfolder .ficon{width:44px;height:36px;flex:none;border-radius:8px;display:grid;place-items:center;background:linear-gradient(160deg,hsl(38 80% 55%),hsl(30 75% 38%));color:#fff}
+.bkfolder b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bkpath{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.bkpath b{font:650 18px/1.2 var(--disp)}
+.bkhead{margin:4px 0 10px;font:650 13px/1.2 var(--disp);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.fpop{position:fixed;left:50%;top:20vh;transform:translateX(-50%);width:min(440px,92vw);z-index:22;display:none;background:var(--panel-solid);border:1px solid var(--line);border-radius:16px;box-shadow:0 30px 80px rgba(0,0,0,.5);padding:20px}
+.fpop.open{display:block}
+.fpop h2{margin:0 0 12px}
 .book .artacts{display:flex;gap:6px}
 .book .btns{display:flex;flex-wrap:wrap}
 .book .btns .btn{min-width:120px}
@@ -653,8 +664,10 @@ body:not(.lx) .lx-only{display:none!important}
     <!-- BOOKS -->
     <section class="view" id="v-books">
       <div class="top"><div><h1>Book Library</h1><p id="bk-sum">Books you downloaded with Internet Archive Search. PDFs open right here; EPUBs open in your PC's e-book reader, or press Make a PDF.</p></div>
-        <div class="btns"><button class="btn primary" id="bk-find" title="Find books on archive.org" aria-label="Find books on archive.org">Find books</button></div></div>
-      <div class="frow" style="grid-template-columns:1fr;margin-bottom:14px"><div><label class="f" for="bk-q">Search your books</label><input class="in" id="bk-q" maxlength="80" placeholder="Title, author or topic"></div></div>
+        <div class="btns" style="display:flex;gap:8px"><button class="btn" id="bk-newfolder" title="Make a new folder for books" aria-label="Make a new folder for books">New folder</button><button class="btn primary" id="bk-find" title="Find books on archive.org" aria-label="Find books on archive.org">Find books</button></div></div>
+      <div class="frow" style="grid-template-columns:1fr minmax(220px,320px);margin-bottom:14px"><div><label class="f" for="bk-q">Search your books</label><input class="in" id="bk-q" maxlength="80" placeholder="Title, author or topic"></div>
+        <div><label class="f" for="bk-into">New downloads go into</label><select class="in" id="bk-into"></select></div></div>
+      <div class="bkpath" id="bk-path" style="display:none"><button class="iconbtn" id="bk-back" title="Back to all folders" aria-label="Back to all folders"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button><b id="bk-at"></b><span class="muted" id="bk-atsum"></span></div>
       <div id="bk-list" class="muted">No books yet. Press Find books, pick Books, type a topic such as dogs or cats, and download one.</div>
     </section>
 
@@ -690,6 +703,8 @@ body:not(.lx) .lx-only{display:none!important}
               <div id="ia-oswrap"><label class="f" for="ia-os">Operating system</label><select class="in" id="ia-os"></select></div></div>
             <div class="frow" style="grid-template-columns:1fr auto"><div><label class="f" for="ia-words" id="ia-wlabel">Title words (optional)</label><input class="in" id="ia-words" maxlength="120" placeholder="e.g. quake"></div>
               <div style="align-self:end"><button class="btn primary" id="ia-search">Search</button></div></div>
+            <div class="frow" id="ia-folderrow" style="grid-template-columns:1fr auto;display:none"><div><label class="f" for="ia-folder">Save books into</label><select class="in" id="ia-folder"></select></div>
+              <div style="align-self:end"><button class="iconbtn" id="ia-newfolder" title="Make a new folder for books" aria-label="Make a new folder for books"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg></button></div></div>
             <div id="ia-found" class="muted" style="font-size:13.5px;margin-top:12px">Pick what you want and press Search. Only items that anyone may download are shown.</div>
             <div class="ia-filters" id="ia-filters" style="display:none">
               <label><input type="checkbox" id="ia-hidehave"> Hide what I already have <span class="muted" id="ia-havecount"></span></label>
@@ -931,6 +946,8 @@ body:not(.lx) .lx-only{display:none!important}
     <button class="iconbtn" id="pop-close" title="Close the preview" aria-label="Close the preview"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
   <iframe id="pop-frame" title="Book preview from archive.org" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" allow="fullscreen"></iframe>
 </div>
+<div class="fpop" id="fpop" role="dialog" aria-modal="true" aria-labelledby="fpop-title"><h2 id="fpop-title">New folder</h2><div id="fpop-body"></div>
+  <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn" id="fpop-cancel">Cancel</button><button class="btn primary" id="fpop-ok">Make folder</button></div></div>
 <aside class="drawer" id="drawer"></aside>
 <div id="toast"></div>
 
@@ -1070,6 +1087,8 @@ function iarchKind() {
   const book = c.id === 'books';
   $('#ia-wlabel').textContent = book ? 'Topic or title words' : 'Title words (optional)';
   $('#ia-words').placeholder = book ? 'e.g. dogs, cats, game manual, tax forms' : c.id === 'movies' ? 'e.g. night of the living dead' : 'e.g. quake';
+  $('#ia-folderrow').style.display = book ? '' : 'none';
+  if (book) loadBooks();
 }
 $('#ia-content').onchange = iarchKind;
 async function iarchSearch(page) {
@@ -1149,7 +1168,7 @@ function drawIAResults() {
 }
 async function iarchGetAll(id, btn) {
   if (btn) btn.disabled = true;
-  try { toast(await iarchOp({op:'getall', id})); const x = (IA.results || []).find(y => y.id === id); if (x) x.queued = true; drawIAResults(); }
+  try { toast(await iarchOp({op:'getall', id, folder:BK.into})); const x = (IA.results || []).find(y => y.id === id); if (x) x.queued = true; drawIAResults(); }
   catch (e) { toast(e.message); if (btn) btn.disabled = false; if (/Open it and pick/.test(e.message)) iarchItem(id); }
 }
 function drawPager(total, page, rows) {
@@ -1202,7 +1221,7 @@ async function iarchItem(id) {
     <div style="min-width:0;flex:1">${head}<div class="btns" style="display:flex;gap:8px;margin-bottom:8px"><button class="btn primary" id="ia-prevtop" title="Look inside before you download" aria-label="Preview ${esc(it.title)}">${iaIco('look')} Preview</button></div></div></div>` : head) + `
     <div class="frow" style="grid-template-columns:1fr"><div><label class="f" for="ia-title">Title in your library</label><input class="in" id="ia-title" maxlength="80" value="${esc(it.title)}"></div></div>
     ${it.license ? `<p class="muted" style="font-size:13px;margin:0 0 8px">License: ${esc(it.license)}</p>` : ''}
-    ${part('Disc images, to the Disc Library', discs)}${part('Books, to the Book Library', bks)}${part('Videos, to the Movie Library', vids)}
+    ${part('Disc images, to the Disc Library', discs)}${part('Books, to the Book Library' + (BK.into ? ' folder ' + esc(BK.into.replace(/_/g, ' ')) : ''), bks)}${part('Videos, to the Movie Library', vids)}
     ${discs || bks || vids ? '' : '<div class="muted">This item has no disc image, PDF or EPUB book, or MP4 video to download.</div>'}
     <div class="btns" style="margin-top:12px"><button class="btn" id="ia-page" title="Open the item page on archive.org" aria-label="Open the item page on archive.org">archive.org page</button></div>`;
   $('#ia-page').onclick = () => iarchOp({op:'url', url:it.url}).catch(e => toast(e.message));
@@ -1213,7 +1232,7 @@ async function iarchItem(id) {
     // a collection of many books: each book keeps its own name unless the title box was changed
     let title = $('#ia-title').value;
     if (kind === 'book' && it.books.length > 1 && title === it.title) title = d.name.replace(/[_]+/g, ' ');
-    try { toast(await iarchOp({op:'download', kind, id:it.id, disc:d.name, title, number:n ? n.value : 1})); IA.watch = true; iarchItem(it.id); }
+    try { toast(await iarchOp({op:'download', kind, id:it.id, disc:d.name, title, number:n ? n.value : 1, folder:kind === 'book' ? BK.into : ''})); IA.watch = true; iarchItem(it.id); }
     catch (e) { toast(e.message); }
   };
   box.querySelectorAll('[data-iadl]').forEach(b => b.onclick = () => { const [kind, i] = b.dataset.iadl.split('|'); start(kind, i); });
@@ -1266,12 +1285,48 @@ $('#dl-stop').onclick = () => iarchOp({op:'cancel'}).catch(e => toast(e.message)
 $('#dl-clear').onclick = async () => { try { drawQueue(await iarchOp({op:'qclear'}), IA.last); } catch (e) { toast(e.message); } };
 $('#dl-find').onclick = () => document.querySelector('.nav[data-view=ia]').click();
 /* book library */
-const BK = {list:[], show:null, making:null};
+const BK = {list:[], show:null, making:null, folders:[], into:'', at:null};   // at: the folder being browsed (null = all folders)
+const fname = f => f ? f.replace(/_/g, ' ') : 'Book Library';
+const folderOptions = sel => '<option value="">Book Library (no folder)</option>' +
+  BK.folders.map(f => `<option value="${esc(f)}"${f === sel ? ' selected' : ''}>${esc(fname(f))}</option>`).join('');
+function fillFolderSelects() { for (const id of ['#ia-folder', '#bk-into']) $(id).innerHTML = folderOptions(BK.into); }
+async function setInto(v) {
+  try { const r = await bookOp({op:'setfolder', name:v}); BK.into = r.folder; fillFolderSelects(); toast(r.message); } catch (e) { toast(e.message); fillFolderSelects(); }
+}
+$('#ia-folder').onchange = e => setInto(e.target.value);
+$('#bk-into').onchange = e => setInto(e.target.value);
+let FPOP = null;
+function openFpop(title, body, okLabel, onOk) {
+  $('#fpop-title').textContent = title; $('#fpop-body').innerHTML = body; $('#fpop-ok').textContent = okLabel; FPOP = onOk;
+  $('#fpop').classList.add('open'); $('#scrim').classList.add('open');
+  const first = $('#fpop-body').querySelector('input,select'); if (first) first.focus();
+}
+function closeFpop() { if (!$('#fpop').classList.contains('open')) return; $('#fpop').classList.remove('open'); if (!$('#pop').classList.contains('open') && !$('#drawer').classList.contains('open')) $('#scrim').classList.remove('open'); FPOP = null; }
+$('#fpop-cancel').onclick = closeFpop;
+$('#fpop-ok').onclick = async () => { if (!FPOP) return; const b = $('#fpop-ok'); b.disabled = true;
+  try { await FPOP(); closeFpop(); } catch (e) { toast(e.message); } finally { b.disabled = false; } };
+$('#fpop-body').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#fpop-ok').click(); } };
+function newFolder() {
+  openFpop('New folder', '<label class="f" for="fpop-name">Folder name</label><input class="in" id="fpop-name" maxlength="40" placeholder="e.g. BattleTech">' +
+    '<p class="muted" style="font-size:13px;margin:8px 0 0">New book downloads go into this folder until you pick another one.</p>', 'Make folder', async () => {
+    const r = await bookOp({op:'newfolder', name:$('#fpop-name').value});
+    BK.folders = r.folders; BK.into = r.folder; fillFolderSelects(); toast(r.message); drawBooks(); });
+}
+$('#bk-newfolder').onclick = newFolder;
+$('#ia-newfolder').onclick = newFolder;
+function moveBook(pkg, title, from) {
+  openFpop('Move ' + title, `<label class="f" for="fpop-sel">Move to</label><select class="in" id="fpop-sel">${folderOptions(from)}</select>` +
+    '<p class="muted" style="font-size:13px;margin:8px 0 0">Need a new folder? Press New folder on the Book Library page first.</p>', 'Move', async () => {
+    const to = $('#fpop-sel').value; if (to === from) return;
+    await bookOp({op:'move', package:pkg, folder:to}); toast(`Moved ${title} to ${fname(to)}.`); loadBooks(); });
+}
+$('#bk-back').onclick = () => { BK.at = null; drawBooks(); };
 const bookUrl = (pkg, file) => `/api/book?package=${encodeURIComponent(pkg)}&file=${encodeURIComponent(file)}&t=${encodeURIComponent(T)}`;
 async function bookOp(body) { return opResult(await api('/api/books', body)); }
 async function loadBooks() {
   let r; try { r = await bookOp({op:'list'}); } catch (e) { toast(e.message); return; }
-  BK.list = r.books || [];
+  BK.list = r.books || []; BK.folders = r.folders || []; BK.into = r.folder || ''; fillFolderSelects();
+  if (BK.at !== null && BK.at !== '' && !BK.folders.includes(BK.at)) BK.at = null;
   const n = BK.list.length, size = BK.list.reduce((a, b) => a + (b.size || 0), 0);
   $('#bk-sum').textContent = n ? `${n} book${n > 1 ? 's' : ''} · ${fmtB(size)}. PDFs open right here; EPUBs open in your PC's e-book reader, or press Make a PDF.`
     : "Books you downloaded with Internet Archive Search. PDFs open right here; EPUBs open in your PC's e-book reader, or press Make a PDF.";
@@ -1279,14 +1334,28 @@ async function loadBooks() {
 }
 function drawBooks() {
   const q = $('#bk-q').value.trim().toLowerCase();
-  const items = BK.list.filter(b => !q || [b.title, b.author, b.year, ...(b.subjects || [])].join(' ').toLowerCase().includes(q));
+  // browse: the top shows every folder and the books in no folder; a folder shows its own books; a search looks everywhere
+  const top = !q && BK.at === null && BK.folders.length > 0;
+  const items = BK.list.filter(b => q ? [b.title, b.author, b.year, b.folder, ...(b.subjects || [])].join(' ').toLowerCase().includes(q)
+    : BK.at === null ? (!BK.folders.length || !b.folder) : b.folder === BK.at);
+  const inFolder = !q && BK.at !== null;
+  $('#bk-path').style.display = inFolder ? '' : 'none';
+  if (inFolder) { const all = BK.list.filter(b => b.folder === BK.at);
+    $('#bk-at').textContent = fname(BK.at); $('#bk-atsum').textContent = `${all.length} book${all.length !== 1 ? 's' : ''} · ${fmtB(all.reduce((a, b) => a + (b.size || 0), 0))}`; }
   const ic = (d) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-  $('#bk-list').innerHTML = !BK.list.length ? 'No books yet. Press Find books, pick Books, type a topic such as dogs or cats, and download one.'
-    : !items.length ? 'No book matches that search.'
-    : items.map((b, n) => `<div class="card glass book${BK.show === b.package ? ' hl' : ''}" id="bk-${esc(b.package)}" style="margin-bottom:12px">
+  const tiles = top ? '<div class="bkfolders">' + BK.folders.map(f => { const bs = BK.list.filter(b => b.folder === f);
+      return `<button class="card glass bkfolder" data-bkat="${esc(f)}" title="Open the ${esc(fname(f))} folder" aria-label="Open the ${esc(fname(f))} folder, ${bs.length} books">
+        <span class="ficon">${ic('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>')}</span>
+        <span style="min-width:0"><b>${esc(fname(f))}</b><span class="muted" style="font-size:13px">${bs.length} book${bs.length !== 1 ? 's' : ''} · ${fmtB(bs.reduce((a, b) => a + (b.size || 0), 0))}</span></span></button>`; }).join('') + '</div>'
+      + (items.length ? '<div class="bkhead">Not in a folder</div>' : '') : '';
+  const empty = inFolder ? `<p>This folder is empty.</p><button class="btn" id="bk-rmfolder" title="Remove this empty folder" aria-label="Remove the empty folder ${esc(fname(BK.at))}">Remove the folder</button>` : '';
+  $('#bk-list').innerHTML = !BK.list.length && !BK.folders.length ? 'No books yet. Press Find books, pick Books, type a topic such as dogs or cats, and download one.'
+    : q && !items.length ? 'No book matches that search.'
+    : !items.length ? tiles + (empty || (top ? '' : 'No books here yet.'))
+    : tiles + items.map((b, n) => `<div class="card glass book${BK.show === b.package ? ' hl' : ''}" id="bk-${esc(b.package)}" style="margin-bottom:12px">
       ${b.cover ? `<img class="cover" alt="" src="${bookUrl(b.package, 'cover.jpg')}">` : `<div class="art" style="--h:${(n * 67) % 360}" aria-hidden="true"></div>`}
       <div style="min-width:0"><b>${esc(b.title)}</b> <span class="muted">${esc(b.year)}</span>
-        <div class="muted" style="font-size:13px;margin-top:4px">${b.author ? 'by ' + esc(b.author) + ' · ' : ''}${b.files.map(f => esc(f.format)).join(' + ')} · ${fmtB(b.size)}</div>
+        <div class="muted" style="font-size:13px;margin-top:4px">${q && b.folder ? 'in ' + esc(fname(b.folder)) + ' · ' : ''}${b.author ? 'by ' + esc(b.author) + ' · ' : ''}${b.files.map(f => esc(f.format)).join(' + ')} · ${fmtB(b.size)}</div>
         ${(b.subjects || []).length ? `<div class="muted" style="font-size:12.5px;margin-top:4px">${esc(b.subjects.slice(0, 6).join(', '))}</div>` : ''}
         <div class="btns" style="margin-top:10px">${b.read ? `<button class="btn primary" data-bkread="${esc(b.package)}|${esc(b.read)}" title="Read the PDF in a new window" aria-label="Read ${esc(b.title)}">Read</button>` : ''}
           ${b.files.filter(f => f.format === 'EPUB').map(f => `<button class="btn" data-bkopen="${esc(b.package)}|${esc(f.file)}" title="Open the EPUB in your PC's e-book reader" aria-label="Open the EPUB of ${esc(b.title)}">Open EPUB</button>`).join('')}
@@ -1296,9 +1365,14 @@ function drawBooks() {
             : `<button class="btn" data-bkpdf="${esc(b.package)}|${esc(f.file)}" title="Make a PDF from the EPUB, so it can be read right here and printed" aria-label="Make a PDF of ${esc(b.title)}">Make a PDF</button>`).join('') : ''}
           ${b.files.some(f => f.made) ? '<span class="muted" style="font-size:12.5px;align-self:center">PDF made from the EPUB</span>' : ''}</div></div>
       <div class="artacts">${b.source ? `<button class="iconbtn" data-bkurl="${esc(b.source)}" title="Open its page on archive.org" aria-label="Open the archive.org page of ${esc(b.title)}">${ic('<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>')}</button>` : ''}
+        <button class="iconbtn" data-bkmove="${esc(b.package)}" data-title="${esc(b.title)}" data-from="${esc(b.folder || '')}" title="Move to another folder" aria-label="Move ${esc(b.title)} to another folder">${ic('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M10 13h6M13.5 10.5 16 13l-2.5 2.5"/>')}</button>
         <button class="iconbtn" data-bkdir="${esc(b.package)}" title="Open the folder" aria-label="Open the folder of ${esc(b.title)}">${ic('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>')}</button>
         <button class="iconbtn" data-bkdel="${esc(b.package)}" data-title="${esc(b.title)}" title="Delete this book" aria-label="Delete ${esc(b.title)}">${ic('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>')}</button></div></div>`).join('');
   const L = $('#bk-list');
+  L.querySelectorAll('[data-bkat]').forEach(b => b.onclick = () => { BK.at = b.dataset.bkat; drawBooks(); $('#bk-path').scrollIntoView({block:'nearest'}); });
+  L.querySelectorAll('[data-bkmove]').forEach(b => b.onclick = () => moveBook(b.dataset.bkmove, b.dataset.title, b.dataset.from));
+  if ($('#bk-rmfolder')) $('#bk-rmfolder').onclick = async () => {
+    try { const r = await bookOp({op:'rmfolder', name:BK.at}); toast(r.message); BK.at = null; loadBooks(); } catch (e) { toast(e.message); } };
   L.querySelectorAll('[data-bkread]').forEach(b => b.onclick = () => { const [p, f] = b.dataset.bkread.split('|'); window.open(bookUrl(p, f), '_blank'); });
   L.querySelectorAll('[data-bkopen]').forEach(b => b.onclick = () => { const [p, f] = b.dataset.bkopen.split('|'); bookOp({op:'open', package:p, file:f}).catch(e => toast(e.message)); });
   L.querySelectorAll('[data-bkpdf]').forEach(b => b.onclick = async () => { const [p, f] = b.dataset.bkpdf.split('|');
@@ -1308,6 +1382,8 @@ function drawBooks() {
   L.querySelectorAll('[data-bkdel]').forEach(b => b.onclick = async () => {
     if (!confirm(`Delete ${b.dataset.title} from your Book Library? This can't be undone.`)) return;
     try { await bookOp({op:'delete', package:b.dataset.bkdel}); toast('Deleted ' + b.dataset.title); loadBooks(); } catch (e) { toast(e.message); } });
+  if (BK.show && !document.getElementById('bk-' + BK.show)) { const b = BK.list.find(x => x.package === BK.show);
+    if (b && b.folder && BK.at !== b.folder) { BK.at = b.folder; return drawBooks(); } }
   if (BK.show) { const el = document.getElementById('bk-' + BK.show); if (el) el.scrollIntoView({block:'center'}); BK.show = null; }
 }
 $('#bk-q').oninput = drawBooks;
@@ -2546,7 +2622,7 @@ $('#lg-pick').onchange = () => { LOGS.key = $('#lg-pick').value; loadLogs(); };
 $('#lg-refresh').onclick = loadLogs;
 $('#lg-open').onclick = () => api('/api/open', {package:'', root:'logs'}).catch(e => toast('No logs yet'));
 function closeDrawer() { $('#drawer').classList.remove('open'); $('#scrim').classList.remove('open'); }
-$('#scrim').onclick = () => { closePop(); closeDrawer(); }; addEventListener('keydown', e => { if (e.key === 'Escape') { closePop(); closeDrawer(); } });
+$('#scrim').onclick = () => { closePop(); closeDrawer(); closeFpop(); }; addEventListener('keydown', e => { if (e.key === 'Escape') { closePop(); closeDrawer(); closeFpop(); } });
 
 /* settings */
 function fillSettings() {
