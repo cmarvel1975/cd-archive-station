@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.20.0] - 2026-12-23
+
+### Added
+- **Download queue and a Downloads page.** Press Download on as many discs, books and videos as you like in Internet Archive Search: the first starts at once and the rest wait their turn (it used to refuse with "A download from archive.org is already running"). The new **Downloads** page (in the menu under Add, with a count of what is still to go) shows the download running now with its progress bar and Stop, the ones waiting in order (move them up or down, or take them off), and the finished ones (Open goes to the library that holds it; a stopped or failed one has Carry on or Try again). The list is kept when the app closes or updates: a download that was running carries on first, from where it stopped. A failed download doesn't hold up the rest. Downloads keep going while a disc reads.
+- **Results say what you already have.** Search results and an item's files are marked "In your Disc Library", "In your Book Library" or "In your Movie Library" when you already downloaded them (and "In the download queue" while they wait), and the Download button becomes a button that goes to that library. A new "Hide what I already have" box hides them from the results (the choice is remembered).
+- **Left-out results can be shown.** Items that can only be borrowed on archive.org, and items offering cracks or key generators, are still left out, but the results now say how many and a "Show left-out items" box shows them, dimmed and marked with the reason. They can't be opened or downloaded (asking for one by name is refused too).
+- **Preview a book before you download it.** Books in the results and in an item have a Preview button that opens archive.org's own book reader in a pop-up, so you can page through it first. Download (or Choose what to download) is right there in the pop-up; Esc or the close button shuts it.
+
+### Changed
+- **A wider, tidier menu.** The menu is wider so every name fits on one line (Internet Archive Search used to wrap), with a thin line between the groups and the app name on one line.
+
+### Tested
+- Tests: downloads run one at a time in the order they were added; the same file can't wait twice (but can again once finished); the queue survives a restart and the interrupted download goes first; a damaged queue file starts an empty queue; waiting downloads can be moved and taken off, a running one can't be taken off; stopped or failed downloads can be tried again; Clear finished keeps the rest; only the newest 30 finished are kept; the file is written whole; through the app, a second Download waits and both land in the Disc Library, a stopped download is marked stopped and the next still runs, a failed one doesn't stop the queue; results and an item's files say what is already in the library; left-out results come back marked with the reason; an item offering cracks is refused even by name. Screenshots at 1024, 1280 and 1600 wide: no boxes overlap, every menu name fits on one line, the preview opens and closes.
+
 ## [0.19.0] - 2026-12-23
 
 ### Added

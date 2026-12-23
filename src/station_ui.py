@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.19.0"
+APP_VERSION = "0.20.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -1175,7 +1175,7 @@ def state():
                                                "virustotal_key_set": has_secret(c, "virustotal_key"),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
             "update": dict(UPDATE), "update_auto": {k: AUTO_UPDATE.get(k) for k in ("checked", "latest", "newer", "name", "url", "notes")},
-            "tools": dict(TOOLS_STATE), "wine": dict(WINE.state), "import": dict(IMPORT_STATE), "movie": dict(MOVIE_STATE), "ia": dict(IA_STATE),
+            "tools": dict(TOOLS_STATE), "wine": dict(WINE.state), "import": dict(IMPORT_STATE), "movie": dict(MOVIE_STATE), "ia": dict(IA_STATE), "dlq": {"jobs": dlq().list(), "counts": dlq().counts()},
             "helpers": helpers_banner(c), "game_set": current_set(c),
             "drive": DRIVE.state, "job": {**JOB.info, "running": JOB.running(), "log": list(JOB.log)[-150:]},
             "progress": read_progress(), "map": read_map() if JOB.running() else None, "disk": disk,
@@ -1717,6 +1717,131 @@ def import_op(d):
 # ---------------------------------------------------------------- Internet Archive disc search (iaget.py)
 IA_STATE = {"stage": None, "message": "", "got": 0, "total": 0}
 IA_STOP = threading.Event()
+_DLQ = []
+DL_LOCK = threading.Lock()
+DL_WORKER = {"thread": None}
+
+
+def dlq():
+    """The download queue of Internet Archive Search (dlqueue.py), kept in download_queue.json next to the settings."""
+    if not _DLQ:
+        import dlqueue
+        _DLQ.append(dlqueue.Queue(os.path.join(STATE, "download_queue.json")))
+    return _DLQ[0]
+
+
+def dl_busy():
+    return DL_WORKER["thread"] is not None
+
+
+def dl_kick():
+    """Start the queue's worker unless it runs already. It takes one download at a time until none waits."""
+    with DL_LOCK:
+        if DL_WORKER["thread"] is not None:
+            return
+        t = threading.Thread(target=_dl_worker, daemon=True, name="download-queue")
+        DL_WORKER["thread"] = t
+        t.start()
+
+
+def _dl_worker():
+    while True:
+        with DL_LOCK:                                    # checked under the lock: an add right now is never missed
+            j = dlq().next() if not SHUTDOWN.is_set() else None
+            if j is None:
+                DL_WORKER["thread"] = None
+                return
+        _dl_run(j)
+
+
+def _dl_run(j, check=None):
+    """Run one queued download: the file list comes fresh from archive.org, then the same steps as before."""
+    import iaget
+    IA_STOP.clear()
+    IA_STATE.update(stage="working", message="Asking archive.org for the file list", got=0, total=j.get("size", 0),
+                    title=j["title"], id=j["item"], qid=j["qid"], package="", library="", status="")
+    try:
+        it = iaget.item(j["item"])
+        kind = j["kind"]
+        f = next((x for x in it[kind + "s"] if x["name"] == j["name"]), None)
+        if not f:
+            raise RuntimeError("That file is not in the item any more.")
+        if kind == "book":
+            import books
+            have = books.find(books_root(), it["id"], f["path"])
+            if have:
+                raise RuntimeError(f"{have['title']} is already in your Book Library.")
+            r = ia_book(it, f, j["title"], check)
+            lib, msg = "books", f"{r['title']} is in your Book Library. Open Book Library to read it."
+        elif kind == "video":
+            r = ia_video(it, f, j["title"], j["number"], check)
+            lib, msg = "movies", f"{r['title']} disc {r['disc']} is in your Movie Library. Open Movie Library to play it."
+        else:
+            r, st = ia_file(it["id"], f, j["title"], j["number"], check)
+            lib = "discs"
+            msg = (f"{r['title']} disc {r['disc']} is in your Disc Library as {r['format']}: " +
+                   {"VERIFIED": "bit-identical to the redump.org copy.",
+                    "ERRORS": "it has problems (see its notes in the Disc Library).",
+                    "IMPORTED": "every data sector checks out."}.get(st, st) + " Open Mount & Play to mount it and install.")
+            IA_STATE["status"] = st
+        IA_STATE.update(stage="done", package=r["package"], got=0, total=0, library=lib, message=msg)
+        dlq().finish(j["qid"], "done", msg, package=r["package"], library=lib)
+    except Exception as e:                               # noqa: BLE001  shown to the user, the queue goes on
+        stopped = IA_STOP.is_set()
+        msg = str(e) or e.__class__.__name__
+        IA_STATE.update(stage="stopped" if stopped else "error", message=msg, got=0, total=0)
+        dlq().finish(j["qid"], "stopped" if stopped else "error", msg)
+        cdarchive_log(f"archive.org download {j['item']}/{j['name']}: {'stopped' if stopped else 'failed'}: {msg}")
+
+
+def cdarchive_log(m):
+    try:
+        import cdarchive
+        cdarchive.applog(m)
+    except Exception:                                    # noqa: BLE001  logging never stops a download
+        pass
+
+
+def ia_have():
+    """What the libraries already hold from archive.org: {identifier: {"discs"|"books"|"movies": [file names]}}."""
+    out = {}
+
+    def add(i, lib, name):
+        out.setdefault(i, {}).setdefault(lib, []).append(name)
+    inv = os.path.join(library_root(), "INVENTORY.csv")
+    try:
+        import csv
+        with open(inv, newline="", encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                m = re.search(r"downloaded from https://archive\.org/details/([A-Za-z0-9._-]+) \(([^)]*)\)", row.get("notes") or "")
+                if m:
+                    add(m.group(1), "discs", m.group(2))
+    except (OSError, ValueError):
+        pass
+    try:
+        import books
+        for b in books.library(books_root()):
+            m = re.match(r"https://archive\.org/details/([A-Za-z0-9._-]+)", b.get("source") or "")
+            if m:
+                add(m.group(1), "books", b.get("package", ""))
+    except Exception:                                    # noqa: BLE001  a damaged book folder hides nothing else
+        pass
+    import glob
+    root = movies_root()
+    try:
+        for pkg in os.listdir(root):
+            for dd in glob.glob(os.path.join(root, pkg, "Disc_*", "movie.json")):
+                try:
+                    with open(dd, encoding="utf-8") as f:
+                        m = json.load(f)
+                except (OSError, ValueError):
+                    continue
+                g = re.match(r"https://archive\.org/details/([A-Za-z0-9._-]+)", str(m.get("source") or ""))
+                if g:
+                    add(g.group(1), "movies", str(m.get("label") or ""))
+    except OSError:
+        pass
+    return out
 
 
 def ia_folder(identifier, disc_name):
@@ -1850,13 +1975,24 @@ def ia_op(d):
     if op == "choices":
         return True, iaget.choices()
     if op == "search":
-        return True, iaget.search(str(d.get("content", "")), str(d.get("os", "")), str(d.get("words") or "")[:120],
-                                  page=d.get("page") or 1)
+        r = iaget.search(str(d.get("content", "")), str(d.get("os", "")), str(d.get("words") or "")[:120],
+                         page=d.get("page") or 1)
+        have, queued = ia_have(), {k[0] for k in dlq().queued()}
+        for x in r["results"]:
+            x["have"] = sorted(have.get(x["id"], {}))
+            x["queued"] = x["id"] in queued
+        return True, r
     if op == "item":
         it = iaget.item(str(d.get("id", "")))
         import books
-        for x in it["discs"] + it["videos"]:
-            x["waiting"] = os.path.isdir(ia_folder(it["id"], x["name"]))
+        have, queued = ia_have().get(it["id"], {}), dlq().queued()
+        for kind, lib in (("disc", "discs"), ("video", "movies")):
+            for x in it[kind + "s"]:
+                x["waiting"] = os.path.isdir(ia_folder(it["id"], x["name"]))
+                x["have"] = lib if x["name"] in have.get(lib, []) else ""
+        for kind in ("disc", "book", "video"):
+            for x in it[kind + "s"]:
+                x["queued"] = queued.get((it["id"], kind, x["name"]), "")
         for x in it["books"]:
             x["waiting"] = os.path.isdir(ia_folder(it["id"], x["path"]))
             have = books.find(books_root(), it["id"], x["path"])
@@ -1870,11 +2006,28 @@ def ia_op(d):
         webbrowser.open(u)
         return True, "Opened in the browser."
     if op == "cancel":
+        if not IA_STATE.get("stage") == "working":
+            return False, "No download is running."
         IA_STOP.set()
         return True, "Stopping…"
+    if op == "queue":
+        return True, {"jobs": dlq().list(), "counts": dlq().counts()}
+    if op in ("qremove", "qmove", "qretry", "qclear"):
+        q, qid = dlq(), str(d.get("qid") or "")
+        try:
+            if op == "qremove":
+                q.remove(qid)
+            elif op == "qmove":
+                q.move(qid, -1 if int(d.get("by") or 0) < 0 else 1)
+            elif op == "qretry":
+                q.retry(qid)
+                dl_kick()
+            else:
+                q.clear_finished()
+        except ValueError as e:
+            return False, str(e)
+        return True, {"jobs": q.list(), "counts": q.counts()}
     if op == "download":
-        if IA_STATE.get("stage") == "working":
-            return False, "A download from archive.org is already running."
         it = iaget.item(str(d.get("id", "")))               # the file list comes from archive.org, never the page
         kind = d.get("kind") if d.get("kind") in ("disc", "book", "video") else "disc"
         disc = next((x for x in it[kind + "s"] if x["name"] == d.get("disc")), None)
@@ -1890,32 +2043,16 @@ def ia_op(d):
             number = max(1, min(99, int(d.get("number") or disc.get("disc") or 1)))
         except (TypeError, ValueError):
             number = 1
-        IA_STOP.clear()
-        IA_STATE.update(stage="working", message="Starting…", got=0, total=disc["size"], title=title, id=it["id"])
-
-        def run():
-            try:
-                if kind == "book":
-                    r = ia_book(it, disc, title)
-                    IA_STATE.update(stage="done", package=r["package"], got=0, total=0, library="books",
-                                    message=f"{r['title']} is in your Book Library. Open Book Library to read it.")
-                    return
-                if kind == "video":
-                    r = ia_video(it, disc, title, number)
-                    IA_STATE.update(stage="done", package=r["package"], got=0, total=0, library="movies",
-                                    message=f"{r['title']} disc {r['disc']} is in your Movie Library. Open Movie Library to play it.")
-                    return
-                r, st = ia_file(it["id"], disc, title, number)
-                IA_STATE.update(stage="done", package=r["package"], status=st, got=0, total=0, library="discs",
-                                message=f"{r['title']} disc {r['disc']} is in your Disc Library as {r['format']}: " +
-                                {"VERIFIED": "bit-identical to the redump.org copy.",
-                                 "ERRORS": "it has problems (see its notes in the Disc Library).",
-                                 "IMPORTED": "every data sector checks out."}[st] +
-                                " Open Mount & Play to mount it and install.")
-            except Exception as e:                       # noqa: BLE001  shown to the user
-                IA_STATE.update(stage="error", message=str(e), got=0, total=0)
-        threading.Thread(target=run, daemon=True).start()
-        return True, "started"
+        try:
+            dlq().add({"item": it["id"], "kind": kind, "name": disc["name"], "title": title, "number": number,
+                       "size": disc.get("size", 0)})
+        except ValueError as e:
+            return False, str(e)
+        ahead = dlq().counts()
+        dl_kick()
+        n = ahead["waiting"] + ahead["running"] - 1
+        return True, (f"{title} starts downloading now." if n == 0 else
+                      f"{title} is in the download queue: {n} download{'s' if n > 1 else ''} ahead of it.")
     return False, "unknown"
 
 
@@ -3746,6 +3883,11 @@ def main():
     except Exception:                                    # noqa: BLE001  never stop the app from starting
         pass
     threading.Thread(target=update_watch, daemon=True, name="update-watch").start()
+    try:
+        if dlq().counts()["waiting"]:
+            dl_kick()                                    # downloads queued before a restart carry on by themselves
+    except Exception:                                    # noqa: BLE001  never stop the app from starting
+        pass
     if os.path.exists(os.path.join(STATE, "network.json")):
         threading.Thread(target=_network, daemon=True).start()
     tray_started = start_tray() if not no_window else False
@@ -3754,7 +3896,7 @@ def main():
             while not SHUTDOWN.is_set():
                 time.sleep(10)
                 if time.time() - LAST_PING[0] > 60 and not JOB.running() and not movie_busy() and not (SHARE and SHARE.active) \
-                        and not network_busy():
+                        and not network_busy() and not dl_busy():
                     SHUTDOWN.set()
                     srv.shutdown()
                     return
