@@ -158,3 +158,27 @@ class HomeTests(unittest.TestCase):
         self.assertEqual([(r["title"], r["what"]) for r in h["recent"]],
                          [("Dogs of all nations", "Book"), ("Mafia", "Disc 2"), ("Christmas 1994", "Movie"), ("Mafia", "Disc 1")])
         self.assertEqual(h["recent"][0]["when"], "2026-12-23 06:50")
+
+
+class MovieStopTests(unittest.TestCase):
+    def setUp(self):
+        self.saved = dict(station_ui.MOVIE_STATE)
+        self.addCleanup(lambda: (station_ui.MOVIE_STATE.clear(), station_ui.MOVIE_STATE.update(self.saved),
+                                 station_ui.MOVIE_STOP.clear()))
+
+    def test_stop_while_copying_sets_the_flag(self):
+        station_ui.MOVIE_STATE.update(stage="working", message="Copying the original: 3%")
+        ok, msg = station_ui.movie_op({"op": "stop"})
+        self.assertTrue(ok)
+        self.assertTrue(station_ui.MOVIE_STOP.is_set())
+
+    def test_no_stop_once_the_disc_is_copied(self):
+        station_ui.MOVIE_STATE.update(stage="working", message="Encoding the movie: 30%")
+        ok, msg = station_ui.movie_op({"op": "stop"})
+        self.assertFalse(ok)
+        self.assertIn("finishes by itself", msg)
+        self.assertFalse(station_ui.MOVIE_STOP.is_set())
+
+    def test_no_stop_when_nothing_runs(self):
+        station_ui.MOVIE_STATE.update(stage="done", message="saved")
+        self.assertFalse(station_ui.movie_op({"op": "stop"})[0])

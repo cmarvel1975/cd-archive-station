@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.21.0"
+APP_VERSION = "0.21.1"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -2199,6 +2199,7 @@ def book_op(d):
 
 # ---------------------------------------------------------------- movies (movies.py)
 MOVIE_STATE = {"stage": None, "message": "", "fraction": 0}
+MOVIE_STOP = threading.Event()
 MOVIE_SCANS = {}
 
 
@@ -2507,6 +2508,7 @@ def movie_op(d):
         if split_mb not in (0, 680, 1024, 2048, 4300):
             return False, "Choose one of the supported split sizes."
         MOVIE_STATE.update(stage="working", message="Starting…", fraction=0, title=title, source=r["source"])
+        MOVIE_STOP.clear()
 
         def run():
             try:
@@ -2514,16 +2516,27 @@ def movie_op(d):
                 meta = movies.backup(r, ids, movies_root(), title, disc, keep, quality,
                                      log=lambda m: None,
                                      status=lambda m, f: MOVIE_STATE.update(message=m, fraction=f),
-                                     app_version=APP_VERSION, encoder=encoder, split_mb=split_mb, codec=codec)
+                                     app_version=APP_VERSION, encoder=encoder, split_mb=split_mb, codec=codec,
+                                     stop=MOVIE_STOP.is_set)
                 n = len(meta["movies"])
                 MOVIE_STATE.update(stage="done", fraction=1, package=meta["package"],
                                    message=f"{meta['title']} disc {meta['disc']} saved: {n} movie{'s' if n != 1 else ''}"
                                    + (f". {meta['unreadable_sectors']} unreadable spot(s) on the disc were filled with blanks"
                                       if meta["unreadable_sectors"] else "") + ".")
+            except movies.Stopped as e:
+                MOVIE_STATE.update(stage="stopped", message=str(e))
             except Exception as e:                       # noqa: BLE001  shown to the user
                 MOVIE_STATE.update(stage="error", message=str(e))
         threading.Thread(target=run, daemon=True).start()
         return True, "started"
+    if op == "stop":
+        if MOVIE_STATE.get("stage") != "working":
+            return False, "No movie is being backed up."
+        if not str(MOVIE_STATE.get("message", "")).startswith(("Starting", "Checking", "Copying")):
+            return False, "The disc is already copied; the movie is being made from the saved copy and finishes by itself."
+        MOVIE_STOP.set()
+        MOVIE_STATE.update(message="Stopping…")
+        return True, "stopping"
     if op == "retry":
         if movie_busy():
             return False, "A movie backup is already running."

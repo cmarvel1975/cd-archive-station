@@ -735,7 +735,7 @@ body:not(.lx) .lx-only{display:none!important}
             <p class="muted" style="font-size:13px;margin:10px 0 0">One continuous MP4 is the default. Optional splitting creates numbered MP4 parts. Original disc files are always retained unchanged.</p>
             <button class="btn primary" id="mv-go" style="width:100%;margin-top:14px">Create movie MP4</button>
           </div>
-          <div class="card glass" id="mv-prog" style="display:none"><h2>Backing up <span class="sub" id="mv-ptitle"></span></h2>
+          <div class="card glass" id="mv-prog" style="display:none"><h2>Backing up <span class="sub" id="mv-ptitle"></span><button class="iconbtn" id="mv-stop" style="display:none;width:32px;height:32px;border-radius:9px" title="Stop copying the disc" aria-label="Stop copying the disc"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></button></h2>
             <div id="mv-msg"></div><div class="mvbar"><i id="mv-fill"></i></div></div>
         </div>
         <div class="stack">
@@ -1031,7 +1031,8 @@ function drawMovie(m) {
   $('#mv-prog').style.display = '';
   $('#mv-ptitle').textContent = m.title || '';
   $('#mv-fill').style.width = Math.round((m.fraction || 0) * 100) + '%';
-  $('#mv-msg').innerHTML = m.stage === 'done' ? `<div class="verdict ok">${esc(m.message)}</div>` : m.stage === 'error' ? `<div class="verdict warn">${esc(m.message)}</div>` : esc(m.message || '');
+  $('#mv-msg').innerHTML = m.stage === 'done' ? `<div class="verdict ok">${esc(m.message)}</div>` : (m.stage === 'error' || m.stage === 'stopped') ? `<div class="verdict warn">${esc(m.message)}</div>` : esc(m.message || '');
+  $('#mv-stop').style.display = m.stage === 'working' && /^(Starting|Checking|Copying)/.test(m.message || '') ? '' : 'none';
   if (MV.watch && m.stage !== 'working') { MV.watch = false; MV.scan = null; if ($('#v-movies').classList.contains('on')) loadMovies(); }
   if (m.stage === 'working') MV.watch = true;
 }
@@ -1244,6 +1245,7 @@ function drawQueue(q, m) {
     try { const r = await iarchOp({op, qid:b.dataset.qid, by:b.dataset.dlact === 'up' ? -1 : 1}); drawQueue(r, IA.last); } catch (e) { toast(e.message); } });
   document.querySelectorAll('[data-dlopen]').forEach(b => b.onclick = () => document.querySelector(`.nav[data-view=${LIBVIEW[b.dataset.dlopen]}]`).click());
 }
+$('#mv-stop').onclick = () => api('/api/movies', {op:'stop'}).then(r => toast(r.message || 'Stopping…')).catch(e => toast(e.message));
 $('#dl-stop').onclick = () => iarchOp({op:'cancel'}).catch(e => toast(e.message));
 $('#dl-clear').onclick = async () => { try { drawQueue(await iarchOp({op:'qclear'}), IA.last); } catch (e) { toast(e.message); } };
 $('#dl-find').onclick = () => document.querySelector('.nav[data-view=ia]').click();

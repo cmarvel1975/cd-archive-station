@@ -35,6 +35,10 @@ VIDEO_EXT = (".mpg", ".mpeg", ".m1v", ".m2v", ".vob", ".dat", ".avi", ".mp4", ".
              ".asf", ".flv", ".3gp", ".ts", ".m2ts", ".mts", ".dv", ".webm", ".ogv", ".divx", ".rm", ".rmvb", ".mod", ".tod")
 
 
+class Stopped(RuntimeError):
+    """The person pressed Stop while the disc was being copied."""
+
+
 class Encrypted(RuntimeError):
     pass
 
@@ -221,66 +225,139 @@ def _recovery_event(path, event, **fields):
         pass
 
 
-def copy_file(src, dst, progress=None, log=print, recovery_log=None):
+BAD_RUN = 32       # sectors that fail in a row (about 20 s on a real drive) before the copy skips ahead
+SKIP_MAX = 4096    # the longest jump over a bad area, in sectors (8 MB)
+
+
+def _read_at(fi, off, n, attempts):
+    """Read n bytes at off, up to attempts times. Returns (bytes or None, attempts used, last error)."""
+    last = ""
+    for attempt in range(1, attempts + 1):
+        try:
+            fi.seek(off)
+            data = fi.read(n)
+            if len(data) == n:
+                return data, attempt, ""
+            last = f"short read: {len(data)} of {n} bytes"
+        except OSError as exc:
+            last = str(exc)
+        time.sleep(0.2)
+    return None, attempts, last
+
+
+def _open_src(path):
+    return open(path, "rb", buffering=0)
+
+
+def copy_file(src, dst, progress=None, log=print, recovery_log=None, open_src=_open_src):
     """Copy src to dst, recording failed ranges, retries and zero substitutions in JSONL.
 
-    Returns the number of unreadable sectors. The destination is always the expected source size.
+    A short bad patch is read sector by sector, 3 tries each. After BAD_RUN failed sectors in a row the copy
+    jumps ahead in growing steps (writing zeros) until a sector reads again, like ddrescue, so a long scratch
+    costs seconds instead of hours. At the end every skipped area is read again from both of its edges, one
+    try a sector, until BAD_RUN fail in a row; the middle of a long bad area stays zeros.
+
+    Returns the number of unreadable sectors (zeros in dst). The destination is always the expected source size.
     """
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    size, done, bad = _size(src), 0, 0
+    size, bad = _size(src), 0
     chunk = 1024 * 1024
-    _recovery_event(recovery_log, "file_started", source=os.path.basename(src), expected_bytes=size)
-    with open(src, "rb", buffering=0) as fi, open(dst + ".part", "wb") as fo:
-        while done < size:
-            want = min(chunk, size - done)
-            try:
-                fi.seek(done)
-                data = fi.read(want)
-                if len(data) != want:
-                    raise OSError("short read")
-            except OSError as exc:
-                _recovery_event(recovery_log, "range_read_failed", source=os.path.basename(src),
-                                offset=done, length=want, error=str(exc), fallback="sector_retries")
-                data = bytearray()
-                for off in range(done, done + want, SECTOR):
-                    n = min(SECTOR, done + want - off)
-                    recovered, last_error = False, ""
-                    for attempt in range(1, 4):
-                        try:
-                            fi.seek(off)
-                            sector = fi.read(n)
-                            if len(sector) == n:
-                                recovered = True
-                                _recovery_event(recovery_log, "sector_recovered", source=os.path.basename(src),
-                                                offset=off, length=n, attempts=attempt)
-                                break
-                            last_error = f"short read: {len(sector)} of {n} bytes"
-                        except OSError as retry_error:
-                            last_error = str(retry_error)
-                            time.sleep(0.2)
-                    if not recovered:
-                        sector = b"\x00" * n
-                        bad += 1
-                        _recovery_event(recovery_log, "sector_substituted", source=os.path.basename(src),
-                                        offset=off, length=n, attempts=3, replacement="zero_bytes",
-                                        error=last_error)
-                    data += sector
-                data = bytes(data)
+    name = os.path.basename(src)
+    _recovery_event(recovery_log, "file_started", source=name, expected_bytes=size)
+    zero = b"\x00" * SECTOR
+    skipped = []                                   # [start, end) byte ranges written as zeros untried
+    with open_src(src) as fi, open(dst + ".part", "wb") as fo:
+        pos, run = 0, 0
+
+        def put(data):
+            nonlocal pos
             fo.write(data)
-            done += want
+            pos += len(data)
             if progress:
-                progress(want)
+                progress(len(data))
+        while pos < size:
+            if run >= BAD_RUN:                     # skip ahead over a bad area
+                start, jump = pos, BAD_RUN
+                while pos < size:
+                    probe = min(pos + jump * SECTOR, (size - 1) // SECTOR * SECTOR)
+                    while pos < probe:
+                        put(b"\x00" * min(chunk, probe - pos))
+                    n = min(SECTOR, size - pos)
+                    data, _, _ = _read_at(fi, pos, n, 1)
+                    if data is not None:
+                        break
+                    put(zero[:n])
+                    jump = min(jump * 2, SKIP_MAX)
+                bad += (pos - start + SECTOR - 1) // SECTOR
+                skipped.append([start, pos])
+                _recovery_event(recovery_log, "range_skipped", source=name, offset=start, length=pos - start,
+                                replacement="zero_bytes", reason=f"{BAD_RUN} sectors in a row could not be read")
+                run = 0
+                continue
+            want = min(chunk, size - pos)
+            data, _, err = _read_at(fi, pos, want, 1)
+            if data is not None:
+                put(data)
+                continue
+            _recovery_event(recovery_log, "range_read_failed", source=name, offset=pos, length=want,
+                            error=err, fallback="sector_retries")
+            end = pos + want
+            while pos < end and run < BAD_RUN:
+                n = min(SECTOR, end - pos)
+                data, attempts, err = _read_at(fi, pos, n, 3)
+                if data is None:
+                    bad += 1
+                    run += 1
+                    _recovery_event(recovery_log, "sector_substituted", source=name, offset=pos, length=n,
+                                    attempts=3, replacement="zero_bytes", error=err)
+                    put(zero[:n])
+                else:
+                    run = 0
+                    _recovery_event(recovery_log, "sector_recovered", source=name, offset=pos, length=n,
+                                    attempts=attempts)
+                    put(data)
+        for start, end in skipped:                 # come back: read each skipped area in from both edges
+            got = set()
+            for offs in (range(start, end, SECTOR), range((end - 1) // SECTOR * SECTOR, start - 1, -SECTOR)):
+                fails = 0
+                for off in offs:
+                    if off in got:
+                        break
+                    n = min(SECTOR, size - off)
+                    fo.seek(off)
+                    data, _, _ = _read_at(fi, off, n, 1)
+                    if data is None:
+                        fails += 1
+                        if fails >= BAD_RUN:
+                            break
+                        continue
+                    fails = 0
+                    fo.write(data)
+                    got.add(off)
+                    _recovery_event(recovery_log, "sector_recovered", source=name, offset=off, length=n,
+                                    attempts=1, retry="edges of a skipped area")
+            bad -= len(got)
+        fo.seek(0, os.SEEK_END)
     os.replace(dst + ".part", dst)
     try:
         shutil.copystat(src, dst)
     except OSError:
         pass
     actual = _size(dst)
-    _recovery_event(recovery_log, "file_completed", source=os.path.basename(src), expected_bytes=size,
+    _recovery_event(recovery_log, "file_completed", source=name, expected_bytes=size,
                     actual_bytes=actual, unreadable_sectors=bad, size_matches=(actual == size))
     if bad:
-        log(f"  {os.path.basename(src)}: {bad} unreadable sector(s) written as zeros")
+        log(f"  {name}: {bad} unreadable sector(s) written as zeros")
     return bad
+
+
+_MENU = re.compile(r"(?i)^(VIDEO_TS|VTS_\d\d_0)\.VOB$")
+
+
+def copy_order(files):
+    """The order to copy a disc's files in: a DVD's menus (VIDEO_TS.VOB, VTS_nn_0.VOB) last, so the movie itself
+    is safe first when the menus sit on a damaged part of the disc. Everything else keeps its order."""
+    return sorted(files, key=lambda f: bool(_MENU.match(os.path.basename(f))))
 
 
 # ---------------------------------------------------------------- VCD/SVCD: MPEG out of CDXA
@@ -567,8 +644,10 @@ def next_disc(movies_root, package):
 
 
 def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=True, quality="best",
-           log=print, status=print, app_version="", encoder="auto", split_mb=0, codec="av1"):
+           log=print, status=print, app_version="", encoder="auto", split_mb=0, codec="av1", stop=None):
     """Copy and encode, always retaining originals. keep_original remains for API compatibility only.
+
+    stop() is asked while the disc is copied; True ends the copy (Stopped) and the half copy is removed.
 
     status(text, fraction 0..1) drives the progress bar. Returns the movie.json dict.
     """
@@ -626,9 +705,11 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         copied = {}
 
         def prog(n):
+            if stop and stop():
+                raise Stopped("Stopped. Nothing from this copy was kept: put the disc in and start again.")
             done[0] += n
             status(f"Copying the original: {done[0] * 100 // total}%", 0.45 * done[0] / total)
-        for f in files:
+        for f in copy_order(files):              # the movie first, the DVD menus last
             rel = os.path.relpath(f, src_root)
             target = os.path.join(orig, rel)
             bad += copy_file(f, target, prog, L, recovery_log=recovery_log)
