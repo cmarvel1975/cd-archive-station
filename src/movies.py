@@ -35,6 +35,10 @@ VIDEO_EXT = (".mpg", ".mpeg", ".m1v", ".m2v", ".vob", ".dat", ".avi", ".mp4", ".
              ".asf", ".flv", ".3gp", ".ts", ".m2ts", ".mts", ".dv", ".webm", ".ogv", ".divx", ".rm", ".rmvb", ".mod", ".tod")
 
 
+class Stopped(RuntimeError):
+    """The person pressed Stop while the disc was being copied."""
+
+
 class Encrypted(RuntimeError):
     pass
 
@@ -640,8 +644,10 @@ def next_disc(movies_root, package):
 
 
 def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=True, quality="best",
-           log=print, status=print, app_version="", encoder="auto", split_mb=0, codec="av1"):
+           log=print, status=print, app_version="", encoder="auto", split_mb=0, codec="av1", stop=None):
     """Copy and encode, always retaining originals. keep_original remains for API compatibility only.
+
+    stop() is asked while the disc is copied; True ends the copy (Stopped) and the half copy is removed.
 
     status(text, fraction 0..1) drives the progress bar. Returns the movie.json dict.
     """
@@ -699,6 +705,8 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         copied = {}
 
         def prog(n):
+            if stop and stop():
+                raise Stopped("Stopped. Nothing from this copy was kept: put the disc in and start again.")
             done[0] += n
             status(f"Copying the original: {done[0] * 100 // total}%", 0.45 * done[0] / total)
         for f in copy_order(files):              # the movie first, the DVD menus last

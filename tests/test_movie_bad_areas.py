@@ -123,3 +123,27 @@ class CopyOrderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StopTests(unittest.TestCase):
+    """Stop while the disc is being copied: the half copy goes, like a copy cut off half way."""
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        src = root / "disc" / "home-video.mpg"
+        src.parent.mkdir()
+        src.write_bytes(b"v" * (3 * 1024 * 1024))
+        self.scan = {"source": str(src.parent), "kind": "files", "label": "HOMEVIDEO", "whole_disc": False,
+                     "items": [{"id": "1", "name": src.name, "files": [str(src)], "size": src.stat().st_size}]}
+        self.lib = root / "movies"
+
+    def test_stop_while_copying_keeps_nothing(self):
+        calls = []
+        with mock.patch.object(movies.tools, "ffmpeg", return_value="ffmpeg"), \
+                mock.patch.object(movies, "encode") as enc:
+            with self.assertRaises(movies.Stopped):
+                movies.backup(self.scan, ["1"], str(self.lib), "Christmas 1994", log=lambda _: None,
+                              status=lambda *_: None, codec="h264", stop=lambda: calls.append(1) or len(calls) > 1)
+            enc.assert_not_called()
+        self.assertFalse((self.lib / "Christmas_1994").exists())

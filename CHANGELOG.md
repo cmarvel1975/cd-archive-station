@@ -2,6 +2,9 @@
 
 ## [0.21.1] - 2026-12-23
 
+### Added
+- **Stop a movie backup while the disc is being copied.** The Backing up card on the Movie Library page has a Stop button while the disc is copied. The half copy is removed, the same as a copy cut off half way, and the drive is free again. Once the disc is copied, the movie is made from the saved copy and finishes by itself, so the button goes away.
+
 ### Fixed
 - **A movie disc with a long damaged area no longer takes hours of zeros.** Before, every unreadable sector was tried 3 times (about 0.6 seconds each), so a DVD whose 42.9 MB menu file could not be read at all spent about 3.5 hours writing zeros before it reached the movie. Now, after 32 bad sectors in a row, the copy jumps ahead in growing steps (up to 8 MB) until the disc reads again, like ddrescue. At the end of each file it comes back to every skipped area and reads in from both edges, so good sectors next to the damage are still saved. The middle of a long bad area stays zeros, and the count of unreadable sectors stays exact. Every skip is written to recovery.jsonl as range_skipped.
 - **The movie is copied before the DVD menus.** The menu files (VIDEO_TS.VOB and VTS_nn_0.VOB) sit near the center of the disc, where damage is common, and the movie doesn't need them. They are now copied last, after the IFO and BUP files and the movie's own files.
