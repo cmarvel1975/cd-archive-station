@@ -595,7 +595,7 @@ body:not(.lx) .lx-only{display:none!important}
         <div class="stack">
           <div class="card glass" id="ia-item" style="display:none"></div>
           <div class="card glass how"><h2 style="color:var(--text)">How it works</h2>
-            <ul><li><span>1</span><div>The search asks archive.org for items by content type (and operating system for software). Books are found by topic or title, as PDF or EPUB. Items that can only be borrowed while logged in, and anything offering cracks or key generators, are left out.</div></li>
+            <ul><li><span>1</span><div>The search asks archive.org for items by content type (and operating system for software). Books, documents and PDFs are found by topic, title or description, as PDF or EPUB. Items that can only be borrowed while logged in, and anything offering cracks or key generators, are left out.</div></li>
               <li><span>2</span><div>Download fetches one disc, book or video straight from archive.org over HTTPS. A stopped download carries on where it stopped, and each file must match the SHA-1 that archive.org lists for it.</div></li>
               <li><span>3</span><div>Then the virus check runs (VirusTotal by fingerprint and your PC's virus scanner). A disc image goes into the Disc Library like "Add a downloaded game", checked against redump.org. A book goes into the Book Library, a video into the Movie Library.</div></li>
               <li><span>4</span><div>Open Mount &amp; Play to mount a disc and run its installer (use your own CD key when it asks), Book Library to read a book, or Movie Library to watch a video.</div></li></ul>
@@ -932,7 +932,7 @@ function iarchKind() {
   $('#ia-oswrap').style.visibility = c.os === false ? 'hidden' : '';
   const book = c.id === 'books';
   $('#ia-wlabel').textContent = book ? 'Topic or title words' : 'Title words (optional)';
-  $('#ia-words').placeholder = book ? 'e.g. dogs, cats, gardening' : c.id === 'movies' ? 'e.g. night of the living dead' : 'e.g. quake';
+  $('#ia-words').placeholder = book ? 'e.g. dogs, cats, game manual, tax forms' : c.id === 'movies' ? 'e.g. night of the living dead' : 'e.g. quake';
 }
 $('#ia-content').onchange = iarchKind;
 async function iarchSearch(page) {
