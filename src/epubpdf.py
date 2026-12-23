@@ -179,9 +179,11 @@ def find_browser(edge=None, which=shutil.which):
 
 
 def convert(epub, pdf, browser, work, timeout=900, run=subprocess.run, flags=0):
-    """EPUB -> PDF with a headless browser. Writes pdf (through pdf + '.part'); returns the book's title."""
+    """EPUB -> PDF with a headless browser. The browser writes into the work folder (an absolute path ending in
+    .pdf: Edge on Windows writes nothing for a relative path), then the PDF is moved to pdf. Returns the title."""
+    work = os.path.abspath(work)
     html, title = epub_html(epub, work)
-    part = pdf + ".part"
+    part = os.path.join(work, "out.pdf")
     profile = os.path.join(work, "browser")
     cmd = [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
            "--disable-extensions", "--disable-sync", "--disable-component-update",
@@ -205,5 +207,5 @@ def convert(epub, pdf, browser, work, timeout=900, run=subprocess.run, flags=0):
         except OSError:
             pass
         raise EpubError("The browser did not make a PDF from this EPUB.")
-    os.replace(part, pdf)
+    shutil.move(part, pdf)                             # the work folder may be on another drive than the library
     return title
