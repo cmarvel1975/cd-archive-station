@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.15] - 2026-12-23
+
+### Added
+- **Drive report card: read speed history.** The card in Settings now says how fast this drive has been reading. It uses what every deep read already keeps (the first pass over the disc and its time), so discs saved before this version count too and nothing new is stored. Only clean discs count for the speed, because a scratched disc reads slowly in any drive. With 4 or more clean discs the card says the speed is steady, or warns when the newest clean discs read well below the drive's own earlier speed (clean the lens, let it cool, try another USB port or cable). If the drive stopped answering during one of the last 5 reads, the card names those discs. The last line sums up the latest read: first pass, weak sectors, the whole read's time and what is still unreadable.
+
+### Tested
+- Tests: the first-pass speed of a clean read; weak sectors, unreadable sectors and hangs make a read not clean; a read without a log falls back to its whole time; steady speed, a slowing drive, a slow damaged disc that must not count, too few clean reads, recent hangs, the last read, no reads at all; the scan keeps only this drive's discs; the Settings card shows the lines. Dry run with the real numbers of 8 discs read on the GT50N: "steady, about 1.4 MB/s (10x)", Blue Shift disc 1 named for the drive hangs, and Games Disk v1 disc 1 as the last read (50,465 sectors still unreadable).
+
 ## [0.16.14] - 2026-12-22
 
 ### Added
