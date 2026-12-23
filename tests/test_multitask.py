@@ -182,3 +182,35 @@ class MovieStopTests(unittest.TestCase):
     def test_no_stop_when_nothing_runs(self):
         station_ui.MOVIE_STATE.update(stage="done", message="saved")
         self.assertFalse(station_ui.movie_op({"op": "stop"})[0])
+
+
+class MovieDvdInDiscReaderTests(unittest.TestCase):
+    """A movie DVD put into the Disc Reader is sent to the Movie Library, which copies and plays it right."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_a_video_ts_disc_is_a_movie_dvd(self):
+        (self.root / "VIDEO_TS").mkdir()
+        (self.root / "VIDEO_TS" / "VIDEO_TS.IFO").write_bytes(b"DVDVIDEO-VMG")
+        self.assertTrue(station_ui.is_movie_dvd(str(self.root)))
+
+    def test_a_game_disc_is_not(self):
+        (self.root / "SETUP.EXE").write_bytes(b"MZ")
+        self.assertFalse(station_ui.is_movie_dvd(str(self.root)))
+
+    def test_a_game_with_a_video_ts_folder_and_a_program_is_not(self):
+        (self.root / "VIDEO_TS").mkdir()
+        (self.root / "VIDEO_TS" / "VIDEO_TS.IFO").write_bytes(b"DVDVIDEO-VMG")
+        (self.root / "SETUP.EXE").write_bytes(b"MZ")
+        self.assertFalse(station_ui.is_movie_dvd(str(self.root)))
+
+    def test_reading_a_movie_dvd_is_refused_with_where_to_go(self):
+        with mock.patch.object(station_ui, "disc_folder", return_value=str(self.root)), \
+                mock.patch.object(station_ui, "is_movie_dvd", return_value=True), \
+                mock.patch.object(station_ui.JOB, "start") as start:
+            ok, msg = station_ui.run_action({"action": "image", "package": "Pee_Wee", "disc": "1", "title": "Pee Wee"})
+        self.assertFalse(ok)
+        self.assertIn("Movie Library", msg)
+        start.assert_not_called()

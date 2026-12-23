@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.21.2"
+APP_VERSION = "0.21.3"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -697,6 +697,30 @@ def set_tick():
     return set_read(c, gs, st)
 
 
+_PROGRAMS = (".exe", ".com", ".bat", ".msi", ".inf")
+
+
+def is_movie_dvd(root):
+    """A DVD-Video (VIDEO_TS\\VIDEO_TS.IFO) with no program at the top: a movie, not a game. Game DVDs that carry a
+    VIDEO_TS folder for their trailers also have a setup program or autorun, so they stay in the Disc Reader."""
+    try:
+        if not os.path.isfile(os.path.join(root, "VIDEO_TS", "VIDEO_TS.IFO")):
+            return False
+        return not any(n.lower().endswith(_PROGRAMS) for n in os.listdir(root))
+    except OSError:
+        return False
+
+
+def disc_folder():
+    """Where the disc in the Disc Reader's drive shows its files ("" when there is no disc or it can't be seen)."""
+    letter = str(cfg().get("drive", hostos.default_drive()) or "")
+    if not letter:
+        return ""
+    if hostos.LINUX:
+        return hostos.disc_root(letter, mount=False) or ""
+    return letter[:2] + "\\"
+
+
 def run_action(d):
     """Translate an interface action into a cdarchive.py command line."""
     a = d.get("action")
@@ -738,6 +762,10 @@ def run_action(d):
     if a in ("image", "salvage"):
         if not need():
             return False, "Title, folder name and disc number are required."
+        if not d.get("as_data") and is_movie_dvd(disc_folder()):
+            return False, ("This is a movie DVD. Make it in the Movie Library: it copies the disc's movie files as "
+                           "they are, gets past damaged spots quickly, and makes an MP4 you can play anywhere. The Disc "
+                           "Reader reads CDs and game discs sector by sector, which a movie DVD doesn't need.")
         c = cfg()
         mode = c.get("read_mode", "deep")
         sub = a

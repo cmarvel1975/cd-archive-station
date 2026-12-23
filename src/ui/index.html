@@ -1744,7 +1744,7 @@ $('#f-pkg').addEventListener('input', () => $('#f-pkg').dataset.touched = 1);
 const run_ = (a, x) => run(a, x);
 async function run(action, extra) {
   try { const f = form(); await api('/api/run', {action, ...f, ...(extra || {})}); toast({identify:'Identifying…', image:'Imaging started', salvage:'Copying files', eject:'Ejecting', finish:'Closing game'}[action] || 'Started'); }
-  catch (e) { toast(e.message); }
+  catch (e) { toast(e.message); if (/^This is a movie DVD/.test(e.message)) document.querySelector('.nav[data-view=movies]').click(); }
 }
 $('#b-ident').onclick = () => { clearDisc(); identShown = 'pending'; run('identify'); };
 $('#b-image').onclick = () => {

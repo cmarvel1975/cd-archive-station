@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.21.3] - 2026-12-23
+
+### Changed
+- **A movie DVD in the Disc Reader goes to the Movie Library.** Reading a movie DVD (a VIDEO_TS folder and no setup program) on the Disc Reader page now says so and opens the Movie Library, which copies the movie files as they are, gets past damaged spots quickly and makes an MP4. The Disc Reader's sector-by-sector CD reading isn't made for DVDs: on a real movie DVD its fast pass was refused on every sector and the slow pass ran at 0.01 MB/s. Game DVDs that carry a VIDEO_TS folder for trailers still read in the Disc Reader.
+
 ## [0.21.2] - 2026-12-23
 
 ### Fixed
