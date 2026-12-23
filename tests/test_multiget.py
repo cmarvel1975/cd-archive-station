@@ -29,6 +29,13 @@ class Resp(io.BytesIO):
         self.close()
 
 
+class SlowResp(Resp):
+    def read(self, n=-1):
+        import time
+        time.sleep(0.2)
+        return super().read(min(n if n > 0 else 1 << 16, 1 << 16))
+
+
 class Servers:
     """Fake mirrors: mode per host = ok | down | norange | short | wrongrange | flaky."""
     def __init__(self, modes, data=DATA):
@@ -50,7 +57,7 @@ class Servers:
         if mode == "short":
             body = body[: len(body) // 2]
         cr = f"bytes {a + (1 if mode == 'wrongrange' else 0)}-{b}/{len(self.data)}"
-        return Resp(body, 206, {"Content-Range": cr, "Content-Length": str(len(body))})
+        return (SlowResp if mode == "slow" else Resp)(body, 206, {"Content-Range": cr, "Content-Length": str(len(body))})
 
 
 URLS = ["https://ia1.us.archive.org/1/items/x/game.iso", "https://ia2.us.archive.org/1/items/x/game.iso",
@@ -136,6 +143,15 @@ class MultiGetTests(unittest.TestCase):
         self.get(s, progress=lambda a, b: seen.append((a, b)))
         self.assertEqual(seen[-1], (len(DATA), len(DATA)))
         self.assertEqual([a for a, _ in seen], sorted(a for a, _ in seen))
+
+    def test_a_very_slow_server_does_not_hold_up_the_download(self):
+        import time
+        s = Servers({"ia1.us.archive.org": "ok", "ia2.us.archive.org": "ok", "dn3.ca.archive.org": "slow"})
+        t = time.monotonic()
+        r = self.get(s, connections=3)
+        self.assertEqual(Path(self.out).read_bytes(), DATA)
+        self.assertLess(time.monotonic() - t, 3.0)          # one slow 1 MB piece alone would take 3.2 s
+        self.assertEqual(r["sources"][URLS[2]], 0)           # its piece was fetched again elsewhere and won
 
     def test_connections_are_capped(self):
         live, peak, lock = [0], [0], threading.Lock()
