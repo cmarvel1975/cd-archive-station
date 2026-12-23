@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.21.0] - 2026-12-23
+
+### Added
+- **Home page.** The app now opens on Home: three big buttons for what people come to do (Read a disc, Find on archive.org, Play a game), how much is in each library (games with discs, proven discs and size; movies; books; downloads still to go; each one opens its page), everything running right now with its progress, and what was added most recently across the Disc, Movie and Book Libraries.
+- **Status bar on every page.** A slim bar along the bottom shows the disc drive (and the disc in it), every task running (a disc read, a download with how many wait after it, a movie being made, a game being added, a PDF being made, an app update) with a small progress bar, and the free space on the library disk. Click any of them to go to its page. It never changes height, so nothing on the page moves. The light/dark switch moved here, so it is on every page.
+- **Do other things while a disc reads.** A movie made from a file, a folder or another drive no longer waits for a disc read to finish (only a movie from the same disc drive does), and a disc read no longer waits for such a movie. Another game can be deleted while a disc reads (only the game being read can't). Settings can be saved while a disc reads; only the library folder and the drive wait until it has finished. Downloads already kept going.
+- **Make a PDF from an EPUB.** A book that only has an EPUB gets a Make a PDF button in the Book Library. The app joins the EPUB's pages in reading order (each chapter on a new page, with its pictures and styles) and has the browser already on the PC (Edge on Windows; Chromium, Chrome or Edge on Linux) print it to a PDF, with no window, no internet and no scripts (anything that could run or fetch from the web is taken out first). The PDF is added to the book, so Read opens it right in the app. Nothing extra to install on Windows.
+- **Better search results in Internet Archive Search.**
+  - Page numbers (first, last and the pages around the one you're on) above and below the results, instead of only Previous and Next.
+  - Results per page: 25, 50 or 100 (remembered).
+  - Order: most downloaded, A to Z, newest first or oldest first (archive.org sorts the whole search, not just the page).
+  - Group: by kind (technical readouts, rule books, sourcebooks, scenarios and maps, novels and stories, magazines, manuals and guides, demos and shareware, collections), or by decade.
+  - Copies of the same title are put together (for example "Quake II" and "QUAKE 2 [ISO]"): one row, the most downloaded copy first, with "N more copies" to show the others.
+  - Each result has icon buttons: Preview (books), Download, and Open. Download puts the item straight into the download queue (every disc of a game, or the book or video), skipping what you already have; an item with more than 8 files opens so you can pick. A result you already have shows a tick that goes to its library.
+  - Book results show their cover, and an opened book shows its cover with a Preview button at the top; Download is in the preview, so you can look first and download if it is the right one.
+  - Opening an item from far down the results scrolls up to it.
+
+### Changed
+- The in-page "Downloading" box on Internet Archive Search is gone: the status bar and the Downloads page show the download, and a message pops up when it ends. The results no longer jump down when a download starts.
+
+### Tested
+- Tests: a movie from a file isn't held up by a read, one from the disc drive is, and a read waits only for a movie from the disc drive (Windows drive letters and Linux /dev/sr0 or where it is mounted); another game can be deleted during a read, the one being read can't; settings save during a read, the library folder and drive refuse; Home counts every library and lists the newest first; EPUB pages are joined in reading order each on a new page; nothing that runs or reaches the internet is left; pictures and styles point at the unpacked files; a file name pointing outside the EPUB is refused; a damaged EPUB says so; the browser runs with no network and only a real PDF is kept; a browser is found on Linux; the PDF is added to the book and becomes what Read opens; Download on a result queues every disc not already had, refuses when everything is had, and an item with many files must be opened; rows per page and order reach archive.org, and bad values fall back. A real Chromium run turned a two-chapter test EPUB into a two-page PDF in 0.5 seconds. Screenshots at 1024, 1280 and 1600 wide, idle and with a read, a download and a movie running: no boxes overlap, the status bar and menu fit.
+
 ## [0.20.0] - 2026-12-23
 
 ### Added

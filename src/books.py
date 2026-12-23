@@ -65,7 +65,8 @@ def library(root):
         out.append({"package": pkg, "title": rec.get("title") or pkg.replace("_", " "), "author": rec.get("author", ""),
                     "year": rec.get("year", ""), "subjects": rec.get("subjects", []), "language": rec.get("language", ""),
                     "source": rec.get("source", ""), "description": rec.get("description", ""), "license": rec.get("license", ""),
-                    "files": [{"file": f["file"], "format": f.get("format", ""), "size": f.get("size", 0)} for f in files],
+                    "files": [{"file": f["file"], "format": f.get("format", ""), "size": f.get("size", 0),
+                               "made": bool(f.get("made_from"))} for f in files],
                     "read": read, "cover": os.path.isfile(os.path.join(d, "cover.jpg")),
                     "size": sum(int(f.get("size") or 0) for f in files), "added": rec.get("added", "")})
     return out
@@ -116,6 +117,28 @@ def add(root, folder, files, meta):
         shutil.rmtree(stage, ignore_errors=True)
         raise
     return {"package": pkg, "title": rec["title"], "dest": dest, "files": kept}
+
+
+def add_made(root, package, path, fmt, made_from):
+    """Add a file the app made from one of the book's files (a PDF from its EPUB) to the book and its book.json."""
+    if not _valid(package):
+        raise ValueError("That book is not in the Book Library.")
+    d = os.path.join(root, package)
+    rec = _record(d)
+    if not rec:
+        raise ValueError("That book is not in the Book Library.")
+    name = os.path.basename(path)
+    if os.path.dirname(os.path.abspath(path)) != os.path.abspath(d):
+        raise ValueError("The new file must be inside the book's folder.")
+    files = [f for f in rec.get("files", []) if f.get("file") != name]
+    files.append({"file": name, "format": fmt, "size": os.path.getsize(path), "sha256": _sha256(path),
+                  "made_from": made_from, "made": datetime.datetime.now().isoformat(timespec="seconds")})
+    rec["files"] = files
+    tmp = os.path.join(d, RECORD + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as fo:
+        json.dump(rec, fo, indent=1)
+    os.replace(tmp, os.path.join(d, RECORD))
+    return name
 
 
 def book_file(root, package, name):
