@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.21.4] - 2026-12-23
+
+### Changed
+- **Settings in clear groups.** The Settings page puts its choices in four cards side by side: Library and drive, Reading discs, After a read, and The app, with one Save settings button under them. The drive report card, the virus check key and updates sit below in the same grid. On a narrow window the cards stack. Two long labels are shorter so their boxes line up.
+
 ## [0.21.3] - 2026-12-23
 
 ### Changed
