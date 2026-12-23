@@ -352,6 +352,7 @@ body:not(.lx) .lx-only{display:none!important}
     <button class="nav" data-view="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="12" y="4" width="4" height="16" rx="1"/><path d="M18 5l3 .6-2.6 14.6-3-.6"/></svg>Library</button>
     <button class="nav" data-view="play"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="5" width="19" height="13" rx="2.5"/><path d="M10 9l5 2.5-5 2.5z" fill="currentColor"/><path d="M8 21h8"/></svg>Mount &amp; Play</button>
     <button class="nav" data-view="movies"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Movies</button>
+    <button class="nav" data-view="ia"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 9l9-5 9 5"/><path d="M4 9h16M6 9v9M10 9v9M14 9v9M18 9v9M3 20h18"/></svg>Internet Archive</button>
     <button class="nav" data-view="share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>Sharing<span class="navbadge" id="sharebadge" style="display:none"></span></button>
     <button class="nav" data-view="net"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M12 7.5v4M12 11.5L6.6 16M12 11.5l5.4 4.5M7.5 18h9"/></svg>Network<span class="navbadge" id="netbadge" style="display:none"></span></button>
     <button class="nav" data-view="logs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 11h7M9 15h7M9 19h4"/></svg>Logs</button>
@@ -546,6 +547,36 @@ body:not(.lx) .lx-only{display:none!important}
             <li><span>2</span><div><b>Fixed</b> (repaired from a proven outside source), else</div></li>
             <li><span>3</span><div>the <b>original</b> read, exactly as it came off the disc.</div></li></ul>
             <p style="margin:12px 0 0">Click an image on the left to use a different one. Archived copies are never changed by playing.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- INTERNET ARCHIVE -->
+    <section class="view" id="v-ia">
+      <div class="top"><div><h1>Internet Archive</h1><p>Find CD and DVD images on archive.org and add one to your library, ready to mount and play.</p></div></div>
+      <div class="grid">
+        <div class="stack">
+          <div class="card glass"><h2>Search</h2>
+            <div class="frow"><div><label class="f" for="ia-content">Content</label><select class="in" id="ia-content"></select></div>
+              <div><label class="f" for="ia-os">Operating system</label><select class="in" id="ia-os"></select></div></div>
+            <div class="frow" style="grid-template-columns:1fr auto"><div><label class="f" for="ia-words">Title words (optional)</label><input class="in" id="ia-words" maxlength="120" placeholder="e.g. quake"></div>
+              <div style="align-self:end"><button class="btn primary" id="ia-search">Search</button></div></div>
+            <div id="ia-found" class="muted" style="font-size:13.5px;margin-top:12px">Pick what you want and press Search. Only items with a disc image (ISO, or CUE with BIN) that anyone may download are shown.</div>
+          </div>
+          <div class="card glass" id="ia-prog" style="display:none"><h2>Downloading <span class="sub" id="ia-ptitle"></span></h2>
+            <div id="ia-msg"></div><div class="mvbar"><i id="ia-fill"></i></div>
+            <button class="btn" id="ia-cancel" style="margin-top:12px">Stop</button></div>
+          <div class="card glass"><h2>Results <span class="sub" id="ia-count"></span></h2><div id="ia-list" class="muted">No search yet.</div>
+            <div class="btns" id="ia-pages" style="display:none;margin-top:12px"><button class="btn" id="ia-prev">Previous</button><button class="btn" id="ia-next">Next</button></div></div>
+        </div>
+        <div class="stack">
+          <div class="card glass" id="ia-item" style="display:none"></div>
+          <div class="card glass"><h2>How it works</h2>
+            <ul><li><span>1</span><div>The search asks archive.org for items with a disc image, by content type and operating system. Items that can only be borrowed while logged in, and anything offering cracks or key generators, are left out.</div></li>
+              <li><span>2</span><div>Download fetches one disc straight from archive.org over HTTPS. A stopped download carries on where it stopped, and each file must match the SHA-1 that archive.org lists for it.</div></li>
+              <li><span>3</span><div>Then the virus check runs (VirusTotal by fingerprint and your PC's virus scanner), and the image goes into your library like "Add a downloaded game": checked against redump.org, with its own hash list.</div></li>
+              <li><span>4</span><div>Open Mount &amp; Play to mount it and run its installer. Use your own CD key when the installer asks.</div></li></ul>
+            <p style="margin:10px 0 0">Respect each item's license and copyright: many items on archive.org are shared for preservation, not as free software.</p></div>
         </div>
       </div>
     </section>
@@ -784,6 +815,7 @@ document.querySelectorAll('.nav').forEach(b => b.onclick = () => {
   if (b.dataset.view === 'logs') loadLogs();
   if (b.dataset.view === 'share') loadShare();
   if (b.dataset.view === 'movies') loadMovies();
+  if (b.dataset.view === 'ia') loadArchive();
   if (b.dataset.view === 'net') loadNet(true);
   refit();
 });
@@ -853,6 +885,70 @@ function drawMovie(m) {
   $('#mv-msg').innerHTML = m.stage === 'done' ? `<div class="verdict ok">${esc(m.message)}</div>` : m.stage === 'error' ? `<div class="verdict warn">${esc(m.message)}</div>` : esc(m.message || '');
   if (MV.watch && m.stage !== 'working') { MV.watch = false; MV.scan = null; if ($('#v-movies').classList.contains('on')) loadMovies(); }
   if (m.stage === 'working') MV.watch = true;
+}
+
+/* Internet Archive */
+const IA = {page:1, watch:false, choices:false, item:null};
+async function iaOp(body) { const r = await api('/api/archive', body); return r.result || r; }
+async function loadArchive() {
+  if (IA.choices) return;
+  try { const c = await iaOp({op:'choices'});
+    $('#ia-content').innerHTML = c.content.map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join('');
+    $('#ia-os').innerHTML = c.os.map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join('');
+    IA.choices = true; } catch (e) { toast(e.message); }
+}
+async function iaSearch(page) {
+  IA.page = page; const btn = $('#ia-search'); btn.disabled = true;
+  $('#ia-found').textContent = 'Searching archive.org…';
+  try {
+    const r = await iaOp({op:'search', content:$('#ia-content').value, os:$('#ia-os').value, words:$('#ia-words').value, page});
+    $('#ia-found').textContent = r.total ? `${r.total.toLocaleString()} item(s) found` + (r.hidden ? `, ${r.hidden} left out on this page (lending only, or offering cracks)` : '') + '. Most downloaded first.' : 'Nothing found. Try fewer words or another operating system.';
+    $('#ia-count').textContent = r.total ? `page ${r.page} of ${Math.max(1, Math.ceil(r.total / 50))}` : '';
+    $('#ia-list').innerHTML = r.results.length ? r.results.map(x => `<div class="mvitem"><div style="min-width:0"><b>${esc(x.title)}</b> <span class="muted">${esc(x.year)}</span>
+      <div class="muted" style="font-size:13px;margin-top:4px">${fmtB(x.size)} · ${x.downloads.toLocaleString()} downloads${x.license ? ' · ' + esc(x.license) : ''}</div></div>
+      <div class="artacts"><button class="btn" data-iaitem="${esc(x.id)}" title="Show the discs in this item" aria-label="Show the discs in ${esc(x.title)}">Discs</button></div></div>`).join('') : 'No results.';
+    $('#ia-pages').style.display = r.total > 50 ? '' : 'none';
+    $('#ia-prev').disabled = r.page <= 1; $('#ia-next').disabled = r.page * 50 >= r.total;
+    document.querySelectorAll('[data-iaitem]').forEach(b => b.onclick = () => iaItem(b.dataset.iaitem));
+  } catch (e) { $('#ia-found').innerHTML = `<div class="verdict warn">${esc(e.message)}</div>`; }
+  btn.disabled = false;
+}
+async function iaItem(id) {
+  const box = $('#ia-item'); box.style.display = ''; box.innerHTML = '<div class="muted">Reading the item…</div>';
+  let it; try { it = await iaOp({op:'item', id}); } catch (e) { box.innerHTML = `<div class="verdict warn">${esc(e.message)}</div>`; return; }
+  IA.item = it;
+  box.innerHTML = `<h2>${esc(it.title)} <span class="sub">${esc(it.year)}</span></h2>
+    <div class="frow"><div><label class="f" for="ia-title">Title in your library</label><input class="in" id="ia-title" maxlength="80" value="${esc(it.title)}"></div></div>
+    ${it.license ? `<p class="muted" style="font-size:13px;margin:0 0 8px">License: ${esc(it.license)}</p>` : ''}
+    ${it.discs.length ? it.discs.map((d, i) => `<div class="mvitem"><div style="min-width:0"><b>${esc(d.name)}</b>
+      <div class="muted" style="font-size:13px;margin-top:4px">${fmtB(d.size)} · ${d.files.length} file${d.files.length > 1 ? 's' : ''}${d.waiting ? ' · partly downloaded' : ''}</div></div>
+      <div class="artacts" style="align-items:center"><label class="f" for="ia-n${i}" style="margin:0">Disc</label><input class="in" id="ia-n${i}" type="number" min="1" max="99" value="${d.disc || i + 1}" style="width:70px">
+      <button class="btn primary" data-iadl="${i}" title="Download this disc into your library" aria-label="Download ${esc(d.name)} into your library">${d.waiting ? 'Carry on' : 'Download'}</button></div></div>`).join('')
+      : '<div class="muted">This item has no ISO or CUE/BIN disc image.</div>'}
+    <div class="btns" style="margin-top:10px"><button class="btn" id="ia-page" title="Open the item page on archive.org" aria-label="Open the item page on archive.org">archive.org page</button></div>`;
+  $('#ia-page').onclick = () => iaOp({op:'url', url:it.url}).catch(e => toast(e.message));
+  document.querySelectorAll('[data-iadl]').forEach(b => b.onclick = async () => {
+    const i = +b.dataset.iadl, d = it.discs[i];
+    try { await iaOp({op:'download', id:it.id, disc:d.name, title:$('#ia-title').value, number:$('#ia-n' + i).value}); IA.watch = true; }
+    catch (e) { toast(e.message); }
+  });
+}
+$('#ia-search').onclick = () => iaSearch(1);
+$('#ia-words').onkeydown = e => { if (e.key === 'Enter') iaSearch(1); };
+$('#ia-prev').onclick = () => iaSearch(Math.max(1, IA.page - 1));
+$('#ia-next').onclick = () => iaSearch(IA.page + 1);
+$('#ia-cancel').onclick = () => iaOp({op:'cancel'}).catch(e => toast(e.message));
+function drawIA(m) {
+  if (!m || !m.stage) { $('#ia-prog').style.display = 'none'; return; }
+  $('#ia-prog').style.display = '';
+  $('#ia-ptitle').textContent = m.title || '';
+  $('#ia-cancel').style.display = m.stage === 'working' ? '' : 'none';
+  const pct = m.total ? Math.min(100, Math.round(100 * m.got / m.total)) : 0;
+  $('#ia-fill').style.width = (m.stage === 'done' ? 100 : pct) + '%';
+  const amount = m.total ? ` · ${fmtB(m.got)} of ${fmtB(m.total)} (${pct}%)` : '';
+  $('#ia-msg').innerHTML = m.stage === 'done' ? `<div class="verdict ok">${esc(m.message)}</div>` : m.stage === 'error' ? `<div class="verdict warn">${esc(m.message)}</div>` : esc(m.message || '') + amount;
+  if (IA.watch && m.stage !== 'working') { IA.watch = false; if (IA.item && $('#v-ia').classList.contains('on')) iaItem(IA.item.id); }
+  if (m.stage === 'working') IA.watch = true;
 }
 
 /* steps */
@@ -1122,6 +1218,7 @@ function render(s) {
     $('#hb-sub').textContent = busy || (HB.asked && tsx.message) ? tsx.message : 'Old games need these to mount and run. Official downloads, signature-checked; Windows asks for permission once.';
   } else if (HB.asked && tsx.stage === 'done') { HB.asked = false; toast('Game helpers installed'); }
   drawMovie(s.movie);
+  drawIA(s.ia);
   const im = s.import || {};
   setBar('#imp-bar', IMP.watch ? im : null);
   if (IMP.watch && im.stage) {
