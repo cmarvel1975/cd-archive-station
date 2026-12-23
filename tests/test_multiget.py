@@ -169,6 +169,26 @@ class MultiGetTests(unittest.TestCase):
         self.get(counting, connections=2)
         self.assertLessEqual(peak[0], 2)
 
+    def test_one_server_never_gets_more_than_four_connections(self):
+        live, peak, lock = [0], [0], threading.Lock()
+        base = Servers({"ia1.us.archive.org": "ok"})
+
+        def counting(req, timeout=60):
+            with lock:
+                live[0] += 1
+                peak[0] = max(peak[0], live[0])
+            try:
+                import time
+                time.sleep(0.02)
+                r = base(req, timeout)
+                return Resp(r.read(), r.status, r.headers)
+            finally:
+                with lock:
+                    live[0] -= 1
+        self.get(counting, urls=URLS[:1], connections=8)
+        self.assertLessEqual(peak[0], multiget.PER_SERVER)
+        self.assertEqual(Path(self.out).read_bytes(), DATA)
+
 
 class MirrorTests(unittest.TestCase):
     def test_mirror_urls_come_only_from_archive_org_servers(self):

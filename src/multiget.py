@@ -2,7 +2,7 @@
 
 archive.org keeps each item on two or three servers (two in the US, one in Canada), and their speeds differ a lot
 (measured 12-23: 19.5, 8 and 0.5 MB/s for the same file). fetch() splits the file into pieces
-(16 MB by default) and keeps a few connections busy (4 by default, so archive.org is not hammered), each one
+(16 MB by default) and keeps up to 8 connections busy, never more than 4 to one server, each one
 taking the next piece from whichever server is free. A server that fails is tried less and then dropped, and its
 piece goes back in the queue. A server at under a quarter of the fastest one's speed gets no new pieces, and at the
 end a piece still coming from a slow server is fetched again from a free one (the first copy to finish counts). A
@@ -21,7 +21,8 @@ import time
 import urllib.request
 
 CHUNK = 16 << 20
-CONNECTIONS = 4
+CONNECTIONS = 8                      # measured 12-23 on the Fedora PC: 1 stream 5.9, 4 at once 13.8, 8 at once 22.4 MB/s
+PER_SERVER = 4                       # never more than this many at once to one server
 SPLIT_AT = 64 << 20                  # below this one stream is as fast and simpler
 MAX_FAILS = 3                        # a server that fails this many times in a row is dropped
 BLOCK = 1 << 20
@@ -146,8 +147,11 @@ def fetch(urls, out, size, sha1="", connections=None, chunk=None, progress=None,
             elif not state["flight"]:
                 state["error"] = RuntimeError("every server failed")
             return None, None
+        free = [x for x in good if x["busy"] < PER_SERVER]
         if todo:
-            return todo.pop(0), min(good, key=lambda x: (x["busy"], x["fails"]))
+            if not free:
+                return None, None
+            return todo.pop(0), min(free, key=lambda x: (x["busy"], x["fails"]))
         for (i, k) in list(state["flight"]):              # the end: fetch a slow piece again from a free server
             if i in done or i in dup:
                 continue
