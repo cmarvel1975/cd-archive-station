@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.16.15"
+APP_VERSION = "0.16.16"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -444,6 +444,11 @@ def notify_done(title, text):
 
 
 # ---------------------------------------------------------------- one background job at a time
+# A saved read whose program is stuck in the tray-open call (the drive stopped answering) may never end: Windows
+# keeps a program alive while a driver call of it hangs. After it says so, the window waits this long, then lets go.
+STUCK_EXIT_WAIT = 30
+
+
 class Job:
     def __init__(self):
         self.lock = threading.Lock()
@@ -453,7 +458,7 @@ class Job:
         self.log = collections.deque(maxlen=400)
 
     def running(self):
-        return self.proc is not None and self.proc.poll() is None
+        return self.proc is not None and self.proc.poll() is None and not self.info.get("detached")
 
     def start(self, action, args, meta=None, env=None):
         with self.lock:
@@ -492,7 +497,15 @@ class Job:
                     pass
             if line.strip():
                 self.log.append(line[:600])
-        p.wait()
+            if line.startswith("EJECT FAILED stuck") and self.info.get("result") is not None:
+                break                            # the disc is saved; the program may hang in the driver for good
+        try:
+            rc = p.wait(timeout=STUCK_EXIT_WAIT if self.info.get("result") is not None else None)
+        except subprocess.TimeoutExpired:
+            rc = 0                               # the read finished and printed its result before the tray hung
+            self.info["detached"] = True
+            self.log.append("< the disc is saved, but the drive stopped answering when asked to open the tray: "
+                            "unplug the drive for a few seconds and plug it back in before the next disc")
         if action == "identify":
             try:
                 self.info["identify"] = json.loads("\n".join(buf))
@@ -500,14 +513,14 @@ class Job:
                 self.info["identify"] = {"error": "Identify was stopped: type the title yourself, then press Read."
                                          if self.info.get("stopping") else "could not read the disc"}
         stopped = bool(self.info.get("stopping"))
-        self.info.update(running=False, ended=time.time(), exit=p.returncode, stopping=False, cancelled=stopped)
-        self.log.append("< stopped by the user" if stopped else f"< finished with exit code {p.returncode}")
-        msg = done_message(action, p.returncode, stopped, self.info.get("meta"))
+        self.info.update(running=False, ended=time.time(), exit=rc, stopping=False, cancelled=stopped)
+        self.log.append("< stopped by the user" if stopped else f"< finished with exit code {rc}")
+        msg = done_message(action, rc, stopped, self.info.get("meta"))
         if msg:
             notify_done(*msg)
-        self._auto_patches(action, p.returncode, stopped)
-        self._auto_repair(action, p.returncode, stopped)
-        self._problem_report(action, p.returncode, stopped)
+        self._auto_patches(action, rc, stopped)
+        self._auto_repair(action, rc, stopped)
+        self._problem_report(action, rc, stopped)
 
     def job_lines(self):
         """The last task's own output (from its "> action" line on)."""

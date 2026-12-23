@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.16] - 2026-12-23
+
+### Fixed
+- **A finished deep read no longer stays open when the drive stops answering at the end.** Games Disk v1 disc 2 was saved at 11:59 PM (3,019 sectors unreadable, 6,235 repaired), and then the read sat for over half an hour without ending. The app had asked the drive to open the tray, and the drive no longer answered. The deep read used a plain driver call with no time limit for this, unlike the "Eject" button, which gives up after 60 seconds. Now the deep read gives up after 60 seconds too. It notes in the session log that the drive is not answering, and the progress line says "Saved. The drive stopped answering when asked to open the tray: unplug it for a few seconds". Windows can keep a program alive while one of its driver calls hangs, so the window no longer waits for such a read to end: 30 seconds after the read has printed its result and said the tray is stuck, the window shows the task as finished (the disc is saved), and other tasks and updates can run again. Unplugging the drive for a few seconds frees it.
+
+### Tested
+- Tests: a drive whose tray call never returns ends the deep read within the time limit, with the log line, the "EJECT FAILED" line and the progress message; a working tray still opens and is logged; the deep read no longer calls the drive's eject directly; the window shows a saved read with a stuck tray as finished (exit 0, its result kept, not running) while a normal read still waits for its program to end.
+
 ## [0.16.15] - 2026-12-23
 
 ### Added

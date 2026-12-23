@@ -39,7 +39,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.16.15"
+APP_VERSION = "0.16.16"
 
 
 def library_root(c):
@@ -2050,13 +2050,7 @@ def cmd_deep(a):
     print("RESULT", json.dumps({**row, "dir": ddir, "redump_tracks": per, "mount": mt["summary"], "verdict": verdict,
                                 "impact": imp, "recovered": rec}, default=str), flush=True)
     if a.eject:
-        try:
-            import scsi
-            with scsi.Drive(DRIVE) as d:
-                d.eject()
-            log_session(f"EJECT drive {DRIVE} after the read")
-        except Exception as e:
-            applog(f"eject failed: {e}", "WARN")
+        eject_after_read(base)
 
 
 def _disc_dirs(pkg, disc):
@@ -3009,6 +3003,32 @@ def ioctl_eject():
 
 
 EJECT_TIMEOUT = 60
+
+
+def eject_after_read(base):
+    """Open the tray after a saved read, within EJECT_TIMEOUT. A drive that stopped answering (seen after the long
+    re-reads of Games Disk v1 disc 2) would otherwise keep the finished read open for good: the disc is saved, so
+    the read ends and says how to free the drive. True when the tray opened."""
+    def go():
+        import scsi
+        with scsi.Drive(DRIVE) as d:
+            d.eject()
+        return True
+    try:
+        done = call_bounded(go, EJECT_TIMEOUT)
+    except Exception as e:                      # noqa: BLE001  the disc is saved: a stuck tray is not an error
+        applog(f"eject failed: {e}", "WARN")
+        return False
+    if done is None:
+        msg = (f"the drive {DRIVE} is not answering (it did not open the tray in {EJECT_TIMEOUT} s): the disc is saved; "
+               "unplug the drive for a few seconds, plug it back in, then take the disc out")
+        applog(msg, "WARN")
+        log_session(f"EJECT drive {DRIVE}: FAILED, {msg}")
+        stage(base, f"Saved. The drive stopped answering when asked to open the tray: unplug it for a few seconds")
+        print("EJECT FAILED stuck", msg, flush=True)
+        return False
+    log_session(f"EJECT drive {DRIVE} after the read")
+    return True
 
 
 def cmd_eject(a):
