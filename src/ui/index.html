@@ -150,6 +150,10 @@ main{overflow:auto;padding:22px 28px 26px;min-width:0}
 .grid{display:grid;grid-template-columns:minmax(0,1.62fr) minmax(330px,1fr);gap:18px;align-items:start}
 .card{padding:20px}
 .card h2{font-size:16px;font-weight:650;margin-bottom:12px;display:flex;align-items:center;gap:10px}
+.setgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:1180px;align-items:start}
+.setgrid > .card{margin:0;min-width:0}
+.setsave{display:flex;align-items:center;gap:14px;flex-wrap:wrap;max-width:1180px;margin-top:16px}
+@media (max-width:1100px){.setgrid{grid-template-columns:minmax(0,1fr)}}
 .card h2 .sub{font-weight:400;font-size:13px;color:var(--muted);margin-left:auto}
 .stack{display:flex;flex-direction:column;gap:18px;min-width:0}
 /* hero */
@@ -853,43 +857,49 @@ body:not(.lx) .lx-only{display:none!important}
 
     <!-- SETTINGS -->
     <section class="view" id="v-settings">
-      <div class="top"><div><h1>Settings</h1><p>Where things are saved and which drive to use.</p></div></div>
-      <div class="card glass" style="max-width:820px">
+      <div class="top"><div><h1>Settings</h1><p>Where things are saved, which drive to use, and what happens after a read.</p></div></div>
+      <div class="setgrid">
+      <div class="card glass"><h2>Library and drive</h2>
         <div class="fone"><label class="f" for="c-lib">Library folder</label><input class="in" id="c-lib"></div>
         <p class="muted" style="font-size:13px;margin:-4px 0 14px">Inside it: <b>original</b> (the disc exactly as read, BIN/CUE + ISO), <b>fixed</b> (only when damage was repaired from another source), <b>patched</b> (only when you make one), <b>files</b> (only when no image is possible), plus <b>logs</b>, <b>play</b> and INVENTORY.csv.</p>
+        <div class="fone"><label class="f" for="c-drive">CD/DVD drive</label><select class="in" id="c-drive"></select></div>
+        <label class="check" style="margin-bottom:0"><input type="checkbox" id="c-eject"> Eject the disc when the read is finished</label>
+      </div>
+      <div class="card glass"><h2>Reading discs</h2>
+        <div class="fone"><label class="f" for="c-mode">Read method</label><select class="in" id="c-mode"><option value="deep">Deep read with ECC repair (recommended)</option><option value="standard">Standard reads (fallback)</option><option value="raw">redumper (drives with scrambled reads)</option></select></div>
         <div class="frow" style="grid-template-columns:1fr 1fr">
-          <div><label class="f" for="c-drive">CD/DVD drive</label><select class="in" id="c-drive"></select></div>
-          <div><label class="f" for="c-mode">Read method</label>
-            <select class="in" id="c-mode"><option value="deep">Deep read with ECC repair (recommended)</option><option value="standard">Standard reads (fallback)</option><option value="raw">redumper (drives with scrambled reads)</option></select></div>
-        </div>
-        <div class="frow" style="grid-template-columns:1fr 1fr">
-          <div><label class="f" for="c-plan">How hard to try on damage</label>
+          <div><label class="f" for="c-plan">Effort on damage</label>
             <select class="in" id="c-plan"><option value="quick" title="3 re-reads per bad sector; 1 minute on a copy-protection area">Quick</option><option value="deep" title="Up to 24 re-reads at 4 speeds; 5 minutes on a copy-protection area">Deep (recommended)</option><option value="max" title="Up to 62 re-reads at 6 speeds; up to 2 hours on a copy-protection area (a full read there may match redump)">Maximum (slow)</option></select></div>
-          <div><label class="f" for="c-min">Time limit for re-reads (minutes)</label><input class="in" id="c-min" type="number" min="5" max="1440"></div>
+          <div><label class="f" for="c-min" title="Time limit for re-reads, in minutes">Re-read time limit (min)</label><input class="in" id="c-min" type="number" min="5" max="1440"></div>
         </div>
-        <label class="check" style="margin-bottom:14px"><input type="checkbox" id="c-eject"> Eject the disc when the read is finished</label>
-        <div class="grid2" style="margin-bottom:14px"><div><label class="f" for="c-updh" title="The app looks for a new version when it opens and then every this many hours while it stays open. It never installs without your click. 0 = only when you press Check for updates">Check for updates every (hours, 0 = off)</label><input class="in" id="c-updh" type="number" min="0" max="168"></div></div>
+        <p class="muted" style="font-size:14px;margin:0">Deep read works on any drive that answers READ CD with C2 pointers (almost every drive since 2000, including the LG GT50N). redumper needs a drive with scrambled reads (Plextor, some ASUS / LG desktop drives).</p>
+      </div>
+      <div class="card glass"><h2>After a read</h2>
         <label class="check" style="margin-bottom:14px" title="After a read, BinaryObjectScanner looks through the saved image's programs and names the copy protection (SafeDisc 2.70, SecuROM, StarForce...)"><input type="checkbox" id="c-prot"> Scan the saved image for copy protection</label>
         <label class="check" style="margin-bottom:14px" title="When a read leaves game files damaged, the app looks for the same files online (Internet Archive, by the game's title and its redump.org name), uses only a copy that equals every byte the disc gave, virus-checks it and writes a fixed copy. The original image is never changed."><input type="checkbox" id="c-autorep"> Repair damaged files on their own after a read</label>
-        <label class="check" style="margin-bottom:14px" title="When the app itself crashes during a task, it files the problem as a GitHub issue (or adds to the one already open for it), at most once a day per problem. Off until you switch it on. Needs a GitHub token in Settings that may write issues on the app's repository; the issue is filed under that token's GitHub account and is public. User and PC names, folders, links, addresses and keys are removed first. Without a token, the Disc Reader page offers a Report button that opens the issue page for you to submit."><input type="checkbox" id="c-autoreport"> Send crash reports to the developers on their own</label>
         <label class="check" style="margin-bottom:14px" title="After a read, also save a MAME CHD next to the CUE/BIN: about half the size and opened directly by emulators. It is kept only when unpacking it gives back exactly the same bytes"><input type="checkbox" id="c-chd"> Also save a compact copy (CHD) for emulators</label>
-        <div class="grid2" style="margin-bottom:14px"><div><label class="f" for="c-rec" title="PAR2 recovery files saved next to each image: they repair damage to the saved files on disk (bit rot) without a second copy. 0 = off">Recovery files (% of the image, 0 = off)</label><input class="in" id="c-rec" type="number" min="0" max="30"></div></div>
-        <button class="btn primary" id="c-save">Save settings</button>
-        <p class="muted" style="font-size:14px;margin-top:16px">Deep read works on any drive that answers READ CD with C2 pointers (almost every drive since 2000, including the LG GT50N). redumper needs a drive with scrambled reads (Plextor, some ASUS / LG desktop drives).</p>
+        <div class="fone" style="margin-bottom:0px"><label class="f" for="c-rec" title="PAR2 recovery files saved next to each image: they repair damage to the saved files on disk (bit rot) without a second copy. 0 = off">Recovery files (% of the image, 0 = off)</label><input class="in" id="c-rec" type="number" min="0" max="30"></div>
       </div>
-      <div class="card glass" style="max-width:820px;margin-top:16px">
+      <div class="card glass"><h2>The app</h2>
+        <div class="fone" style="margin-bottom:14px"><label class="f" for="c-updh" title="The app looks for a new version when it opens and then every this many hours while it stays open. It never installs without your click. 0 = only when you press Check for updates">Check for updates every (hours, 0 = off)</label><input class="in" id="c-updh" type="number" min="0" max="168"></div>
+        <label class="check" style="margin-bottom:0" title="When the app itself crashes during a task, it files the problem as a GitHub issue (or adds to the one already open for it), at most once a day per problem. Off until you switch it on. Needs a GitHub token in Settings that may write issues on the app's repository; the issue is filed under that token's GitHub account and is public. User and PC names, folders, links, addresses and keys are removed first. Without a token, the Disc Reader page offers a Report button that opens the issue page for you to submit."><input type="checkbox" id="c-autoreport"> Send crash reports to the developers on their own</label>
+      </div>
+      </div>
+      <div class="setsave"><button class="btn primary" id="c-save">Save settings</button><span class="muted" style="font-size:13px">Saves the four cards above. The keys and the token below save with their own buttons.</span></div>
+      <div class="setgrid" style="margin-top:16px">
+      <div class="card glass">
         <h2>Your drive's report card <span class="sub" id="dc-name"></span></h2>
         <div id="dc-body" class="muted" style="font-size:14px;min-height:84px">Looking at the drive…</div>
         <p class="muted" style="font-size:13px;margin:12px 0 0">From the drive's own name, checked against redump.info's list of drives it accepts and AccurateRip's table of drive read offsets.</p>
       </div>
-      <div class="card glass" style="max-width:820px;margin-top:16px">
+      <div class="card glass">
         <h2>Virus check</h2>
         <div class="fone"><label class="f" for="c-vt">VirusTotal API key <span class="muted" id="vt-state" style="font-weight:400"></span></label>
           <div style="display:flex;gap:10px"><input class="in" id="c-vt" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key from virustotal.com → your name → API key" style="flex:1">
           <button class="btn" id="c-vtsave">Save key</button><button class="btn danger" id="c-vtdel">Remove</button></div></div>
         <p class="muted" style="font-size:14px;margin:0" data-lx="Used to check files downloaded to repair a disc: their fingerprint (SHA-256) is looked up on VirusTotal before they are used. Only the fingerprint is sent, never the file. The key stays on this computer, in your desktop keyring (or a settings file only your account can read), and is never shown again.">Used to check files downloaded to repair a disc: their fingerprint (SHA-256) is looked up on VirusTotal before they are used. Only the fingerprint is sent, never the file. The key stays on this PC, encrypted for your Windows account, and is never shown again.</p>
       </div>
-      <div class="card glass" style="max-width:820px;margin-top:16px">
+      <div class="card glass">
         <h2>Updates <span class="sub" id="u-ver"></span></h2>
         <div class="fone"><label class="f" for="c-tok">GitHub token (optional) <span class="muted" id="u-tokstate" style="font-weight:400"></span></label>
           <div style="display:flex;gap:10px"><input class="in" id="c-tok" type="password" autocomplete="off" spellcheck="false" placeholder="Only needed for a private repo: read-only token (github_pat_…)" style="flex:1">
@@ -900,6 +910,7 @@ body:not(.lx) .lx-only{display:none!important}
           <span class="muted" id="u-msg" style="font-size:14px"></span><div class="pbar" id="u-bar" style="visibility:hidden;flex:1 1 160px;max-width:320px;margin-top:0" aria-hidden="true"><i></i></div></div>
         <div id="u-notes" class="muted" style="font-size:13px;margin-top:10px;max-height:120px;overflow:auto;white-space:pre-wrap;display:none"></div>
         <p class="muted" style="font-size:13px;margin-top:12px">Updates come from the releases of <b id="u-repo"></b>. No token is needed while that repository is public. A token, if you add one, is stored on this computer only (<span data-lx="in your desktop keyring">encrypted for your Windows account</span>), and only sent to api.github.com.</p>
+      </div>
       </div>
     </section>
   </main>

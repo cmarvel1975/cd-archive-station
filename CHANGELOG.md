@@ -8,6 +8,8 @@
 ### Changed
 - **Friends' Libraries search shows one row per game.** A game with several discs (Mafia, Battlefield 1942) was a row per disc, so it looked like several games. Now it is one row with how many discs, the total size and its weakest proof, and one download button queues every disc not already in Transfers. The ▸ arrow opens the discs, each with its own download button. The count under the table says "12 titles (18 discs) from 1 friend".
 
+- **Settings in clear groups.** The Settings page puts its choices in four cards side by side: Library and drive, Reading discs, After a read, and The app, with one Save settings button under them. The drive report card, the virus check key and updates sit below in the same grid. On a narrow window the cards stack. Two long labels are shorter so their boxes line up.
+
 ### Fixed
 - **Sharing stays on after the app restarts.** Pressing Start sharing is now remembered, so the app comes back sharing after it is closed and opened again, after an in-app update or after the PC restarts, until you press Stop sharing. A tunnel that drops (no internet for a while) doesn't forget it. The sharing settings (upload slots, direct transfers, the link notice board, the station name) and the invites were already kept.
 
