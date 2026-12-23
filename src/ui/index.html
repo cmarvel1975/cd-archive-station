@@ -45,28 +45,41 @@ body{font:15px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;colo
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
 h1,h2,h3{font-family:var(--disp);margin:0;letter-spacing:-.015em}
 button,input,select,textarea{font:inherit;color:inherit}
-.app{position:relative;z-index:1;display:grid;grid-template-columns:224px 1fr;width:100vw;height:100vh;transform-origin:0 0}
+.app{position:relative;z-index:1;display:grid;grid-template-columns:256px 1fr;width:100vw;height:100vh;transform-origin:0 0}
 /* glass */
 .glass{background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--edge) border-box;border:1px solid transparent;
   border-radius:var(--radius);box-shadow:var(--shadow);backdrop-filter:blur(22px) saturate(140%)}
 /* sidebar */
 .side{padding:20px 12px;display:flex;flex-direction:column;gap:2px;overflow-y:auto;border-right:1px solid var(--line);background:color-mix(in srgb,var(--bg2) 55%,transparent);backdrop-filter:blur(24px)}
-.brand{display:flex;align-items:center;gap:11px;padding:2px 8px 20px}
+.brand{display:flex;align-items:center;gap:11px;padding:2px 8px 12px}
 .brand .logo{width:38px;height:38px;border-radius:50%;flex:none;position:relative;
   background:conic-gradient(from 200deg,#4fd1ff,#9b7bff,#ff7ad9,#ffc552,#34e3a0,#4fd1ff);box-shadow:0 0 22px rgba(155,123,255,.45)}
 .brand .logo::after{content:"";position:absolute;inset:13px;border-radius:50%;background:var(--bg);box-shadow:0 0 0 3px rgba(255,255,255,.25)}
 .running .brand .logo{animation:spin 2.4s linear infinite}
-.brand b{display:block;font:650 16px/1.2 var(--disp)}
+.brand b{display:block;font:650 16px/1.2 var(--disp);white-space:nowrap}
 .brand small{color:var(--muted);font-size:12.5px}
-.nav{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:12px;border:0;background:none;
+.nav{display:flex;align-items:center;gap:11px;padding:9px 12px;border-radius:12px;border:0;background:none;white-space:nowrap;
   color:var(--text2);font-size:14.5px;cursor:pointer;text-align:left;position:relative;transition:background .15s,color .15s}
 .nav:hover{background:var(--panel2);color:var(--text)}
 .nav.on{background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 16%,transparent),transparent);color:var(--text);font-weight:600}
 .nav.on::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:3px;background:linear-gradient(var(--accent),var(--accent2));box-shadow:0 0 12px var(--accent)}
 .nav svg{width:19px;height:19px;flex:none}
-.side .spacer{flex:1;min-height:12px}
-.navgroup{padding:9px 12px 2px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
-.brand+.navgroup{padding-top:0}
+.side .spacer{flex:1;min-height:6px}
+.navgroup{margin-top:5px;padding:8px 12px 3px;border-top:1px solid var(--line);font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.brand+.navgroup{padding-top:0;margin-top:0;border-top:0}
+.navbadge.info{background:var(--accent);color:#fff}
+.dlrow{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.dlrow:last-child{border-bottom:0}
+.dlrow .acts{display:flex;gap:6px;align-items:center}
+.dlrow .acts .iconbtn{width:34px;height:34px;border-radius:10px}
+.ia-filters{display:flex;gap:18px;flex-wrap:wrap;margin:10px 0 2px;font-size:13.5px}
+.ia-filters label{display:flex;gap:7px;align-items:center;cursor:pointer}
+.mvitem.dim{opacity:.62}
+.pop{position:fixed;inset:4vh 5vw;z-index:21;display:none;flex-direction:column;background:var(--panel-solid);border:1px solid var(--line);border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.5);overflow:hidden}
+.pop.open{display:flex}
+.pop header{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.pop header h2{flex:1;min-width:0;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pop iframe{flex:1;border:0;width:100%;background:#fff}
 .drivecard{padding:13px;font-size:13.5px;border-radius:16px}
 .drivecard .row{display:flex;align-items:center;gap:8px}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--muted);flex:none}
@@ -360,6 +373,7 @@ body:not(.lx) .lx-only{display:none!important}
     <div class="navgroup" aria-hidden="true">Add</div>
     <button class="nav on" data-view="station"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>Disc Reader</button>
     <button class="nav" data-view="ia"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 9l9-5 9 5"/><path d="M4 9h16M6 9v9M10 9v9M14 9v9M18 9v9M3 20h18"/></svg>Internet Archive Search</button>
+    <button class="nav" data-view="dl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/></svg>Downloads<span class="navbadge info" id="dlbadge" style="display:none" title="Downloads running or waiting" aria-label="Downloads running or waiting"></span></button>
     <div class="navgroup" aria-hidden="true">My libraries</div>
     <button class="nav" data-view="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="12" y="4" width="4" height="16" rx="1"/><path d="M18 5l3 .6-2.6 14.6-3-.6"/></svg>Disc Library</button>
     <button class="nav" data-view="movies"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Movie Library</button>
@@ -575,6 +589,29 @@ body:not(.lx) .lx-only{display:none!important}
       <div id="bk-list" class="muted">No books yet. Press Find books, pick Books, type a topic such as dogs or cats, and download one.</div>
     </section>
 
+    <!-- DOWNLOADS -->
+    <section class="view" id="v-dl">
+      <div class="top"><div><h1>Downloads</h1><p id="dl-sum">Everything you download with Internet Archive Search, one at a time, in order. The list is kept when the app closes; a stopped download carries on where it stopped.</p></div>
+        <div class="btns"><button class="btn" id="dl-find" title="Find more on archive.org" aria-label="Find more on archive.org">Find more</button></div></div>
+      <div class="grid">
+        <div class="stack">
+          <div class="card glass"><h2>Now downloading <span class="sub" id="dl-ntitle"></span></h2>
+            <div id="dl-now" class="muted">Nothing is downloading right now.</div>
+            <div class="mvbar" id="dl-bar" style="visibility:hidden"><i id="dl-fill"></i></div>
+            <div class="btns" style="margin-top:12px;display:flex"><button class="btn" id="dl-stop" style="visibility:hidden" title="Stop this download; it can carry on later" aria-label="Stop this download">Stop</button></div></div>
+          <div class="card glass"><h2>Waiting <span class="sub" id="dl-wcount"></span></h2><div id="dl-wait" class="muted">Nothing is waiting.</div></div>
+        </div>
+        <div class="stack">
+          <div class="card glass"><h2>Finished <span class="sub" id="dl-fcount"></span></h2><div id="dl-done" class="muted">Nothing yet.</div>
+            <div class="btns" style="margin-top:12px;display:flex"><button class="btn" id="dl-clear" title="Take finished downloads off this list (the files stay in your libraries)" aria-label="Clear finished downloads">Clear finished</button></div></div>
+          <div class="card glass how"><h2 style="color:var(--text)">Good to know</h2>
+            <ul><li><span>1</span><div>Press Download on as many discs, books and videos as you like. They wait here and start one after another.</div></li>
+              <li><span>2</span><div>Each file is checked against the SHA-1 archive.org lists and for viruses before it goes into the Disc, Book or Movie Library.</div></li>
+              <li><span>3</span><div>Downloads keep going while a disc reads. Discs from friends are on Friends' Libraries.</div></li></ul></div>
+        </div>
+      </div>
+    </section>
+
     <section class="view" id="v-ia">
       <div class="top"><div><h1>Internet Archive Search</h1><p>Search archive.org for disc images, books and videos. What you download goes into the right library: Disc Library, Book Library or Movie Library.</p></div></div>
       <div class="grid">
@@ -585,10 +622,14 @@ body:not(.lx) .lx-only{display:none!important}
             <div class="frow" style="grid-template-columns:1fr auto"><div><label class="f" for="ia-words" id="ia-wlabel">Title words (optional)</label><input class="in" id="ia-words" maxlength="120" placeholder="e.g. quake"></div>
               <div style="align-self:end"><button class="btn primary" id="ia-search">Search</button></div></div>
             <div id="ia-found" class="muted" style="font-size:13.5px;margin-top:12px">Pick what you want and press Search. Only items that anyone may download are shown.</div>
+            <div class="ia-filters" id="ia-filters" style="display:none">
+              <label><input type="checkbox" id="ia-hidehave"> Hide what I already have <span class="muted" id="ia-havecount"></span></label>
+              <label><input type="checkbox" id="ia-showout"> Show left-out items <span class="muted" id="ia-outcount"></span></label></div>
           </div>
           <div class="card glass" id="ia-prog" style="display:none"><h2>Downloading <span class="sub" id="ia-ptitle"></span></h2>
             <div id="ia-msg"></div><div class="mvbar"><i id="ia-fill"></i></div>
-            <button class="btn" id="ia-cancel" style="margin-top:12px">Stop</button></div>
+            <div class="btns" style="margin-top:12px;display:flex;gap:8px"><button class="btn" id="ia-cancel" title="Stop this download; it can carry on later" aria-label="Stop this download">Stop</button>
+              <button class="btn" id="ia-toq" title="Show every download, running and waiting" aria-label="Show the download queue">Show the queue</button></div></div>
           <div class="card glass"><h2>Results <span class="sub" id="ia-count"></span></h2><div id="ia-list" class="muted">No search yet.</div>
             <div class="btns" id="ia-pages" style="display:none;margin-top:12px"><button class="btn" id="ia-prev">Previous</button><button class="btn" id="ia-next">Next</button></div></div>
         </div>
@@ -596,7 +637,7 @@ body:not(.lx) .lx-only{display:none!important}
           <div class="card glass" id="ia-item" style="display:none"></div>
           <div class="card glass how"><h2 style="color:var(--text)">How it works</h2>
             <ul><li><span>1</span><div>The search asks archive.org for items by content type (and operating system for software). Books, documents and PDFs are found by topic, title or description, as PDF or EPUB. Items that can only be borrowed while logged in, and anything offering cracks or key generators, are left out.</div></li>
-              <li><span>2</span><div>Download fetches one disc, book or video straight from archive.org over HTTPS. A stopped download carries on where it stopped, and each file must match the SHA-1 that archive.org lists for it.</div></li>
+              <li><span>2</span><div>Download puts a disc, book or video in the download queue (see Downloads); they come straight from archive.org over HTTPS, one at a time, big files in pieces from several servers at once. A stopped download carries on where it stopped, and each file must match the SHA-1 that archive.org lists for it.</div></li>
               <li><span>3</span><div>Then the virus check runs (VirusTotal by fingerprint and your PC's virus scanner). A disc image goes into the Disc Library like "Add a downloaded game", checked against redump.org. A book goes into the Book Library, a video into the Movie Library.</div></li>
               <li><span>4</span><div>Open Mount &amp; Play to mount a disc and run its installer (use your own CD key when it asks), Book Library to read a book, or Movie Library to watch a video.</div></li></ul>
             <p style="margin:10px 0 0">Respect each item's license and copyright: many items on archive.org are shared for preservation, not as free software.</p></div>
@@ -798,6 +839,13 @@ body:not(.lx) .lx-only{display:none!important}
   </main>
 </div>
 <div class="scrim" id="scrim"></div>
+<div class="pop" id="pop" role="dialog" aria-modal="true" aria-labelledby="pop-title">
+  <header><h2 id="pop-title">Preview</h2>
+    <button class="btn primary" id="pop-dl" style="display:none">Download</button>
+    <button class="btn" id="pop-ext" title="Open the item page on archive.org" aria-label="Open the item page on archive.org">archive.org page</button>
+    <button class="iconbtn" id="pop-close" title="Close the preview" aria-label="Close the preview"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <iframe id="pop-frame" title="Book preview from archive.org" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" allow="fullscreen"></iframe>
+</div>
 <aside class="drawer" id="drawer"></aside>
 <div id="toast"></div>
 
@@ -940,31 +988,70 @@ async function iarchSearch(page) {
   $('#ia-found').textContent = 'Searching archive.org…';
   try {
     const r = await iarchOp({op:'search', content:$('#ia-content').value, os:$('#ia-os').value, words:$('#ia-words').value, page});
-    $('#ia-found').textContent = r.total ? `${r.total.toLocaleString()} item(s) found` + (r.hidden ? `, ${r.hidden} left out on this page (lending only, or offering cracks)` : '') + '. Most downloaded first.' : 'Nothing found. Try fewer or other words' + ($('#ia-oswrap').style.visibility ? '.' : ', or another operating system.');
+    $('#ia-found').textContent = r.total ? `${r.total.toLocaleString()} item(s) found. Most downloaded first.` : 'Nothing found. Try fewer or other words' + ($('#ia-oswrap').style.visibility ? '.' : ', or another operating system.');
     $('#ia-count').textContent = r.total ? `page ${r.page} of ${Math.max(1, Math.ceil(r.total / 50))}` : '';
-    $('#ia-list').innerHTML = r.results.length ? r.results.map(x => `<div class="mvitem"><div style="min-width:0"><b>${esc(x.title)}</b> <span class="muted">${esc(x.year)}</span>
-      <div class="muted" style="font-size:13px;margin-top:4px">${fmtB(x.size)} · ${x.downloads.toLocaleString()} downloads${x.license ? ' · ' + esc(x.license) : ''}</div></div>
-      <div class="artacts"><button class="btn" data-iaitem="${esc(x.id)}" title="Show what this item has to download" aria-label="Show what ${esc(x.title)} has to download">Open</button></div></div>`).join('') : 'No results.';
+    IA.results = r.results; drawIAResults();
     $('#ia-pages').style.display = r.total > 50 ? '' : 'none';
     $('#ia-prev').disabled = r.page <= 1; $('#ia-next').disabled = r.page * 50 >= r.total;
     document.querySelectorAll('[data-iaitem]').forEach(b => b.onclick = () => iarchItem(b.dataset.iaitem));
   } catch (e) { $('#ia-found').innerHTML = `<div class="verdict warn">${esc(e.message)}</div>`; }
   btn.disabled = false;
 }
+const LIBNAME = {discs:'Disc Library', books:'Book Library', movies:'Movie Library'};
+const LIBVIEW = {discs:'library', books:'books', movies:'movies'};
+$('#ia-hidehave').checked = localStorage.getItem('ia-hidehave') === '1';
+$('#ia-hidehave').onchange = () => { localStorage.setItem('ia-hidehave', $('#ia-hidehave').checked ? '1' : '0'); drawIAResults(); };
+$('#ia-showout').onchange = drawIAResults;
+function drawIAResults() {
+  const all = IA.results || [], have = all.filter(x => x.have && x.have.length), out = all.filter(x => x.left_out);
+  const hideHave = $('#ia-hidehave').checked, showOut = $('#ia-showout').checked;
+  $('#ia-filters').style.display = all.length ? '' : 'none';
+  $('#ia-havecount').textContent = have.length ? `(${have.length} on this page)` : '(none on this page)';
+  $('#ia-outcount').textContent = out.length ? `(${out.length} on this page: lending only, or offering cracks)` : '(none on this page)';
+  const list = all.filter(x => (showOut || !x.left_out) && !(hideHave && x.have && x.have.length));
+  const book = $('#ia-content').value === 'books';
+  $('#ia-list').innerHTML = list.length ? list.map(x => {
+    const tags = (x.have || []).map(l => `<span class="badge b-ok" title="Already downloaded">In your ${LIBNAME[l] || l}</span>`).join(' ')
+      + (x.queued ? ' <span class="badge b-info">In the download queue</span>' : '')
+      + (x.left_out ? ` <span class="badge b-warn">Left out: ${esc(x.left_out)}</span>` : '');
+    const acts = x.left_out ? '' : (book ? `<button class="btn" data-iaprev="${esc(x.id)}" title="Look inside before you download" aria-label="Preview ${esc(x.title)}">Preview</button>` : '')
+      + `<button class="btn" data-iaitem="${esc(x.id)}" title="Show what this item has to download" aria-label="Show what ${esc(x.title)} has to download">Open</button>`;
+    return `<div class="mvitem${x.left_out ? ' dim' : ''}"><div style="min-width:0"><b>${esc(x.title)}</b> <span class="muted">${esc(x.year)}</span>
+      <div class="muted" style="font-size:13px;margin-top:4px">${fmtB(x.size)} · ${x.downloads.toLocaleString()} downloads${x.license ? ' · ' + esc(x.license) : ''}</div>
+      ${tags ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">${tags}</div>` : ''}</div>
+      <div class="artacts">${acts}</div></div>`; }).join('')
+    : all.length ? 'Everything on this page is hidden by the choices above.' : 'No results.';
+  document.querySelectorAll('[data-iaitem]').forEach(b => b.onclick = () => iarchItem(b.dataset.iaitem));
+  document.querySelectorAll('[data-iaprev]').forEach(b => b.onclick = () => { const x = all.find(y => y.id === b.dataset.iaprev); preview(x.id, x.title); });
+}
+/* book preview: archive.org's own reader in a pop-up, before anything is downloaded */
+function preview(id, title, onDownload) {
+  $('#pop-title').textContent = 'Preview: ' + title;
+  $('#pop-frame').src = 'https://archive.org/embed/' + encodeURIComponent(id);
+  $('#pop-ext').onclick = () => iarchOp({op:'url', url:'https://archive.org/details/' + id}).catch(e => toast(e.message));
+  $('#pop-dl').style.display = '';
+  $('#pop-dl').textContent = onDownload ? 'Download' : 'Choose what to download';
+  $('#pop-dl').onclick = () => { closePop(); onDownload ? onDownload() : iarchItem(id); };
+  $('#pop').classList.add('open'); $('#scrim').classList.add('open'); $('#pop-close').focus();
+}
+function closePop() { if (!$('#pop').classList.contains('open')) return; $('#pop').classList.remove('open'); $('#scrim').classList.remove('open'); $('#pop-frame').src = 'about:blank'; }
+$('#pop-close').onclick = closePop;
 async function iarchItem(id) {
   const box = $('#ia-item'); box.style.display = ''; box.innerHTML = '<div class="muted">Reading the item…</div>';
   let it; try { it = await iarchOp({op:'item', id}); } catch (e) { box.innerHTML = `<div class="verdict warn">${esc(e.message)}</div>`; return; }
   IA.item = it;
-  const dlBtn = (kind, i, name, waiting, label) => `<button class="btn primary" data-iadl="${kind}|${i}" title="${label}" aria-label="${label}: ${esc(name)}">${waiting ? 'Carry on' : 'Download'}</button>`;
+  const dlBtn = (kind, i, name, waiting, label, d) => d && d.queued ? `<button class="btn" disabled title="It is in the download queue" aria-label="${esc(name)} is in the download queue">${d.queued === 'running' ? 'Downloading…' : 'In the queue'}</button>`
+    : d && d.have ? `<button class="btn" data-iahavelib="${d.have}" title="Already downloaded: show it" aria-label="${esc(name)} is in your ${LIBNAME[d.have]}">In your ${LIBNAME[d.have]}</button>`
+    : `<button class="btn primary" data-iadl="${kind}|${i}" title="${label}" aria-label="${label}: ${esc(name)}">${waiting ? 'Carry on' : 'Download'}</button>`;
   const num = (kind, i, v) => `<label class="f" for="ia-n${kind}${i}" style="margin:0">Disc</label><input class="in" id="ia-n${kind}${i}" type="number" min="1" max="99" value="${v}" style="width:70px">`;
   const row = (name, info, acts) => `<div class="mvitem"><div style="min-width:0"><b>${esc(name)}</b><div class="muted" style="font-size:13px;margin-top:4px">${info}</div></div><div class="artacts" style="align-items:center">${acts}</div></div>`;
   const discs = it.discs.map((d, i) => row(d.name, `${fmtB(d.size)} · ${d.files.length} file${d.files.length > 1 ? 's' : ''}${d.waiting ? ' · partly downloaded' : ''}`,
-      num('disc', i, d.disc || i + 1) + dlBtn('disc', i, d.name, d.waiting, 'Download this disc into your Disc Library'))).join('');
+      num('disc', i, d.disc || i + 1) + dlBtn('disc', i, d.name, d.waiting, 'Download this disc into your Disc Library', d))).join('');
   const bks = it.books.map((d, i) => row(d.name, `${d.files.map(f => f.format).join(' + ')} · ${fmtB(d.size)}${d.waiting ? ' · partly downloaded' : ''}`,
       d.have ? `<button class="btn" data-iahave="${esc(d.have)}" title="Show it in your Book Library" aria-label="Show ${esc(d.name)} in your Book Library">In your Book Library</button>`
-             : dlBtn('book', i, d.name, d.waiting, 'Download this book into your Book Library'))).join('');
+             : `<button class="btn" data-iaprevbook="${i}" title="Look inside before you download" aria-label="Preview ${esc(d.name)}">Preview</button>` + dlBtn('book', i, d.name, d.waiting, 'Download this book into your Book Library', d))).join('');
   const vids = it.videos.map((d, i) => row(d.name, `MP4 · ${fmtB(d.size)}${d.waiting ? ' · partly downloaded' : ''}`,
-      num('video', i, i + 1) + dlBtn('video', i, d.name, d.waiting, 'Download this video into your Movie Library'))).join('');
+      num('video', i, i + 1) + dlBtn('video', i, d.name, d.waiting, 'Download this video into your Movie Library', d))).join('');
   const part = (title, html) => html ? `<h3 style="margin:16px 0 2px">${title}</h3>${html}` : '';
   const desc = it.description ? `<p class="muted" style="font-size:13px;margin:0 0 8px">${esc(it.description.length > 280 ? it.description.slice(0, 280) + '…' : it.description)}</p>` : '';
   box.innerHTML = `<h2>${esc(it.title)} <span class="sub">${esc(it.year)}</span></h2>
@@ -976,20 +1063,66 @@ async function iarchItem(id) {
     <div class="btns" style="margin-top:12px"><button class="btn" id="ia-page" title="Open the item page on archive.org" aria-label="Open the item page on archive.org">archive.org page</button></div>`;
   $('#ia-page').onclick = () => iarchOp({op:'url', url:it.url}).catch(e => toast(e.message));
   box.querySelectorAll('[data-iahave]').forEach(b => b.onclick = () => { BK.show = b.dataset.iahave; document.querySelector('.nav[data-view=books]').click(); });
-  box.querySelectorAll('[data-iadl]').forEach(b => b.onclick = async () => {
-    const [kind, i] = b.dataset.iadl.split('|'), d = it[kind + 's'][+i], n = $('#ia-n' + kind + i);
+  const start = async (kind, i) => {
+    const d = it[kind + 's'][+i], n = $('#ia-n' + kind + i);
     // a collection of many books: each book keeps its own name unless the title box was changed
     let title = $('#ia-title').value;
     if (kind === 'book' && it.books.length > 1 && title === it.title) title = d.name.replace(/[_]+/g, ' ');
-    try { await iarchOp({op:'download', kind, id:it.id, disc:d.name, title, number:n ? n.value : 1}); IA.watch = true; }
+    try { toast(await iarchOp({op:'download', kind, id:it.id, disc:d.name, title, number:n ? n.value : 1})); IA.watch = true; iarchItem(it.id); }
     catch (e) { toast(e.message); }
-  });
+  };
+  box.querySelectorAll('[data-iadl]').forEach(b => b.onclick = () => { const [kind, i] = b.dataset.iadl.split('|'); start(kind, i); });
+  box.querySelectorAll('[data-iaprevbook]').forEach(b => b.onclick = () => { const i = b.dataset.iaprevbook, d = it.books[+i];
+    preview(it.id, it.books.length > 1 ? d.name.replace(/[_]+/g, ' ') : it.title, () => start('book', i)); });
+  box.querySelectorAll('[data-iahavelib]').forEach(b => b.onclick = () => document.querySelector(`.nav[data-view=${LIBVIEW[b.dataset.iahavelib]}]`).click());
 }
 $('#ia-search').onclick = () => iarchSearch(1);
 $('#ia-words').onkeydown = e => { if (e.key === 'Enter') iarchSearch(1); };
 $('#ia-prev').onclick = () => iarchSearch(Math.max(1, IA.page - 1));
 $('#ia-next').onclick = () => iarchSearch(IA.page + 1);
 $('#ia-cancel').onclick = () => iarchOp({op:'cancel'}).catch(e => toast(e.message));
+$('#ia-toq').onclick = () => document.querySelector('.nav[data-view=dl]').click();
+/* downloads page: the queue */
+const DLQ = {sig:''};
+const dlIcon = d => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const KINDNAME = {disc:'Disc', book:'Book', video:'Video'};
+function drawQueue(q, m) {
+  q = q || {jobs:[], counts:{}}; m = m || {};
+  const c = q.counts || {}, n = (c.waiting || 0) + (c.running || 0);
+  const bd = $('#dlbadge'); bd.style.display = n ? '' : 'none'; bd.textContent = n || '';
+  const run = q.jobs.find(j => j.state === 'running');
+  // the "now" card: same boxes every time, only the words and the bar change (nothing jumps)
+  $('#dl-ntitle').textContent = run ? run.title : '';
+  const pct = m.total ? Math.min(100, Math.round(100 * m.got / m.total)) : 0;
+  $('#dl-bar').style.visibility = run ? '' : 'hidden'; $('#dl-fill').style.width = (run ? pct : 0) + '%';
+  $('#dl-stop').style.visibility = run && m.stage === 'working' ? '' : 'hidden';
+  $('#dl-now').textContent = run ? `${KINDNAME[run.kind]} · ${run.name} · ${m.message || run.message}` + (m.total ? ` · ${fmtB(m.got)} of ${fmtB(m.total)} (${pct}%)` : '') : 'Nothing is downloading right now.';
+  const sig = JSON.stringify(q.jobs.map(j => [j.qid, j.state, j.message]));
+  if (sig === DLQ.sig) return; DLQ.sig = sig;               // the lists only redraw when something changed
+  const wait = q.jobs.filter(j => j.state === 'waiting'), done = q.jobs.filter(j => ['done', 'error', 'stopped'].includes(j.state)).reverse();
+  $('#dl-wcount').textContent = wait.length ? `${wait.length}` : '';
+  $('#dl-fcount').textContent = done.length ? `${done.length}` : '';
+  $('#dl-sum').textContent = n ? `${n} download${n > 1 ? 's' : ''} to go. They run one at a time, in order, and keep going while a disc reads.`
+    : 'Everything you download with Internet Archive Search, one at a time, in order. The list is kept when the app closes; a stopped download carries on where it stopped.';
+  const ib = (act, qid, label, icon) => `<button class="iconbtn" data-dlact="${act}" data-qid="${qid}" title="${label}" aria-label="${label}">${dlIcon(icon)}</button>`;
+  $('#dl-wait').innerHTML = wait.length ? wait.map((j, i) => `<div class="dlrow"><div style="min-width:0"><b>${i + 1}. ${esc(j.title)}</b>
+      <div class="muted" style="font-size:13px;margin-top:3px">${KINDNAME[j.kind]} · ${esc(j.name)} · ${fmtB(j.size)}</div></div>
+      <div class="acts">${i ? ib('up', j.qid, 'Move up', '<path d="M12 19V5M6 11l6-6 6 6"/>') : ''}${i < wait.length - 1 ? ib('down', j.qid, 'Move down', '<path d="M12 5v14M6 13l6 6 6-6"/>') : ''}
+        ${ib('remove', j.qid, 'Take it off the list', '<path d="M6 6l12 12M18 6L6 18"/>')}</div></div>`).join('') : 'Nothing is waiting.';
+  const verdict = j => j.state === 'done' ? 'ok' : 'warn';
+  $('#dl-done').innerHTML = done.length ? done.map(j => `<div class="dlrow"><div style="min-width:0"><b>${esc(j.title)}</b> <span class="badge b-${verdict(j)}">${j.state === 'done' ? 'Done' : j.state === 'stopped' ? 'Stopped' : 'Failed'}</span>
+      <div class="muted" style="font-size:13px;margin-top:3px">${esc(j.message)}</div></div>
+      <div class="acts">${j.state === 'done' && j.library ? `<button class="btn" data-dlopen="${j.library}" title="Show it in your ${LIBNAME[j.library]}" aria-label="Show ${esc(j.title)} in your ${LIBNAME[j.library]}">Open</button>`
+        : `<button class="btn" data-dlact="retry" data-qid="${j.qid}" title="Put it back in the queue; it carries on where it stopped" aria-label="Try ${esc(j.title)} again">${j.state === 'stopped' ? 'Carry on' : 'Try again'}</button>`}
+        ${ib('remove', j.qid, 'Take it off the list', '<path d="M6 6l12 12M18 6L6 18"/>')}</div></div>`).join('') : 'Nothing yet.';
+  document.querySelectorAll('[data-dlact]').forEach(b => b.onclick = async () => {
+    const op = {up:'qmove', down:'qmove', remove:'qremove', retry:'qretry'}[b.dataset.dlact];
+    try { const r = await iarchOp({op, qid:b.dataset.qid, by:b.dataset.dlact === 'up' ? -1 : 1}); drawQueue(r, IA.last); } catch (e) { toast(e.message); } });
+  document.querySelectorAll('[data-dlopen]').forEach(b => b.onclick = () => document.querySelector(`.nav[data-view=${LIBVIEW[b.dataset.dlopen]}]`).click());
+}
+$('#dl-stop').onclick = () => iarchOp({op:'cancel'}).catch(e => toast(e.message));
+$('#dl-clear').onclick = async () => { try { drawQueue(await iarchOp({op:'qclear'}), IA.last); } catch (e) { toast(e.message); } };
+$('#dl-find').onclick = () => document.querySelector('.nav[data-view=ia]').click();
 /* book library */
 const BK = {list:[], show:null};
 const bookUrl = (pkg, file) => `/api/book?package=${encodeURIComponent(pkg)}&file=${encodeURIComponent(file)}&t=${encodeURIComponent(T)}`;
@@ -1039,7 +1172,7 @@ function drawIA(m) {
   const pct = m.total ? Math.min(100, Math.round(100 * m.got / m.total)) : 0;
   $('#ia-fill').style.width = (m.stage === 'done' ? 100 : pct) + '%';
   const amount = m.total ? ` · ${fmtB(m.got)} of ${fmtB(m.total)} (${pct}%)` : '';
-  $('#ia-msg').innerHTML = m.stage === 'done' ? `<div class="verdict ok">${esc(m.message)}</div>` : m.stage === 'error' ? `<div class="verdict warn">${esc(m.message)}</div>` : esc(m.message || '') + amount;
+  $('#ia-msg').innerHTML = m.stage === 'done' ? `<div class="verdict ok">${esc(m.message)}</div>` : m.stage === 'error' || m.stage === 'stopped' ? `<div class="verdict warn">${esc(m.message)}</div>` : esc(m.message || '') + amount;
   if (IA.watch && m.stage !== 'working') { IA.watch = false; if (IA.item && $('#v-ia').classList.contains('on')) iarchItem(IA.item.id); }
   if (m.stage === 'working') IA.watch = true;
 }
@@ -1311,7 +1444,7 @@ function render(s) {
     $('#hb-sub').textContent = busy || (HB.asked && tsx.message) ? tsx.message : 'Old games need these to mount and run. Official downloads, signature-checked; Windows asks for permission once.';
   } else if (HB.asked && tsx.stage === 'done') { HB.asked = false; toast('Game helpers installed'); }
   drawMovie(s.movie);
-  drawIA(s.ia);
+  IA.last = s.ia; drawIA(s.ia); drawQueue(s.dlq, s.ia);
   const im = s.import || {};
   setBar('#imp-bar', IMP.watch ? im : null);
   if (IMP.watch && im.stage) {
@@ -2171,7 +2304,7 @@ $('#lg-pick').onchange = () => { LOGS.key = $('#lg-pick').value; loadLogs(); };
 $('#lg-refresh').onclick = loadLogs;
 $('#lg-open').onclick = () => api('/api/open', {package:'', root:'logs'}).catch(e => toast('No logs yet'));
 function closeDrawer() { $('#drawer').classList.remove('open'); $('#scrim').classList.remove('open'); }
-$('#scrim').onclick = closeDrawer; addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+$('#scrim').onclick = () => { closePop(); closeDrawer(); }; addEventListener('keydown', e => { if (e.key === 'Escape') { closePop(); closeDrawer(); } });
 
 /* settings */
 function fillSettings() {

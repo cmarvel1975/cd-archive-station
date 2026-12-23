@@ -107,7 +107,8 @@ def license_name(url):
 
 
 def search(content, os_id, words="", page=1):
-    """{results: [{id, title, year, size, downloads, license, url}], total, hidden, page}."""
+    """{results: [{id, title, year, size, downloads, license, url[, left_out]}], total, hidden, page}.
+    An item that is left out (lending only, or offering cracks) carries left_out = the reason, for the page to hide."""
     page = max(1, min(int(page or 1), 200))
     q = urllib.parse.urlencode({"q": build_query(content, os_id, words),
                                 "fl[]": ["identifier", "title", "year", "item_size", "downloads", "licenseurl",
@@ -118,12 +119,16 @@ def search(content, os_id, words="", page=1):
     for x in d.get("docs", []):
         i, title = str(x.get("identifier") or ""), str(x.get("title") or "")
         restricted = str(x.get("access-restricted-item") or "").lower() == "true"
-        if not ID_RE.fullmatch(i) or restricted or NOT_ALLOWED.search(title) or NOT_ALLOWED.search(i):
-            hidden += 1
+        if not ID_RE.fullmatch(i):
+            hidden += 1                                    # not a real item name: never shown
             continue
+        # Left out, but still listed (marked) so the page can show them on request; they can't be opened.
+        why = ("offers cracks or key generators" if NOT_ALLOWED.search(title) or NOT_ALLOWED.search(i) else
+               "can only be borrowed" if restricted else "")
+        hidden += bool(why)
         out.append({"id": i, "title": title or i, "year": str(x.get("year") or ""), "size": int(x.get("item_size") or 0),
                     "downloads": int(x.get("downloads") or 0), "license": license_name(x.get("licenseurl")),
-                    "url": f"https://archive.org/details/{i}"})
+                    "url": f"https://archive.org/details/{i}", **({"left_out": why} if why else {})})
     return {"results": out, "total": int(d.get("numFound") or 0), "hidden": hidden, "page": page}
 
 
@@ -150,6 +155,8 @@ def item(identifier):
     m = d.get("metadata") or {}
     if str(m.get("access-restricted-item") or "").lower() == "true":
         raise RuntimeError("This item can only be borrowed on archive.org while logged in, so it can't be downloaded.")
+    if NOT_ALLOWED.search(identifier) or NOT_ALLOWED.search(str(m.get("title") or "")):
+        raise RuntimeError("This item offers cracks or key generators, so the app doesn't download it.")
     files = [f for f in d.get("files") or [] if f.get("source", "original") == "original" and f.get("name")
              and not str(f["name"]).lower().endswith(".torrent")]
 

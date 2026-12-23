@@ -64,10 +64,10 @@ class SearchTests(unittest.TestCase):
         url = g.call_args[0][0]
         self.assertIn("advancedsearch.php", url)
         self.assertIn("page=2", url)
-        self.assertEqual([x["id"] for x in r["results"]], ["pharaoh_202104", "sita"])
+        self.assertEqual([x["id"] for x in r["results"] if not x.get("left_out")], ["pharaoh_202104", "sita"])
         self.assertEqual(r["total"], 5)
         self.assertEqual(r["results"][0]["url"], "https://archive.org/details/pharaoh_202104")
-        self.assertEqual(r["results"][1]["license"], "Public domain (CC0)")
+        self.assertEqual(r["results"][4]["license"], "Public domain (CC0)")
         self.assertEqual(r["hidden"], 3)
 
 
@@ -106,6 +106,10 @@ class ItemTests(unittest.TestCase):
     def test_a_lending_only_item_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, "borrowed"):
             self.item(meta={"access-restricted-item": "true"})
+
+    def test_an_item_offering_cracks_is_refused_even_when_asked_for_by_name(self):
+        with self.assertRaisesRegex(RuntimeError, "cracks"):
+            self.item(meta={"title": "Some Game + Crack"})
 
     def test_an_item_id_that_is_not_an_archive_org_id_is_refused(self):
         for bad in ("../etc", "a/b", "", "x" * 200, "id?x=1"):
@@ -369,6 +373,90 @@ class ArchivePageTests(unittest.TestCase):
             ok, r = self.ui.ia_op({"op": "search", "content": "games", "os": "windows", "words": "quake"})
         self.assertTrue(ok)
         self.assertEqual(r["results"], [])
+
+    def queue_here(self):
+        import dlqueue
+        q = dlqueue.Queue(os.path.join(self.lib, "download_queue.json"))
+        self.p.append(patch.object(self.ui, "_DLQ", [q]))
+        self.p[-1].start()
+        self.p.append(patch.object(self.ui, "dl_kick", return_value=None))   # the test runs the worker by hand
+        self.p[-1].start()
+        self.p.append(patch.object(self.ui, "_ia_check_all", return_value=["clean (test)"]))
+        self.p[-1].start()
+        return q
+
+    def item(self):
+        return {"id": "Some_Item", "title": "Pharaoh", "url": "https://archive.org/details/Some_Item",
+                "discs": [self.disc, dict(self.disc, name="Game2.iso")], "books": [], "videos": []}
+
+    def test_a_second_download_waits_in_the_queue_and_runs_after_the_first(self):
+        q = self.queue_here()
+        with patch.object(iaget, "item", return_value=self.item()):
+            ok, m1 = self.ui.ia_op({"op": "download", "id": "Some_Item", "disc": "Game.iso", "title": "Pharaoh"})
+            ok2, m2 = self.ui.ia_op({"op": "download", "id": "Some_Item", "disc": "Game2.iso", "title": "Pharaoh", "number": 2})
+            self.assertTrue(ok and ok2)
+            self.assertIn("starts downloading now", m1)
+            self.assertIn("1 download ahead", m2)
+            ok3, m3 = self.ui.ia_op({"op": "download", "id": "Some_Item", "disc": "Game.iso"})
+            self.assertFalse(ok3)
+            self.assertIn("already in the download queue", m3)
+            self.ui._dl_worker()
+        self.assertEqual([(j["name"], j["state"], j["library"]) for j in q.list()],
+                         [("Game.iso", "done", "discs"), ("Game2.iso", "done", "discs")])
+        self.assertEqual([x[3] for x in self.imported], [1, 2])
+        self.assertIsNone(self.ui.DL_WORKER["thread"])
+
+    def test_a_stopped_download_is_marked_stopped_and_the_next_one_still_runs(self):
+        q = self.queue_here()
+        calls = []
+
+        def stop_first(identifier, disc, folder, progress=None, cancelled=None):
+            calls.append(disc["name"])
+            if len(calls) == 1:
+                self.ui.IA_STOP.set()
+                raise RuntimeError("Download stopped. Press Download again to carry on where it stopped.")
+            os.makedirs(folder, exist_ok=True)
+            Path(folder, disc["files"][0]["name"]).write_bytes(self.data)
+            return os.path.join(folder, disc["files"][0]["name"])
+        with patch.object(iaget, "item", return_value=self.item()), patch.object(iaget, "download", side_effect=stop_first):
+            self.ui.ia_op({"op": "download", "id": "Some_Item", "disc": "Game.iso"})
+            self.ui.ia_op({"op": "download", "id": "Some_Item", "disc": "Game2.iso"})
+            self.ui._dl_worker()
+        self.assertEqual([j["state"] for j in q.list()], ["stopped", "done"])
+        ok, r = self.ui.ia_op({"op": "qretry", "qid": q.list()[0]["qid"]})
+        self.assertTrue(ok)
+        self.assertEqual(r["jobs"][0]["state"], "waiting")
+
+    def test_a_failed_download_does_not_stop_the_queue(self):
+        q = self.queue_here()
+        with patch.object(iaget, "item", side_effect=[self.item(), self.item(), OSError("archive.org did not answer"), self.item()]):
+            self.ui.ia_op({"op": "download", "id": "Some_Item", "disc": "Game.iso"})
+            self.ui.ia_op({"op": "download", "id": "Some_Item", "disc": "Game2.iso"})
+            self.ui._dl_worker()
+        self.assertEqual([(j["state"], j["message"]) for j in q.list()][0], ("error", "archive.org did not answer"))
+        self.assertEqual(q.list()[1]["state"], "done")
+
+    def test_search_results_and_item_files_say_what_is_already_in_the_library(self):
+        self.queue_here()
+        with open(os.path.join(self.lib, "INVENTORY.csv"), "w", newline="", encoding="utf-8") as f:
+            f.write("package,disc,notes\n")
+            f.write('Pharaoh,1,"downloaded from https://archive.org/details/Some_Item (Game.iso); virus check: clean; x"\n')
+        res = {"response": {"numFound": 2, "docs": [doc("Some_Item", "Pharaoh"), doc("Other", "Other Game")]}}
+        with patch.object(iaget, "_get_json", return_value=res):
+            ok, r = self.ui.ia_op({"op": "search", "content": "games", "os": "windows"})
+        self.assertEqual([(x["id"], x["have"]) for x in r["results"]], [("Some_Item", ["discs"]), ("Other", [])])
+        with patch.object(iaget, "item", return_value=self.item()):
+            ok, it = self.ui.ia_op({"op": "item", "id": "Some_Item"})
+        self.assertEqual([(x["name"], x["have"]) for x in it["discs"]], [("Game.iso", "discs"), ("Game2.iso", "")])
+
+    def test_left_out_results_come_back_marked_so_the_page_can_show_them(self):
+        self.queue_here()
+        docs = [doc("ok_item", "Fine Game"), doc("x-crack", "Some Game + Crack"), doc("cod", "Call of Duty", restricted=True)]
+        with patch.object(iaget, "_get_json", return_value={"response": {"numFound": 3, "docs": docs}}):
+            ok, r = self.ui.ia_op({"op": "search", "content": "games", "os": "windows"})
+        self.assertEqual([(x["id"], x.get("left_out", "")) for x in r["results"]],
+                         [("ok_item", ""), ("x-crack", "offers cracks or key generators"), ("cod", "can only be borrowed")])
+        self.assertEqual(r["hidden"], 2)
 
     def test_only_archive_org_item_pages_can_be_opened(self):
         ok, _ = self.ui.ia_op({"op": "url", "url": "https://evil.example/details/x"})
