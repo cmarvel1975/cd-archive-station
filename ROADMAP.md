@@ -52,7 +52,7 @@ What the app does today, and how far each part has been proven. "Real media" mea
 - [x] Propagate COMPLETED_WITH_READ_ERRORS whenever bytes are substituted or unrecovered.
 - [x] Keep partial results and diagnostics when safe; never label a damaged copy VERIFIED.
 - [ ] Add deterministic tests for transient and persistent read failures, offsets, output size, manifest consistency, and temporary-file cleanup.
-- [ ] Ensure encode failure never deletes the preserved original; allow retry from the retained archive without requiring the disc again where feasible.
+- [x] Ensure encode failure never deletes the preserved original; allow retry from the retained archive without requiring the disc again where feasible. (0.16.17: Movies "Not finished" box with "Make the movie again"; a new read never replaces a waiting original.)
 
 ### Phase 3 — Universal disc identification
 - [ ] Detect CD-ROM, DVD-ROM, DVD-Video, Audio CD, mixed-mode, VCD, SVCD, multisession, hybrid, and unknown media.
@@ -89,12 +89,12 @@ What the app does today, and how far each part has been proven. "Real media" mea
 
 ### Phase 7 — Multi-disc package orchestration
 - [x] Start or resume a package and record expected disc count when known.
-- [ ] Identify each disc and suggest package/disc names from labels and content; allow manual correction.
+- [x] Identify each disc and suggest package/disc names from labels and content; allow manual correction. (Identify suggests the title from discs read before, the redump.org size match, the disc's own programs and documents, and the label last, with "Check the title" when only the label is known; disc 2 joins disc 1's folder; both fields can be edited.)
 - [x] Preserve and verify each disc before requesting the next. (Disc sets: each disc is read and checked, then ejected, before the next is asked for; a wrong disc is refused.)
 - [x] Automatically eject and prompt for the next disc in the same package.
 - [x] Prevent accidental transition to a new package while the current one is incomplete; allow pause or explicit missing-disc status. (Disc sets: Stop to pause and carry on later, "Skip disc N" closes the game without it and the Library and Export list show it as not saved.)
 - [ ] Keep package-level metadata, per-disc reports, and cross-disc relationships together.
-- [ ] Add safe resume/retry using retained archives where possible.
+- [x] Add safe resume/retry using retained archives where possible. (Games: repair, patches and file checks run on the saved image without the disc; movies: "Make the movie again" from the saved original, 0.16.17.)
 
 ### Phase 8 — Library, playback, and reporting
 - [x] Search/filter by title, package, disc label, media type, date, and integrity status. (0.16.11: one search box matches all of these; every word must match.)

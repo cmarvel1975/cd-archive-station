@@ -581,6 +581,7 @@ body:not(.lx) .lx-only{display:none!important}
             <div id="mv-msg"></div><div class="mvbar"><i id="mv-fill"></i></div></div>
         </div>
         <div class="stack">
+          <div class="card glass" id="mv-unf-card" style="display:none"><h2>Not finished <span class="sub">the disc is saved, the movie is not made yet</span></h2><div id="mv-unf"></div></div>
           <div class="card glass"><h2>In the library <span class="sub" id="mv-count"></span></h2><div id="mv-list" class="muted">No movies yet.</div></div>
           <div class="card glass how"><h2 style="color:var(--text)">How it works</h2>
             <ul><li><span>1</span><div>The disc is copied first, exactly as it is, into <b id="mv-root">movies</b> in your library. Scratched spots are read again and, if they still fail, left blank and noted in the log.</div></li>
@@ -802,6 +803,15 @@ async function loadMovies() {
       <div class="copies" style="margin-top:6px"><span class="cp movie on">MP4${d.codec ? ' ' + esc(d.codec) : ''} · ${fmtB(d.sizes.movie)}</span>${d.original ? ` <span class="cp original on">original · ${fmtB(d.sizes.original)}</span>` : ''}${d.unreadable ? ` <span class="badge b-warn">${d.unreadable} blank spot(s)</span>` : ''}</div>
       ${d.movies.map(m => `<div class="muted" style="font-size:13px;margin-top:4px"><a href="#" data-mvplay="${esc(p.package)}|${d.disc}|${esc(m.file)}">▶ ${esc(m.file)}</a>${m.seconds ? ' · ' + fmtDur(m.seconds) : ''}</div>`).join('')}</div>
       <div class="artacts"><button class="iconbtn" data-mvart="${esc(p.package)}" data-title="${esc(p.title)}" title="Cover picture" aria-label="Cover picture"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg></button><button class="iconbtn" data-mvopen="${esc(p.package)}|${d.disc}" title="Open the folder" aria-label="Open the folder"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></div></div>`).join('')).join('') : 'No movies yet.';
+  const unf = r.unfinished || [];
+  $('#mv-unf-card').style.display = unf.length ? '' : 'none';
+  $('#mv-unf').innerHTML = unf.map(u => `<div class="mvitem"><div style="min-width:0"><b>${esc(u.title)}</b> <span class="muted">disc ${u.disc}</span>
+      <div class="copies" style="margin-top:6px"><span class="cp original on">original · ${fmtB(u.size)}</span></div>
+      <div class="muted" style="font-size:13px;margin-top:4px">${u.interrupted ? 'The copy of the disc was cut off. Put the disc in and read it again with disc number ' + u.disc + '.'
+        : (u.error ? 'Last try: ' + esc(u.error) + '. ' : '') + 'The movie can be made from the saved original: the disc is not needed.'}</div></div>
+      ${u.interrupted ? '' : `<div class="artacts"><button class="btn" data-mvretry="${esc(u.package)}|${u.disc}" title="Make the MP4 again from the saved original, with the same quality and format as the first try" aria-label="Make the movie again from the saved original">Make the movie again</button></div>`}</div>`).join('');
+  document.querySelectorAll('[data-mvretry]').forEach(b => b.onclick = async () => { const [package, disc] = b.dataset.mvretry.split('|'); b.disabled = true;
+    try { await mvOp({op:'retry', package, disc}); MV.watch = true; } catch (x) { toast(x.message); b.disabled = false; } });
   document.querySelectorAll('[data-mvplay]').forEach(a => a.onclick = e => { e.preventDefault(); const [package, disc, file] = a.dataset.mvplay.split('|'); mvOp({op:'play', package, disc, file}).catch(x => toast(x.message)); });
   document.querySelectorAll('[data-mvart]').forEach(b => b.onclick = () => artDialog('movies', b.dataset.mvart, b.dataset.title));
   document.querySelectorAll('[data-mvopen]').forEach(b => b.onclick = () => { const [package, disc] = b.dataset.mvopen.split('|'); mvOp({op:'open', package, disc}).catch(x => toast(x.message)); });

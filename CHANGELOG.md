@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.16.17] - 2026-12-23
+
+### Added
+- **Movies: "Make the movie again" from the saved original, with no disc needed.** When making the MP4 fails (for example the disk filled up or FFmpeg stopped), the copy of the disc was already kept, but the app gave no way to use it: the disc vanished from the list, and the only way to try again was to put the disc back in. Now the Movies page has a "Not finished" box listing each such disc with the reason the last try failed and a "Make the movie again" button. It makes the MP4 from the saved original with the same choices as the first try (titles, quality, format, unreadable-sector count) and only reads the original. If it fails again, the original and the reason stay. Discs that failed on an older version can be retried too: the app scans the saved copy and picks the main video again, and counts the unreadable sectors from the copy's recovery log.
+
+### Fixed
+- **A second try can no longer replace or delete a saved original.** Before, reading the same movie disc again with the same disc number copied it over the saved original. If that second try failed before the copy finished, the app deleted the whole disc folder, including the original from the first try. Now a disc number with a saved original waiting is refused, with a pointer to "Make the movie again". The only exception is a copy that was cut off half way (the PC stopped), which is no archive: that one is shown as cut off, and the disc can be read again. Picking a folder inside the movie library as a new source is refused too.
+
+### Tested
+- Tests: a failed MP4 writes what the next try needs; the disc is listed as not finished and not as a movie; the retry makes the MP4 and movie.json, keeps the original byte for byte, keeps the first try's quality and unreadable count, and its hash list covers the original and the MP4; quality can be changed; a second failure and a missing FFmpeg keep the original; a disc that failed on an older version is retried; a finished disc and a disc with no original are refused; a new read never replaces a waiting original; a copy cut off half way can be read again; a folder inside the library is refused as a source; the Movies page API lists the disc and runs the retry in the background; a path outside the library is refused.
+
 ## [0.16.16] - 2026-12-23
 
 ### Fixed
