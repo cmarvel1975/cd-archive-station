@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.16.14"
+APP_VERSION = "0.16.15"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -2206,8 +2206,13 @@ def drive_card(letter):
         return {"ok": False, "message": "The drive is busy reading; the report card shows once it is free."}
     if is_virtual_inquiry(info["inq"]):
         return {"ok": False, "message": "This is a virtual drive (Windows' own image mounter), not a disc reader. Pick your real drive above."}
+    try:
+        import drivehist
+        hist = drivehist.card_lines(drivehist.scan(copy_root("original"), info["inq"]))
+    except Exception as e:                         # noqa: BLE001  the history is one optional line of the card
+        hist = [("info", f"Read speed history could not be read: {e}")]
     c = drivecard.card(info["inq"], info["caps"], _offsets(), bus=info.get("bus"),
-                       usb_suspend=hostos.usb_suspend() if info.get("bus") == "usb" else None)
+                       usb_suspend=hostos.usb_suspend() if info.get("bus") == "usb" else None, history=hist)
     c["ok"], c["loading_offsets"] = True, OFFSETS["loading"]
     return c
 

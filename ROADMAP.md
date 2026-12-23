@@ -129,7 +129,7 @@ What the app does today, and how far each part has been proven. "Real media" mea
 - [ ] Sub-channel (Q) capture into .sub where supported and lawful.
 - [ ] Second-drive recovery: merge independent reads from multiple drives.
 - [x] Known official patch catalogue per game, with source and checksum.
-- [ ] Drive health panel and speed history.
+- [x] Drive health panel and speed history. (Drive report card in Settings: redump tier, C2, offset, USB power; 0.16.15 adds the read speed history from every saved deep read.)
 - [x] Library cover/box photos and exportable inventory. (Cover art per game in artwork/; Library "Export list" since 0.16.13.)
 - [ ] Batch queue improvements after multi-disc package workflow is reliable.
 

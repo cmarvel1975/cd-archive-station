@@ -118,10 +118,10 @@ def load_offsets(state_dir, fetch=None, now=None):
     return table
 
 
-def card(inq, caps, offsets=None, raw_ok=True, bus=None, usb_suspend=None):
+def card(inq, caps, offsets=None, raw_ok=True, bus=None, usb_suspend=None, history=None):
     """The report card for one drive: {tier, headline, lines: [(ok|warn|info, text)], offset}, plus fix="usb_suspend"
     when Windows may cut a USB drive's power between commands (bus: how the drive is connected; usb_suspend: the
-    power plan's {"ac", "dc"} setting)."""
+    power plan's {"ac", "dc"} setting; history: the read-speed lines from drivehist.card_lines)."""
     vendor, product, fw = inq.get("vendor", ""), inq.get("product", ""), inq.get("firmware", "")
     tier, want_fw, fw_ok = redump_status(vendor, product, fw)
     lines = []
@@ -178,6 +178,7 @@ def card(inq, caps, offsets=None, raw_ok=True, bus=None, usb_suspend=None):
                           "reads of damaged discs are where USB drives stop answering, so turning it off is safer"))
         else:
             lines.append(("ok", "USB selective suspend: off (Windows keeps the USB drive powered during long reads)"))
+    lines.extend(history or [])
     if tier in ("exact", "limited"):
         lines.append(("info", "Copy-protected discs (SafeDisc) read fine, but proving their protection signature needs a "
                       "drive that reads data as audio (most Plextor drives, the ASUS BW-16D1HT)"))
