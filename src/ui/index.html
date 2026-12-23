@@ -978,7 +978,10 @@ async function iarchItem(id) {
   box.querySelectorAll('[data-iahave]').forEach(b => b.onclick = () => { BK.show = b.dataset.iahave; document.querySelector('.nav[data-view=books]').click(); });
   box.querySelectorAll('[data-iadl]').forEach(b => b.onclick = async () => {
     const [kind, i] = b.dataset.iadl.split('|'), d = it[kind + 's'][+i], n = $('#ia-n' + kind + i);
-    try { await iarchOp({op:'download', kind, id:it.id, disc:d.name, title:$('#ia-title').value, number:n ? n.value : 1}); IA.watch = true; }
+    // a collection of many books: each book keeps its own name unless the title box was changed
+    let title = $('#ia-title').value;
+    if (kind === 'book' && it.books.length > 1 && title === it.title) title = d.name.replace(/[_]+/g, ' ');
+    try { await iarchOp({op:'download', kind, id:it.id, disc:d.name, title, number:n ? n.value : 1}); IA.watch = true; }
     catch (e) { toast(e.message); }
   });
 }
