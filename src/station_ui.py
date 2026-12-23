@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.19.0"
+APP_VERSION = "0.21.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -292,7 +292,7 @@ class DriveWatch(threading.Thread):
         unknown (a job holds the drive, or it did not answer within 5 s)."""
         if letter in self.kinds:
             return self.kinds[letter]
-        if JOB.running() or movie_busy():
+        if JOB.running() or movie_on_drive():
             return None
 
         def ask():
@@ -359,9 +359,9 @@ class DriveWatch(threading.Thread):
                 save_cfg(c)
             res = self.ask.call(letter, lambda: self.probe(letter), 8)   # a struggling drive can hang this call
             st = res or {"ready": False, "label": "", "fs": "", "serial": "", "size": 0, "busy": True}
-            if not res and self.ask.stuck_for(letter) >= STUCK_AFTER_S and not JOB.running() and not movie_busy():
+            if not res and self.ask.stuck_for(letter) >= STUCK_AFTER_S and not JOB.running() and not movie_on_drive():
                 st["stuck"] = True
-            if not st.get("ready") and not st.get("busy") and not JOB.running() and not movie_busy():
+            if not st.get("ready") and not st.get("busy") and not JOB.running() and not movie_on_drive():
                 try:   # ask the drive why: an open tray looks the same as an empty one to Windows
                     import scsi
                     st["tray"] = scsi.tray_state(letter)
@@ -464,8 +464,8 @@ class Job:
         with self.lock:
             if self.running():
                 return False, "Another task is still running."
-            if movie_busy():
-                return False, "A movie backup is running (Movie Library page). Start this when it has finished."
+            if movie_on_drive():
+                return False, "A movie is being made from the disc drive (Movie Library page). Start this when it has finished."
             cmd = [python_exe(), "-u", os.path.join(HERE, "cdarchive.py")] + args
             self.log.clear()
             self.log.append(f"> {action}: {' '.join(args)}")
@@ -670,7 +670,7 @@ def set_tick():
     is refused and ejected, and when no disc is left the game is closed."""
     c = cfg()
     gs = c.get("game_set")
-    if not gs or not gs.get("guided") or JOB.running() or movie_busy():
+    if not gs or not gs.get("guided") or JOB.running() or movie_on_drive():
         return None
     st = game_set_status(gs, inventory())
     if not st:
@@ -1175,7 +1175,7 @@ def state():
                                                "virustotal_key_set": has_secret(c, "virustotal_key"),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
             "update": dict(UPDATE), "update_auto": {k: AUTO_UPDATE.get(k) for k in ("checked", "latest", "newer", "name", "url", "notes")},
-            "tools": dict(TOOLS_STATE), "wine": dict(WINE.state), "import": dict(IMPORT_STATE), "movie": dict(MOVIE_STATE), "ia": dict(IA_STATE),
+            "tools": dict(TOOLS_STATE), "wine": dict(WINE.state), "import": dict(IMPORT_STATE), "movie": dict(MOVIE_STATE), "ia": dict(IA_STATE), "dlq": {"jobs": dlq().list(), "counts": dlq().counts()}, "book": dict(BOOK_STATE),
             "helpers": helpers_banner(c), "game_set": current_set(c),
             "drive": DRIVE.state, "job": {**JOB.info, "running": JOB.running(), "log": list(JOB.log)[-150:]},
             "progress": read_progress(), "map": read_map() if JOB.running() else None, "disk": disk,
@@ -1717,6 +1717,132 @@ def import_op(d):
 # ---------------------------------------------------------------- Internet Archive disc search (iaget.py)
 IA_STATE = {"stage": None, "message": "", "got": 0, "total": 0}
 IA_STOP = threading.Event()
+_DLQ = []
+IA_GETALL_MAX = 8                                      # more files than this in one item: open it and pick
+DL_LOCK = threading.Lock()
+DL_WORKER = {"thread": None}
+
+
+def dlq():
+    """The download queue of Internet Archive Search (dlqueue.py), kept in download_queue.json next to the settings."""
+    if not _DLQ:
+        import dlqueue
+        _DLQ.append(dlqueue.Queue(os.path.join(STATE, "download_queue.json")))
+    return _DLQ[0]
+
+
+def dl_busy():
+    return DL_WORKER["thread"] is not None
+
+
+def dl_kick():
+    """Start the queue's worker unless it runs already. It takes one download at a time until none waits."""
+    with DL_LOCK:
+        if DL_WORKER["thread"] is not None:
+            return
+        t = threading.Thread(target=_dl_worker, daemon=True, name="download-queue")
+        DL_WORKER["thread"] = t
+        t.start()
+
+
+def _dl_worker():
+    while True:
+        with DL_LOCK:                                    # checked under the lock: an add right now is never missed
+            j = dlq().next() if not SHUTDOWN.is_set() else None
+            if j is None:
+                DL_WORKER["thread"] = None
+                return
+        _dl_run(j)
+
+
+def _dl_run(j, check=None):
+    """Run one queued download: the file list comes fresh from archive.org, then the same steps as before."""
+    import iaget
+    IA_STOP.clear()
+    IA_STATE.update(stage="working", message="Asking archive.org for the file list", got=0, total=j.get("size", 0),
+                    title=j["title"], id=j["item"], qid=j["qid"], package="", library="", status="")
+    try:
+        it = iaget.item(j["item"])
+        kind = j["kind"]
+        f = next((x for x in it[kind + "s"] if x["name"] == j["name"]), None)
+        if not f:
+            raise RuntimeError("That file is not in the item any more.")
+        if kind == "book":
+            import books
+            have = books.find(books_root(), it["id"], f["path"])
+            if have:
+                raise RuntimeError(f"{have['title']} is already in your Book Library.")
+            r = ia_book(it, f, j["title"], check)
+            lib, msg = "books", f"{r['title']} is in your Book Library. Open Book Library to read it."
+        elif kind == "video":
+            r = ia_video(it, f, j["title"], j["number"], check)
+            lib, msg = "movies", f"{r['title']} disc {r['disc']} is in your Movie Library. Open Movie Library to play it."
+        else:
+            r, st = ia_file(it["id"], f, j["title"], j["number"], check)
+            lib = "discs"
+            msg = (f"{r['title']} disc {r['disc']} is in your Disc Library as {r['format']}: " +
+                   {"VERIFIED": "bit-identical to the redump.org copy.",
+                    "ERRORS": "it has problems (see its notes in the Disc Library).",
+                    "IMPORTED": "every data sector checks out."}.get(st, st) + " Open Mount & Play to mount it and install.")
+            IA_STATE["status"] = st
+        IA_STATE.update(stage="done", package=r["package"], got=0, total=0, library=lib, message=msg)
+        dlq().finish(j["qid"], "done", msg, package=r["package"], library=lib)
+    except Exception as e:                               # noqa: BLE001  shown to the user, the queue goes on
+        stopped = IA_STOP.is_set()
+        msg = str(e) or e.__class__.__name__
+        IA_STATE.update(stage="stopped" if stopped else "error", message=msg, got=0, total=0)
+        dlq().finish(j["qid"], "stopped" if stopped else "error", msg)
+        cdarchive_log(f"archive.org download {j['item']}/{j['name']}: {'stopped' if stopped else 'failed'}: {msg}")
+
+
+def cdarchive_log(m):
+    try:
+        import cdarchive
+        cdarchive.applog(m)
+    except Exception:                                    # noqa: BLE001  logging never stops a download
+        pass
+
+
+def ia_have():
+    """What the libraries already hold from archive.org: {identifier: {"discs"|"books"|"movies": [file names]}}."""
+    out = {}
+
+    def add(i, lib, name):
+        out.setdefault(i, {}).setdefault(lib, []).append(name)
+    inv = os.path.join(library_root(), "INVENTORY.csv")
+    try:
+        import csv
+        with open(inv, newline="", encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                m = re.search(r"downloaded from https://archive\.org/details/([A-Za-z0-9._-]+) \(([^)]*)\)", row.get("notes") or "")
+                if m:
+                    add(m.group(1), "discs", m.group(2))
+    except (OSError, ValueError):
+        pass
+    try:
+        import books
+        for b in books.library(books_root()):
+            m = re.match(r"https://archive\.org/details/([A-Za-z0-9._-]+)", b.get("source") or "")
+            if m:
+                add(m.group(1), "books", b.get("package", ""))
+    except Exception:                                    # noqa: BLE001  a damaged book folder hides nothing else
+        pass
+    import glob
+    root = movies_root()
+    try:
+        for pkg in os.listdir(root):
+            for dd in glob.glob(os.path.join(root, pkg, "Disc_*", "movie.json")):
+                try:
+                    with open(dd, encoding="utf-8") as f:
+                        m = json.load(f)
+                except (OSError, ValueError):
+                    continue
+                g = re.match(r"https://archive\.org/details/([A-Za-z0-9._-]+)", str(m.get("source") or ""))
+                if g:
+                    add(g.group(1), "movies", str(m.get("label") or ""))
+    except OSError:
+        pass
+    return out
 
 
 def ia_folder(identifier, disc_name):
@@ -1749,6 +1875,36 @@ def ia_file(identifier, disc, title, number, check=None):
     cdarchive.applog(f"archive.org {identifier}/{disc['name']} -> {r['package']} disc {r['disc']}: {row['verification_status']}")
     _ia_cleanup(folder)                             # the library now holds its own copy of the image
     return r, row["verification_status"]
+
+
+def home_summary():
+    """The Home page: how much is in each library and what was added last (newest first)."""
+    import books
+    import movies
+    games = library()
+    discs = [r for g in games for r in g["discs"]]
+    proven = sum(1 for r in discs if r.get("verification_status") in ("VERIFIED", "FILES_VERIFIED"))
+    recent = [{"title": r.get("title") or r.get("software_package"), "what": f"Disc {r.get('disc_number') or 1}",
+               "when": str(r.get("imaging_date") or "")[:16], "view": "library"} for r in discs if r.get("imaging_date")]
+    try:
+        mv = movies.library(movies_root())
+    except OSError:
+        mv = []
+    for m in mv:
+        for x in m["discs"]:
+            recent.append({"title": m["title"], "what": "Movie", "when": str(x["meta"].get("created") or "").replace("T", " ")[:16],
+                           "view": "movies"})
+    try:
+        bk = books.library(books_root())
+    except OSError:
+        bk = []
+    for b in bk:
+        recent.append({"title": b["title"], "what": "Book", "when": str(b.get("added") or "").replace("T", " ")[:16], "view": "books"})
+    recent.sort(key=lambda r: r["when"], reverse=True)
+    return {"games": len(games), "discs": len(discs), "proven": proven, "disc_bytes": sum(g.get("size", 0) for g in games),
+            "movies": len(mv), "movie_discs": sum(len(m["discs"]) for m in mv),
+            "books": len(bk), "book_bytes": sum(b.get("size", 0) for b in bk),
+            "recent": [r for r in recent if r["when"]][:8]}
 
 
 def books_root():
@@ -1850,13 +2006,24 @@ def ia_op(d):
     if op == "choices":
         return True, iaget.choices()
     if op == "search":
-        return True, iaget.search(str(d.get("content", "")), str(d.get("os", "")), str(d.get("words") or "")[:120],
-                                  page=d.get("page") or 1)
+        r = iaget.search(str(d.get("content", "")), str(d.get("os", "")), str(d.get("words") or "")[:120],
+                         page=d.get("page") or 1, rows=d.get("rows") or iaget.ROWS, sort=str(d.get("sort") or "downloads"))
+        have, queued = ia_have(), {k[0] for k in dlq().queued()}
+        for x in r["results"]:
+            x["have"] = sorted(have.get(x["id"], {}))
+            x["queued"] = x["id"] in queued
+        return True, r
     if op == "item":
         it = iaget.item(str(d.get("id", "")))
         import books
-        for x in it["discs"] + it["videos"]:
-            x["waiting"] = os.path.isdir(ia_folder(it["id"], x["name"]))
+        have, queued = ia_have().get(it["id"], {}), dlq().queued()
+        for kind, lib in (("disc", "discs"), ("video", "movies")):
+            for x in it[kind + "s"]:
+                x["waiting"] = os.path.isdir(ia_folder(it["id"], x["name"]))
+                x["have"] = lib if x["name"] in have.get(lib, []) else ""
+        for kind in ("disc", "book", "video"):
+            for x in it[kind + "s"]:
+                x["queued"] = queued.get((it["id"], kind, x["name"]), "")
         for x in it["books"]:
             x["waiting"] = os.path.isdir(ia_folder(it["id"], x["path"]))
             have = books.find(books_root(), it["id"], x["path"])
@@ -1870,11 +2037,63 @@ def ia_op(d):
         webbrowser.open(u)
         return True, "Opened in the browser."
     if op == "cancel":
+        if not IA_STATE.get("stage") == "working":
+            return False, "No download is running."
         IA_STOP.set()
         return True, "Stopping…"
+    if op == "queue":
+        return True, {"jobs": dlq().list(), "counts": dlq().counts()}
+    if op in ("qremove", "qmove", "qretry", "qclear"):
+        q, qid = dlq(), str(d.get("qid") or "")
+        try:
+            if op == "qremove":
+                q.remove(qid)
+            elif op == "qmove":
+                q.move(qid, -1 if int(d.get("by") or 0) < 0 else 1)
+            elif op == "qretry":
+                q.retry(qid)
+                dl_kick()
+            else:
+                q.clear_finished()
+        except ValueError as e:
+            return False, str(e)
+        return True, {"jobs": q.list(), "counts": q.counts()}
+    if op == "getall":                                    # the Download button on a search result
+        it = iaget.item(str(d.get("id", "")))
+        have, queued = ia_have().get(it["id"], {}), dlq().queued()
+        import books
+        picks = []
+        for kind, lib in (("disc", "discs"), ("book", "books"), ("video", "movies")):
+            for i, x in enumerate(it[kind + "s"]):
+                if (it["id"], kind, x["name"]) in queued:
+                    continue
+                if kind == "book" and books.find(books_root(), it["id"], x["path"]):
+                    continue
+                if kind != "book" and x["name"] in have.get(lib, []):
+                    continue
+                picks.append((kind, i, x))
+        if not picks:
+            done = it["discs"] or it["books"] or it["videos"]
+            return False, ("Everything in this item is already in your libraries or the download queue." if done else
+                           "This item has no disc image, PDF or EPUB book, or MP4 video to download.")
+        if len(picks) > IA_GETALL_MAX:
+            return False, f"This item has {len(picks)} files to download. Open it and pick the ones you want."
+        many_books = len(it["books"]) > 1
+        added = 0
+        for kind, i, x in picks:
+            title = it["title"][:80]
+            if kind == "book" and many_books:
+                title = x["name"].replace("_", " ")[:80]
+            number = x.get("disc") or (i + 1) if kind != "book" else 1
+            try:
+                dlq().add({"item": it["id"], "kind": kind, "name": x["name"], "title": title,
+                           "number": max(1, min(99, int(number))), "size": x.get("size", 0)})
+                added += 1
+            except ValueError:
+                pass
+        dl_kick()
+        return True, f"{it['title'][:60]}: {added} file{'s' if added != 1 else ''} added to the download queue."
     if op == "download":
-        if IA_STATE.get("stage") == "working":
-            return False, "A download from archive.org is already running."
         it = iaget.item(str(d.get("id", "")))               # the file list comes from archive.org, never the page
         kind = d.get("kind") if d.get("kind") in ("disc", "book", "video") else "disc"
         disc = next((x for x in it[kind + "s"] if x["name"] == d.get("disc")), None)
@@ -1890,38 +2109,66 @@ def ia_op(d):
             number = max(1, min(99, int(d.get("number") or disc.get("disc") or 1)))
         except (TypeError, ValueError):
             number = 1
-        IA_STOP.clear()
-        IA_STATE.update(stage="working", message="Starting…", got=0, total=disc["size"], title=title, id=it["id"])
-
-        def run():
-            try:
-                if kind == "book":
-                    r = ia_book(it, disc, title)
-                    IA_STATE.update(stage="done", package=r["package"], got=0, total=0, library="books",
-                                    message=f"{r['title']} is in your Book Library. Open Book Library to read it.")
-                    return
-                if kind == "video":
-                    r = ia_video(it, disc, title, number)
-                    IA_STATE.update(stage="done", package=r["package"], got=0, total=0, library="movies",
-                                    message=f"{r['title']} disc {r['disc']} is in your Movie Library. Open Movie Library to play it.")
-                    return
-                r, st = ia_file(it["id"], disc, title, number)
-                IA_STATE.update(stage="done", package=r["package"], status=st, got=0, total=0, library="discs",
-                                message=f"{r['title']} disc {r['disc']} is in your Disc Library as {r['format']}: " +
-                                {"VERIFIED": "bit-identical to the redump.org copy.",
-                                 "ERRORS": "it has problems (see its notes in the Disc Library).",
-                                 "IMPORTED": "every data sector checks out."}[st] +
-                                " Open Mount & Play to mount it and install.")
-            except Exception as e:                       # noqa: BLE001  shown to the user
-                IA_STATE.update(stage="error", message=str(e), got=0, total=0)
-        threading.Thread(target=run, daemon=True).start()
-        return True, "started"
+        try:
+            dlq().add({"item": it["id"], "kind": kind, "name": disc["name"], "title": title, "number": number,
+                       "size": disc.get("size", 0)})
+        except ValueError as e:
+            return False, str(e)
+        ahead = dlq().counts()
+        dl_kick()
+        n = ahead["waiting"] + ahead["running"] - 1
+        return True, (f"{title} starts downloading now." if n == 0 else
+                      f"{title} is in the download queue: {n} download{'s' if n > 1 else ''} ahead of it.")
     return False, "unknown"
+
+
+BOOK_STATE = {"stage": None, "message": "", "package": "", "title": ""}
+
+
+def book_pdf(pkg, epub, title):
+    """Make a PDF from a book's EPUB with the PC's own browser, and add it to the book (runs in a thread)."""
+    import books
+    import epubpdf
+    import tempfile
+    work = tempfile.mkdtemp(prefix="cdas-epub-")
+    try:
+        browser = epubpdf.find_browser(find_edge() if not hostos.LINUX else None)
+        if not browser:
+            raise RuntimeError("No browser that can make a PDF was found. On Linux, install Chromium "
+                               "(sudo dnf install chromium, or sudo apt install chromium-browser) and try again.")
+        stem = os.path.splitext(os.path.basename(epub))[0]
+        out = os.path.join(os.path.dirname(epub), stem + ".pdf")
+        if os.path.exists(out):
+            out = os.path.join(os.path.dirname(epub), stem + "_from_epub.pdf")
+        BOOK_STATE["message"] = "Making the PDF (each chapter starts on a new page)…"
+        epubpdf.convert(epub, out, browser, work, flags=NO_WINDOW if hostos.WINDOWS else 0)
+        books.add_made(books_root(), pkg, out, "PDF", os.path.basename(epub))
+        BOOK_STATE.update(stage="done", message=f"{title} now has a PDF ({fmt_mb(os.path.getsize(out))}). Press Read to open it.")
+        cdarchive_log(f"book {pkg}: PDF made from {os.path.basename(epub)}")
+    except Exception as e:                               # noqa: BLE001  shown to the user
+        BOOK_STATE.update(stage="error", message=str(e))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def fmt_mb(n):
+    return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{max(1, n // 1000)} KB"
 
 
 def book_op(d):
     import books
     op = d.get("op")
+    if op == "topdf":
+        pkg = str(d.get("package", ""))
+        if BOOK_STATE.get("stage") == "working":
+            return False, "A PDF is being made already. Wait for it to finish."
+        epub = books.book_file(books_root(), pkg, str(d.get("file", "")))
+        if not epub or not epub.lower().endswith(".epub"):
+            return False, "That EPUB is not in the Book Library."
+        title = next((b["title"] for b in books.library(books_root()) if b["package"] == pkg), pkg)
+        BOOK_STATE.update(stage="working", message="Starting…", package=pkg, title=title)
+        threading.Thread(target=book_pdf, args=(pkg, epub, title), daemon=True).start()
+        return True, "started"
     if op == "list":
         return True, {"books": books.library(books_root()), "root": books_root()}
     pkg = str(d.get("package", ""))
@@ -2062,6 +2309,23 @@ def art_op(d):
 
 def movie_busy():
     return MOVIE_STATE.get("stage") == "working"
+
+
+def on_disc_drive(src):
+    """Is this movie source on the disc drive the Disc Reader uses? Only then must a movie and a read wait for
+    each other; a movie from a file, a folder or another drive runs alongside a read."""
+    s = str(src or "")
+    if not s:
+        return False
+    letter = str(cfg().get("drive", hostos.default_drive()) or "")
+    if hostos.LINUX:
+        root = hostos.disc_root(letter) if letter else ""
+        return bool(letter and s.startswith(letter)) or bool(root and s.startswith(root))
+    return bool(letter) and s[:2].upper() == letter[:2].upper()
+
+
+def movie_on_drive():
+    return movie_busy() and on_disc_drive(MOVIE_STATE.get("source"))
 
 
 PATCH_BUSY = {}      # package -> what the patch lookup is doing now
@@ -2221,11 +2485,11 @@ def movie_op(d):
     if op == "start":
         if movie_busy():
             return False, "A movie backup is already running."
-        if JOB.running():
-            return False, "A disc is being read on the Disc Reader page. Start the movie when it has finished."
         r = MOVIE_SCANS.get(str(d.get("source", "")))
         if not r:
             return False, "Scan the disc or file again first."
+        if JOB.running() and on_disc_drive(r["source"]):
+            return False, "The disc drive is busy on the Disc Reader page. Start the movie when it has finished, or make it from a file."
         ids = [str(x) for x in d.get("items") or []]
         title = re.sub(r"[\x00-\x1f]", "", str(d.get("title") or "")).strip()[:80]
         if not title:
@@ -2242,7 +2506,7 @@ def movie_op(d):
             split_mb = 0
         if split_mb not in (0, 680, 1024, 2048, 4300):
             return False, "Choose one of the supported split sizes."
-        MOVIE_STATE.update(stage="working", message="Starting…", fraction=0, title=title)
+        MOVIE_STATE.update(stage="working", message="Starting…", fraction=0, title=title, source=r["source"])
 
         def run():
             try:
@@ -2263,8 +2527,6 @@ def movie_op(d):
     if op == "retry":
         if movie_busy():
             return False, "A movie backup is already running."
-        if JOB.running():
-            return False, "A disc is being read on the Disc Reader page. Make the movie when it has finished."
         pkg = str(d.get("package", ""))
         try:
             disc = int(d.get("disc") or 0)
@@ -2277,7 +2539,7 @@ def movie_op(d):
         encoder = d.get("encoder") if d.get("encoder") in ("auto", "gpu", "cpu") else None
         codec = d.get("codec") if d.get("codec") in movies.CODECS else None
         title = next((u["title"] for u in movies.unfinished(movies_root()) if u["package"] == pkg and u["disc"] == disc), pkg)
-        MOVIE_STATE.update(stage="working", message="Starting…", fraction=0, title=title)
+        MOVIE_STATE.update(stage="working", message="Starting…", fraction=0, title=title, source="")
 
         def again():
             try:
@@ -3157,6 +3419,8 @@ class H(BaseHTTPRequestHandler):
         LAST_PING[0] = time.time()
         if u.path == "/api/state":
             return self._send(200, state())
+        if u.path == "/api/home":
+            return self._send(200, home_summary())
         if u.path == "/api/library":
             return self._send(200, library())
         if u.path == "/api/health":
@@ -3309,9 +3573,9 @@ class H(BaseHTTPRequestHandler):
                 return self._send(409, {"ok": False, "message": f"Could not delete everything: {e}. Close any window or program using the game's files and try again."})
             return self._send(200, {"ok": True, "deleted": gone})
         if p == "/api/delete":
-            if JOB.running():
-                return self._send(409, {"ok": False, "message": "Wait until the current task finishes."})
             pkg, disc, copy = str(d.get("package", "")), str(d.get("disc", "")), d.get("copy")
+            if game_busy(pkg):
+                return self._send(409, {"ok": False, "message": "A task is working on this game right now. Delete it when the task has finished."})
             if not pkg or any(ch in pkg for ch in "\\/:") or pkg.startswith(".") or copy not in COPIES + ("all",):
                 return self._send(400, {"ok": False, "message": "bad request"})
             gone = delete_copies(pkg, disc, copy)
@@ -3357,9 +3621,13 @@ class H(BaseHTTPRequestHandler):
             threading.Thread(target=install_update, daemon=True).start()
             return self._send(200, {"ok": True})
         if p == "/api/config":
-            if JOB.running():
-                return self._send(409, {"ok": False, "message": "Wait until the current task finishes."})
             c = cfg()
+            if JOB.running():
+                new_lib = os.path.normpath(str(d.get("library_root") or "").strip().strip('"')) if d.get("library_root") else ""
+                if (new_lib and new_lib != os.path.normpath(library_root())) or \
+                        (clean_drive(d.get("drive")) and clean_drive(d.get("drive")) != c.get("drive", hostos.default_drive())):
+                    return self._send(409, {"ok": False, "message": "A task is running: change the library folder or the drive "
+                                                                  "when it has finished. Nothing was saved."})
             if d.get("library_root"):
                 c["library_root"] = os.path.normpath(str(d["library_root"]).strip().strip('"'))
                 os.makedirs(c["library_root"], exist_ok=True)
@@ -3746,6 +4014,11 @@ def main():
     except Exception:                                    # noqa: BLE001  never stop the app from starting
         pass
     threading.Thread(target=update_watch, daemon=True, name="update-watch").start()
+    try:
+        if dlq().counts()["waiting"]:
+            dl_kick()                                    # downloads queued before a restart carry on by themselves
+    except Exception:                                    # noqa: BLE001  never stop the app from starting
+        pass
     if os.path.exists(os.path.join(STATE, "network.json")):
         threading.Thread(target=_network, daemon=True).start()
     tray_started = start_tray() if not no_window else False
@@ -3754,7 +4027,7 @@ def main():
             while not SHUTDOWN.is_set():
                 time.sleep(10)
                 if time.time() - LAST_PING[0] > 60 and not JOB.running() and not movie_busy() and not (SHARE and SHARE.active) \
-                        and not network_busy():
+                        and not network_busy() and not dl_busy():
                     SHUTDOWN.set()
                     srv.shutdown()
                     return

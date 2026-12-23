@@ -27,6 +27,8 @@ import multiget
 UA = {"User-Agent": "CDArchiveStation (disc search; +https://github.com/cmarvel1975/cd-archive-station)"}
 SEARCH_URL = "https://archive.org/advancedsearch.php"
 ROWS = 50
+PER_PAGE = (25, 50, 100)
+SORTS = {"downloads": "downloads desc", "title": "titleSorter asc", "newest": "year desc", "oldest": "year asc"}
 BLOCK = 1 << 20
 IMAGE_FORMATS = '("ISO Image" OR "Cue Sheet")'
 MAX_DISC = 10 << 30               # a dual-layer DVD is 8.5 GB: anything bigger is not one disc
@@ -106,25 +108,37 @@ def license_name(url):
     return next((v for k, v in LICENSES.items() if k in u), "See the item page" if u else "")
 
 
-def search(content, os_id, words="", page=1):
-    """{results: [{id, title, year, size, downloads, license, url}], total, hidden, page}."""
-    page = max(1, min(int(page or 1), 200))
+def search(content, os_id, words="", page=1, rows=ROWS, sort="downloads"):
+    """{results: [{id, title, year, size, downloads, license, url[, left_out]}], total, hidden, page}.
+    An item that is left out (lending only, or offering cracks) carries left_out = the reason, for the page to hide."""
+    page = max(1, min(int(page or 1), 400))
+    rows = int(rows) if str(rows).isdigit() and int(rows) in PER_PAGE else ROWS
     q = urllib.parse.urlencode({"q": build_query(content, os_id, words),
                                 "fl[]": ["identifier", "title", "year", "item_size", "downloads", "licenseurl",
-                                         "access-restricted-item"],
-                                "rows": ROWS, "page": page, "output": "json", "sort[]": "downloads desc"}, doseq=True)
+                                         "access-restricted-item", "subject", "creator"],
+                                "rows": rows, "page": page, "output": "json",
+                                "sort[]": SORTS.get(sort, SORTS["downloads"])}, doseq=True)
     d = _get_json(f"{SEARCH_URL}?{q}").get("response", {})
     out, hidden = [], 0
     for x in d.get("docs", []):
         i, title = str(x.get("identifier") or ""), str(x.get("title") or "")
         restricted = str(x.get("access-restricted-item") or "").lower() == "true"
-        if not ID_RE.fullmatch(i) or restricted or NOT_ALLOWED.search(title) or NOT_ALLOWED.search(i):
-            hidden += 1
+        if not ID_RE.fullmatch(i):
+            hidden += 1                                    # not a real item name: never shown
             continue
+        # Left out, but still listed (marked) so the page can show them on request; they can't be opened.
+        why = ("offers cracks or key generators" if NOT_ALLOWED.search(title) or NOT_ALLOWED.search(i) else
+               "can only be borrowed" if restricted else "")
+        hidden += bool(why)
         out.append({"id": i, "title": title or i, "year": str(x.get("year") or ""), "size": int(x.get("item_size") or 0),
                     "downloads": int(x.get("downloads") or 0), "license": license_name(x.get("licenseurl")),
-                    "url": f"https://archive.org/details/{i}"})
-    return {"results": out, "total": int(d.get("numFound") or 0), "hidden": hidden, "page": page}
+                    "url": f"https://archive.org/details/{i}", "subjects": _list(x.get("subject"))[:12],
+                    "creator": ", ".join(_list(x.get("creator"))[:3]), **({"left_out": why} if why else {})})
+    return {"results": out, "total": int(d.get("numFound") or 0), "hidden": hidden, "page": page, "rows": rows}
+
+
+def _list(v):
+    return [str(x) for x in v] if isinstance(v, list) else [str(v)] if v else []
 
 
 def _check_id(identifier):
@@ -150,6 +164,8 @@ def item(identifier):
     m = d.get("metadata") or {}
     if str(m.get("access-restricted-item") or "").lower() == "true":
         raise RuntimeError("This item can only be borrowed on archive.org while logged in, so it can't be downloaded.")
+    if NOT_ALLOWED.search(identifier) or NOT_ALLOWED.search(str(m.get("title") or "")):
+        raise RuntimeError("This item offers cracks or key generators, so the app doesn't download it.")
     files = [f for f in d.get("files") or [] if f.get("source", "original") == "original" and f.get("name")
              and not str(f["name"]).lower().endswith(".torrent")]
 

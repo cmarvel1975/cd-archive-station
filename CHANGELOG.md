@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.21.0] - 2026-12-23
+
+### Added
+- **Home page.** The app now opens on Home: three big buttons for what people come to do (Read a disc, Find on archive.org, Play a game), how much is in each library (games with discs, proven discs and size; movies; books; downloads still to go; each one opens its page), everything running right now with its progress, and what was added most recently across the Disc, Movie and Book Libraries.
+- **Status bar on every page.** A slim bar along the bottom shows the disc drive (and the disc in it), every task running (a disc read, a download with how many wait after it, a movie being made, a game being added, a PDF being made, an app update) with a small progress bar, and the free space on the library disk. Click any of them to go to its page. It never changes height, so nothing on the page moves. The light/dark switch moved here, so it is on every page.
+- **Do other things while a disc reads.** A movie made from a file, a folder or another drive no longer waits for a disc read to finish (only a movie from the same disc drive does), and a disc read no longer waits for such a movie. Another game can be deleted while a disc reads (only the game being read can't). Settings can be saved while a disc reads; only the library folder and the drive wait until it has finished. Downloads already kept going.
+- **Make a PDF from an EPUB.** A book that only has an EPUB gets a Make a PDF button in the Book Library. The app joins the EPUB's pages in reading order (each chapter on a new page, with its pictures and styles) and has the browser already on the PC (Edge on Windows; Chromium, Chrome or Edge on Linux) print it to a PDF, with no window, no internet and no scripts (anything that could run or fetch from the web is taken out first). The PDF is added to the book, so Read opens it right in the app. Nothing extra to install on Windows.
+- **Better search results in Internet Archive Search.**
+  - Page numbers (first, last and the pages around the one you're on) above and below the results, instead of only Previous and Next.
+  - Results per page: 25, 50 or 100 (remembered).
+  - Order: most downloaded, A to Z, newest first or oldest first (archive.org sorts the whole search, not just the page).
+  - Group: by kind (technical readouts, rule books, sourcebooks, scenarios and maps, novels and stories, magazines, manuals and guides, demos and shareware, collections), or by decade.
+  - Copies of the same title are put together (for example "Quake II" and "QUAKE 2 [ISO]"): one row, the most downloaded copy first, with "N more copies" to show the others.
+  - Each result has icon buttons: Preview (books), Download, and Open. Download puts the item straight into the download queue (every disc of a game, or the book or video), skipping what you already have; an item with more than 8 files opens so you can pick. A result you already have shows a tick that goes to its library.
+  - Book results show their cover, and an opened book shows its cover with a Preview button at the top; Download is in the preview, so you can look first and download if it is the right one.
+  - Opening an item from far down the results scrolls up to it.
+
+### Changed
+- The in-page "Downloading" box on Internet Archive Search is gone: the status bar and the Downloads page show the download, and a message pops up when it ends. The results no longer jump down when a download starts.
+
+### Tested
+- Tests: a movie from a file isn't held up by a read, one from the disc drive is, and a read waits only for a movie from the disc drive (Windows drive letters and Linux /dev/sr0 or where it is mounted); another game can be deleted during a read, the one being read can't; settings save during a read, the library folder and drive refuse; Home counts every library and lists the newest first; EPUB pages are joined in reading order each on a new page; nothing that runs or reaches the internet is left; pictures and styles point at the unpacked files; a file name pointing outside the EPUB is refused; a damaged EPUB says so; the browser runs with no network and only a real PDF is kept; a browser is found on Linux; the PDF is added to the book and becomes what Read opens; Download on a result queues every disc not already had, refuses when everything is had, and an item with many files must be opened; rows per page and order reach archive.org, and bad values fall back. A real Chromium run turned a two-chapter test EPUB into a two-page PDF in 0.5 seconds. Screenshots at 1024, 1280 and 1600 wide, idle and with a read, a download and a movie running: no boxes overlap, the status bar and menu fit.
+
+## [0.20.0] - 2026-12-23
+
+### Added
+- **Download queue and a Downloads page.** Press Download on as many discs, books and videos as you like in Internet Archive Search: the first starts at once and the rest wait their turn (it used to refuse with "A download from archive.org is already running"). The new **Downloads** page (in the menu under Add, with a count of what is still to go) shows the download running now with its progress bar and Stop, the ones waiting in order (move them up or down, or take them off), and the finished ones (Open goes to the library that holds it; a stopped or failed one has Carry on or Try again). The list is kept when the app closes or updates: a download that was running carries on first, from where it stopped. A failed download doesn't hold up the rest. Downloads keep going while a disc reads.
+- **Results say what you already have.** Search results and an item's files are marked "In your Disc Library", "In your Book Library" or "In your Movie Library" when you already downloaded them (and "In the download queue" while they wait), and the Download button becomes a button that goes to that library. A new "Hide what I already have" box hides them from the results (the choice is remembered).
+- **Left-out results can be shown.** Items that can only be borrowed on archive.org, and items offering cracks or key generators, are still left out, but the results now say how many and a "Show left-out items" box shows them, dimmed and marked with the reason. They can't be opened or downloaded (asking for one by name is refused too).
+- **Preview a book before you download it.** Books in the results and in an item have a Preview button that opens archive.org's own book reader in a pop-up, so you can page through it first. Download (or Choose what to download) is right there in the pop-up; Esc or the close button shuts it.
+
+### Changed
+- **A wider, tidier menu.** The menu is wider so every name fits on one line (Internet Archive Search used to wrap), with a thin line between the groups and the app name on one line.
+
+### Tested
+- Tests: downloads run one at a time in the order they were added; the same file can't wait twice (but can again once finished); the queue survives a restart and the interrupted download goes first; a damaged queue file starts an empty queue; waiting downloads can be moved and taken off, a running one can't be taken off; stopped or failed downloads can be tried again; Clear finished keeps the rest; only the newest 30 finished are kept; the file is written whole; through the app, a second Download waits and both land in the Disc Library, a stopped download is marked stopped and the next still runs, a failed one doesn't stop the queue; results and an item's files say what is already in the library; left-out results come back marked with the reason; an item offering cracks is refused even by name. Screenshots at 1024, 1280 and 1600 wide: no boxes overlap, every menu name fits on one line, the preview opens and closes.
+
 ## [0.19.0] - 2026-12-23
 
 ### Added
