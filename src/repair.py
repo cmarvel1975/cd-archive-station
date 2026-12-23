@@ -28,6 +28,7 @@ import urllib.request
 import hostos
 import iso9660
 import isowrite
+import multiget
 import rawgen
 import safety
 import tools
@@ -251,10 +252,35 @@ def _copy_download(r, fo, max_bytes, total, say=None, every=1.0):
     return got
 
 
+def _ia_meta(identifier):
+    return json.loads(urllib.request.urlopen(urllib.request.Request(
+        f"https://archive.org/metadata/{urllib.parse.quote(identifier)}", headers=UA), timeout=60).read())
+
+
 def ia_fetch(identifier, path, dest_dir, max_bytes=800 << 20):
     url = f"https://archive.org/download/{urllib.parse.quote(identifier)}/{urllib.parse.quote(path)}"
     os.makedirs(dest_dir, exist_ok=True)
     out = os.path.join(dest_dir, re.sub(r"[^\w.\-]+", "_", path)[-120:])
+    try:                       # a big file of the item itself: parallel pieces from every server, SHA-1 checked
+        meta = _ia_meta(identifier)
+        f = next((x for x in meta.get("files") or [] if x.get("name") == path), None)
+        size = int((f or {}).get("size") or 0)
+    except Exception:                                    # noqa: BLE001  one plain stream still works
+        meta, f, size = {}, None, 0
+    if f and multiget.SPLIT_AT <= size <= max_bytes:
+        import iaget
+        say, last = _DL_SAY[0], [0.0]
+
+        def prog(a, b):
+            if say and (time.monotonic() - last[0] >= 1.0 or a == b):
+                last[0] = time.monotonic()
+                say(f"downloaded {a >> 20} of {b >> 20} MB (in pieces from several archive.org servers)")
+        try:
+            multiget.fetch(iaget.mirror_urls(meta, identifier, path), out, size, f.get("sha1") or "", headers=UA,
+                           progress=prog)
+            return out
+        except multiget.NoRanges:
+            pass
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r, open(out, "wb") as fo:
         _copy_download(r, fo, max_bytes, _length(r), say=_DL_SAY[0])
     return out
