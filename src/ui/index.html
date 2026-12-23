@@ -940,7 +940,7 @@ async function api(path, body) {
   if (!r.ok) throw new Error(j.message || j.error || ('HTTP ' + r.status));
   return j;
 }
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 3800); }
+function toast(msg) { if (msg && typeof msg === 'object') msg = msg.message || msg.error || ''; const t = $('#toast'); t.textContent = msg || 'Done.'; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 3800); }
 
 /* theme */
 const theme = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
@@ -967,7 +967,9 @@ document.querySelectorAll('.nav').forEach(b => b.onclick = () => {
 /* movies */
 const MV = {scan:null, watch:false};
 const fmtDur = s => s ? (s >= 3600 ? Math.floor(s / 3600) + ' h ' : '') + Math.round(s % 3600 / 60) + ' min' : '';
-async function mvOp(body) { const r = await api('/api/movies', body); return r.result || r; }
+/* an op answers {ok, result} with data, or {ok, message} with words to show */
+function opResult(r) { return r.result !== undefined ? r.result : (r.message !== undefined ? r.message : r); }
+async function mvOp(body) { return opResult(await api('/api/movies', body)); }
 async function loadMovies() {
   let r; try { r = await mvOp({op:'list'}); } catch (e) { toast(e.message); return; }
   const sel = $('#mv-drive'), cur = sel.value;
@@ -1039,7 +1041,7 @@ function drawMovie(m) {
 
 /* Internet Archive */
 const IA = {page:1, watch:false, choices:false, item:null, content:null, want:null};
-async function iarchOp(body) { const r = await api('/api/archive', body); return r.result || r; }
+async function iarchOp(body) { return opResult(await api('/api/archive', body)); }
 async function loadArchive() {
   if (IA.choices) return;
   try { const c = await iarchOp({op:'choices'});
@@ -1252,7 +1254,7 @@ $('#dl-find').onclick = () => document.querySelector('.nav[data-view=ia]').click
 /* book library */
 const BK = {list:[], show:null, making:null};
 const bookUrl = (pkg, file) => `/api/book?package=${encodeURIComponent(pkg)}&file=${encodeURIComponent(file)}&t=${encodeURIComponent(T)}`;
-async function bookOp(body) { const r = await api('/api/books', body); return r.result || r; }
+async function bookOp(body) { return opResult(await api('/api/books', body)); }
 async function loadBooks() {
   let r; try { r = await bookOp({op:'list'}); } catch (e) { toast(e.message); return; }
   BK.list = r.books || [];

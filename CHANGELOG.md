@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.21.2] - 2026-12-23
+
+### Fixed
+- **Download on a search result showed "[object Object]".** Adding a book or game to the download queue from the search results, or from an opened item, now shows what happened, for example "Technical Readout 3024: 1 file added to the download queue." The same fix covers every message from the Movie Library and Book Library, and a pop-up message can never show an object again.
+
 ## [0.21.1] - 2026-12-23
 
 ### Added
