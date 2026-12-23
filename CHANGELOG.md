@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.22.0] - 2026-12-23
+
+### Added
+- **Share books and music with friends.** Every book in the Book Library is now offered on Share My Library and in a friend's Friends' Libraries search (📚), the same as games and movies. A friend's download goes straight into their Book Library, with the PDF/EPUB, the cover and book.json, and says whose library it came from. The same book twice is refused. A disc whose music was saved as FLAC also offers that copy ("Music (FLAC)"), which lands in the friend's music folder for the same disc.
+
+### Changed
+- **Friends' Libraries search shows one row per game.** A game with several discs (Mafia, Battlefield 1942) was a row per disc, so it looked like several games. Now it is one row with how many discs, the total size and its weakest proof, and one download button queues every disc not already in Transfers. The ▸ arrow opens the discs, each with its own download button. The count under the table says "12 titles (18 discs) from 1 friend".
+
+### Fixed
+- **Sharing stays on after the app restarts.** Pressing Start sharing is now remembered, so the app comes back sharing after it is closed and opened again, after an in-app update or after the PC restarts, until you press Stop sharing. A tunnel that drops (no internet for a while) doesn't forget it. The sharing settings (upload slots, direct transfers, the link notice board, the station name) and the invites were already kept.
+
 ## [0.21.3] - 2026-12-23
 
 ### Changed

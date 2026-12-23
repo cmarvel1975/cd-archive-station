@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.21.3"
+APP_VERSION = "0.22.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -2624,6 +2624,7 @@ def _files_complete(txt):
 def share_catalogue(hidden=None):
     """Only finished work is offered to guests: a game must be closed ("Close game") and each disc
     shown must be VERIFIED, REPAIRED or PROTECTED (every file proven); movies only once every MP4 in movie.json exists.
+    A disc whose music was saved as FLAC also offers that ("music"); every book in the Book Library is offered ("book").
     hidden (a list) collects what was left out and why, for the owner's Share My Library page."""
     import artwork
     out = []
@@ -2655,6 +2656,11 @@ def share_catalogue(hidden=None):
                 if v.get("size", 0) <= 0:
                     continue
                 copies[c], sizes[c] = v["dir"], v["size"]
+            md = os.path.join(library_root(), "music", p["package"], f"Disc_{n:02d}")
+            if copies and os.path.isfile(os.path.join(md, "music.json")):    # the disc's music saved as FLAC
+                msize = _folder_size(md)
+                if msize > 0:
+                    copies["music"], sizes["music"] = md, msize
             if copies:
                 discs.append({"disc": n, "status": status, "verdict": info.get("verdict"),
                               "redump": row.get("redump"), "copies": copies, "sizes": sizes})
@@ -2688,7 +2694,30 @@ def share_catalogue(hidden=None):
         if discs:
             out.append({"package": "movies/" + p["package"], "title": p["title"],
                         "kind": "movie", "discs": discs, "art": artwork.find(library_root(), "movies", p["package"])})
+    import books
+    for b in books.library(books_root()):
+        d = os.path.join(books_root(), b["package"])
+        if not b["files"] or b["size"] <= 0:
+            if hidden is not None:
+                hidden.append({"title": b["title"], "why": "the book has no files"})
+            continue
+        fmts = sorted({f["format"] for f in b["files"] if f.get("format")})
+        out.append({"package": "books/" + b["package"], "title": b["title"], "kind": "book",
+                    "discs": [{"disc": 1, "status": "COMPLETED", "verdict": " + ".join(fmts) or "Book",
+                               "redump": None, "copies": {"book": d}, "sizes": {"book": _folder_size(d)}}],
+                    "art": os.path.join(d, "cover.jpg") if b.get("cover") else None})
     return out
+
+
+def _folder_size(d):
+    n = 0
+    for dp, _, fs in os.walk(d):
+        for f in fs:
+            try:
+                n += os.path.getsize(os.path.join(dp, f))
+            except OSError:
+                pass
+    return n
 
 
 def _share():
@@ -2703,6 +2732,18 @@ def _share():
         SHARE.station = {"name": station_name(c), "version": APP_VERSION}
         SHARE.beacon_server = board_server(c)
     return SHARE
+
+
+def resume_sharing():
+    """At app start: share again when sharing was on when the app last closed. Its settings (upload slots,
+    direct transfers, the link notice board, the station name) and its invites are already kept."""
+    if not cfg().get("sharing_on"):
+        return False
+    S = _share()
+    S.start()
+    _direct_start(S)
+    S.log("you", "sharing was on when the app closed; started it again")
+    return True
 
 
 def board_server(c):
@@ -2833,18 +2874,29 @@ def station_name(c=None):
 SHARE = None
 
 
+def _remember_sharing(on):
+    """Start and Stop sharing are kept in the settings, so the app comes back sharing (or not) after a restart,
+    an in-app update or a sign-out. Only the owner's Start and Stop change it: a tunnel that drops stays wanted."""
+    c = cfg()
+    if bool(c.get("sharing_on")) != on:
+        c["sharing_on"] = on
+        save_cfg(c)
+
+
 def share_op(d):
     S = _share()
     op = d.get("op")
     if op == "start":
         S.start()
         _direct_start(S)
+        _remember_sharing(True)
         return True, "starting"
     if op == "stop":
         S.stop()
         if S.direct:
             S.direct.stop()
             S.direct = None
+        _remember_sharing(False)
         return True, "stopped"
     if op == "invite":
         scope = d.get("scope")
@@ -2886,8 +2938,12 @@ def network_file(t, folder):
     if not network.valid_package(pkg) or t["copy"] not in network.COPY_NAMES:   # a friend's name never becomes a path
         raise ValueError("that download has a name this library can't use; not filed")
     src = f"{t['friend_name']}'s library"
+    if t["copy"] == "book" or pkg.startswith("books/"):
+        return _file_book(t, folder, src)
     if t.get("kind") == "movie" or pkg.startswith("movies/"):
         dest = os.path.join(library_root(), "downloads", importer.safe_package(t["title"]), f"Disc_{disc:02d}")
+    elif t["copy"] == "music":
+        dest = os.path.join(library_root(), "music", pkg, f"Disc_{disc:02d}")
     elif t["copy"] == "original":
         image = imageconv.pick_image(folder)
         if not image:
@@ -2913,10 +2969,49 @@ def network_file(t, folder):
     return {"status": "DONE", "dest": dest, "message": "in your library"}
 
 
+def _file_book(t, folder, src):
+    """A friend's book goes into the Book Library as its own folder (book.json came with it)."""
+    import books
+    rec = os.path.join(folder, books.RECORD)
+    if not os.path.isfile(rec):
+        raise ValueError("the download holds no book (book.json is missing)")
+    root = books_root()
+    base = books.safe_package(t["title"])
+    try:
+        with open(rec, encoding="utf-8") as f:
+            meta = json.load(f)
+        have = books.find(root, meta.get("item"), meta.get("book")) if meta.get("item") else None
+    except (OSError, ValueError):
+        meta, have = {}, None
+    if have:
+        raise ValueError(f"{have['title']} is already in your Book Library")
+    pkg, n = base, 1
+    while os.path.exists(os.path.join(root, pkg)):
+        n += 1
+        pkg = f"{base}_{n}"
+    dest = os.path.join(root, pkg)
+    if not inside_roots(dest):
+        raise ValueError("that download would land outside your library; not filed")
+    os.makedirs(root, exist_ok=True)
+    shutil.move(folder, dest)
+    try:                                            # say where it came from, on top of where the friend got it
+        meta["source"] = f"{src}" + (f" ({meta['source']})" if meta.get("source") else "")
+        tmp = os.path.join(dest, books.RECORD + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(meta, f, indent=1)
+        os.replace(tmp, os.path.join(dest, books.RECORD))
+    except (OSError, TypeError):
+        pass
+    return {"status": "DONE", "dest": dest, "message": "in your Book Library"}
+
+
 def have_local(package, disc, copy):
     """Is this disc copy already in my library (so a download would only end in 'already there')?"""
-    if package.startswith("movies/") or copy == "movie":
+    if package.startswith("movies/") or copy == "movie" or package.startswith("books/") or copy == "book":
         return False
+    if copy == "music":
+        d = os.path.join(library_root(), "music", package, f"Disc_{int(disc):02d}")
+        return os.path.isfile(os.path.join(d, "music.json"))
     d = os.path.join(copy_root(copy if copy in COPIES else "original"), package, f"Disc_{int(disc):02d}")
     return os.path.isdir(d) and bool(os.listdir(d))
 
@@ -4062,6 +4157,10 @@ def main():
         pass
     if os.path.exists(os.path.join(STATE, "network.json")):
         threading.Thread(target=_network, daemon=True).start()
+    try:
+        resume_sharing()                                 # sharing that was on before a restart comes back on
+    except Exception:                                    # noqa: BLE001  never stop the app from starting
+        pass
     tray_started = start_tray() if not no_window else False
     if not no_window and not tray_started:
         def reaper():

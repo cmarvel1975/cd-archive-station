@@ -33,8 +33,8 @@ REFRESH_S = 120
 STATES_RUNNING = ("requesting", "waiting", "connecting", "queued_there", "downloading", "checking", "filing")
 
 
-COPY_NAMES = ("original", "fixed", "patched", "files", "movie")
-_PKG = re.compile(r"(?:movies/)?[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
+COPY_NAMES = ("original", "fixed", "patched", "files", "movie", "music", "book")
+_PKG = re.compile(r"(?:movies/|books/)?[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
 MAX_JSON = 4 << 20          # a friend's reply (library list, requests) never needs more than this
 ZIP_SLACK = 64 << 20        # ZIP headers and directory on top of the files' own size
 MAX_DISC = 10 << 30         # the biggest disc there is (DVD-9, 8.5 GB) with room to spare

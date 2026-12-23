@@ -400,6 +400,9 @@ body:not(.lx) .lx-only{display:none!important}
 .ndot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--muted);margin-right:8px;vertical-align:middle}
 .ndot.on{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 20%,transparent)}
 .nacts{display:flex;gap:6px;justify-content:flex-end}
+.nfold{width:22px;height:22px;margin-right:4px;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer;font-size:13px;vertical-align:middle}.nfold:hover{color:var(--text);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.nfold-sp{display:inline-block;width:26px}
+.ntbl tr.nsubrow td{height:36px;font-size:13px;color:var(--muted)}
 .nacts .iconbtn{width:32px;height:32px;border-radius:9px}
 .segbar{display:flex;gap:1px;height:10px;border-radius:4px;overflow:hidden;background:var(--line)}
 .segbar i{flex:1;background:color-mix(in srgb,var(--muted) 25%,transparent)}
@@ -760,7 +763,7 @@ body:not(.lx) .lx-only{display:none!important}
             <div id="sh-linkbox" style="display:none;margin-top:10px"><div class="sharelink" id="sh-link"></div>
               <div class="acts"><button class="iconbtn" id="sh-copylink" title="Copy the link" aria-label="Copy the link"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></button></div></div>
             <div class="acts"><button class="btn primary" id="sh-start">Start sharing</button><button class="btn danger" id="sh-stop" style="display:none">Stop sharing</button></div>
-            <p class="muted" style="font-size:13px;margin:10px 0 0">The link is a private Cloudflare tunnel straight to this PC: no port forwarding, and nothing is uploaded or stored anywhere. It works while this app is open, and it changes every time you start sharing.</p>
+            <p class="muted" style="font-size:13px;margin:10px 0 0">The link is a private Cloudflare tunnel straight to this PC: no port forwarding, and nothing is uploaded or stored anywhere. It works while this app is open, and it changes every time you start sharing. Sharing comes back on by itself when the app is opened again or updated, until you press Stop sharing.</p>
           </div>
           <div class="card glass"><h2>Requests <span class="sub" id="sh-reqcount"></span></h2><div id="sh-reqs" class="muted">No requests yet.</div>
             <div class="shclear"><button class="iconbtn" data-clear="requests" title="Clear refused and expired requests" aria-label="Clear refused and expired requests"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg></button></div></div>
@@ -2271,7 +2274,7 @@ const NET = {v: null, res: [], sort: 'title', dir: 1, timer: 0, searched: false}
 const NSTATE = {queued:'Queued', requesting:'Asking', waiting:'Waiting for OK', queued_there:'In their queue', downloading:'Downloading',
   connecting:'Connecting', checking:'Checking', filing:'Adding to library', paused:'Paused', stopped:'Stopped', done:'Done', error:'Problem', denied:'Refused', expired:'Expired'};
 const NVIA = {lan:'direct · home network', ipv6:'direct · IPv6', internet:'direct · router port', tailscale:'direct · Tailscale', link:'via Cloudflare link'};
-const NCOPY = {original:'Disc image', fixed:'Repaired image', patched:'Patched', files:'Files', movie:'Movie'};
+const NCOPY = {original:'Disc image', fixed:'Repaired image', patched:'Patched', files:'Files', movie:'Movie', music:'Music (FLAC)', book:'Book'};
 const nBadge = st => { const m = {VERIFIED:['b-ok','✓ Verified','Every sector proven'], FILES_VERIFIED:['b-ok','✓ Files verified','Every file proven'], PROTECTED:['b-ok','🔒 Protected','Verified; copy-protected disc'], REPAIRED:['b-warn','🛠 Repaired','Verified after repair'], COMPLETED:['b-info','Ready','']}[st] || ['b-info', esc(st || '–'), ''];
   return `<span class="badge ${m[0]}" title="${m[2]}">${m[1]}</span>`; };
 const fmtSpeed = b => b ? fmtB(b) + '/s' : '–';
@@ -2356,34 +2359,83 @@ async function netSearch() {
   } catch (e) { toast(e.message); return; }
   drawResults();
 }
+// One row per game (or movie, book, music CD) per friend and copy; its discs open below it. "Disc 1, Disc 2, Disc 3"
+// of one game used to be three rows that looked like three games.
+function netGroups() {
+  const by = new Map();
+  NET.res.forEach((r, i) => {
+    const key = `${r.friend}|${r.package}|${r.copy}`;
+    let g = by.get(key);
+    if (!g) by.set(key, g = {key, title: r.title, kind: r.kind, friend: r.friend, friend_name: r.friend_name, online: r.online, ping: r.ping,
+                             copy: r.copy, discs: [], size: 0, status: ''});
+    g.discs.push(Object.assign({ri: i}, r)); g.size += +r.size || 0;
+  });
+  const rank = {VERIFIED: 0, PROTECTED: 1, FILES_VERIFIED: 2, REPAIRED: 3, COMPLETED: 4};
+  for (const g of by.values()) {
+    g.discs.sort((a, b) => (+a.disc || 0) - (+b.disc || 0));
+    g.disc = g.discs.length;
+    g.statuses = [...new Set(g.discs.map(d => d.status))];
+    g.status = g.statuses.slice().sort((a, b) => (rank[b] ?? 9) - (rank[a] ?? 9))[0];   // the weakest proof shows
+    g.todo = g.discs.filter(d => !d.have);
+  }
+  return [...by.values()];
+}
+function nDiscs(n, kind) { return kind === 'book' ? 'Book' : n === 1 ? '1 disc' : `${n} discs`; }
 function drawResults() {
   const k = NET.sort, d = NET.dir;
-  const rows = NET.res.slice().sort((a, b) => (typeof a[k] === 'number' ? a[k] - b[k] : String(a[k] || '').localeCompare(String(b[k] || ''), undefined, {numeric:true})) * d);
-  const nf = new Set(NET.res.map(r => r.friend)).size;
-  $('#n-rescount').textContent = NET.res.length ? `${NET.res.length} result${NET.res.length === 1 ? '' : 's'} from ${nf} friend${nf === 1 ? '' : 's'}` : '';
-  $('#n-resempty').style.display = rows.length ? 'none' : '';
+  const groups = netGroups().sort((a, b) => (typeof a[k] === 'number' ? a[k] - b[k] : String(a[k] || '').localeCompare(String(b[k] || ''), undefined, {numeric:true})) * d);
+  NET.open = NET.open || new Set();
+  const nf = new Set(NET.res.map(r => r.friend)).size, nd = NET.res.length;
+  $('#n-rescount').textContent = nd ? `${groups.length} title${groups.length === 1 ? '' : 's'}` + (nd !== groups.length ? ` (${nd} discs)` : '') + ` from ${nf} friend${nf === 1 ? '' : 's'}` : '';
+  $('#n-resempty').style.display = groups.length ? 'none' : '';
   $('#n-resempty').textContent = NET.v && NET.v.friends.length ? (NET.searched ? 'Nothing matches. Try fewer words.' : 'Type what you are looking for.') : 'Add a friend on the Friends tab, then search here. Double-click a row to download it.';
   document.querySelectorAll('#n-res th[data-sort]').forEach(th => th.textContent = th.textContent.replace(/ [▲▼]$/, '') + (th.dataset.sort === k ? (d > 0 ? ' ▲' : ' ▼') : ''));
-  $('#n-res tbody').innerHTML = rows.map((r, i) => `<tr class="hit" data-ri="${NET.res.indexOf(r)}"><td title="${esc(r.title)}"><span class="ndot ${r.online ? 'on' : ''}"></span>${r.kind === 'movie' ? '🎬 ' : ''}${esc(r.title)}</td>
-    <td>${r.disc}</td><td>${NCOPY[r.copy] || esc(r.copy)}</td><td>${fmtB(r.size)}</td><td>${nBadge(r.status)}</td>
-    <td title="${esc(r.friend_name)}">${esc(r.friend_name)}<div class="nsub">${r.online && r.ping != null ? r.ping + ' ms' : 'offline'}</div></td>
-    <td><div class="nacts">${r.have ? `<span class="badge b-info" title="Already in your Transfers">${esc(NSTATE[r.have] || r.have)}</span>` : nbtn('download', 'Download this disc', `data-ri="${NET.res.indexOf(r)}"`)}</div></td></tr>`).join('');
+  const icon = kind => kind === 'movie' ? '🎬 ' : kind === 'book' ? '📚 ' : '';
+  $('#n-res tbody').innerHTML = groups.map(g => {
+    const many = g.discs.length > 1, open = many && NET.open.has(g.key);
+    const state = g.todo.length ? '' : (NSTATE[g.discs[0].have] || g.discs[0].have);
+    const act = g.todo.length ? nbtn('download', many ? (g.todo.length === g.discs.length ? `Download all ${g.discs.length} discs` : `Download the other ${g.todo.length} disc${g.todo.length === 1 ? '' : 's'}`) : 'Download this', `data-gk="${esc(g.key)}"`)
+                              : `<span class="badge b-info" title="Already in your Transfers">${esc(state)}</span>`;
+    const other = g.statuses.length > 1 ? ` title="${esc(g.statuses.map(x => String(x).replace(/_/g, ' ').toLowerCase()).join(', '))}"` : '';
+    const head = `<tr class="hit ngroup" data-gk="${esc(g.key)}"><td title="${esc(g.title)}">${many ? `<button class="nfold" data-fold aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} the discs">${open ? '▾' : '▸'}</button>` : '<span class="nfold-sp"></span>'}<span class="ndot ${g.online ? 'on' : ''}"></span>${icon(g.kind)}${esc(g.title)}</td>
+    <td>${esc(many ? nDiscs(g.disc) : (g.kind === 'book' ? 'Book' : 'Disc ' + g.discs[0].disc))}</td><td>${NCOPY[g.copy] || esc(g.copy)}</td><td>${fmtB(g.size)}</td><td${other}>${nBadge(g.status)}</td>
+    <td title="${esc(g.friend_name)}">${esc(g.friend_name)}<div class="nsub">${g.online && g.ping != null ? esc(String(g.ping)) + ' ms' : 'offline'}</div></td>
+    <td><div class="nacts">${act}</div></td></tr>`;
+    if (!open) return head;
+    return head + g.discs.map(r => `<tr class="hit nsubrow" data-ri="${r.ri}"><td><span class="nfold-sp"></span><span class="nfold-sp"></span>Disc ${esc(String(r.disc))}</td>
+    <td></td><td></td><td>${fmtB(r.size)}</td><td>${nBadge(r.status)}</td><td></td>
+    <td><div class="nacts">${r.have ? `<span class="badge b-info" title="Already in your Transfers">${esc(NSTATE[r.have] || r.have)}</span>` : nbtn('download', `Download disc ${esc(String(r.disc))}`, `data-ri="${r.ri}"`)}</div></td></tr>`).join('');
+  }).join('');
 }
 async function netDownload(i) {
   const r = NET.res[i]; if (!r) return;
   try { await api('/api/network', {op:'download', friend:r.friend, package:r.package, disc:r.disc, copy:r.copy}); toast(`Queued: ${r.title} disc ${r.disc}`); r.have = 'queued'; drawResults(); loadNet(); }
   catch (e) { toast(e.message); }
 }
+async function netDownloadGroup(key) {
+  const g = netGroups().find(x => x.key === key); if (!g) return;
+  let ok = 0; const fails = [];
+  for (const r of g.todo) {
+    try { await api('/api/network', {op:'download', friend:r.friend, package:r.package, disc:r.disc, copy:r.copy}); NET.res[r.ri].have = 'queued'; ok++; }
+    catch (e) { fails.push(`disc ${r.disc}: ${e.message}`); }
+  }
+  toast(ok ? `Queued: ${g.title}` + (g.discs.length > 1 ? `, ${ok} disc${ok === 1 ? '' : 's'}` : '') + (fails.length ? `. Not queued: ${fails.join('; ')}` : '') : fails.join('; '));
+  drawResults(); loadNet();
+}
 $('#n-go').onclick = netSearch;
 $('#n-q').onkeydown = e => { if (e.key === 'Enter') netSearch(); };
 $('#n-friend').onchange = netSearch; $('#n-ver').onchange = netSearch;
 document.querySelectorAll('#n-res th[data-sort]').forEach(th => th.onclick = () => { NET.dir = NET.sort === th.dataset.sort ? -NET.dir : 1; NET.sort = th.dataset.sort; drawResults(); });
-$('#n-res').ondblclick = e => { const tr = e.target.closest('tr[data-ri]'); if (tr) netDownload(+tr.dataset.ri); };
+$('#n-res').ondblclick = e => { if (e.target.closest('button')) return; const tr = e.target.closest('tr[data-ri], tr[data-gk]'); if (!tr) return;
+  if (tr.dataset.ri != null) return netDownload(+tr.dataset.ri);
+  netDownloadGroup(tr.dataset.gk); };
+$('#n-res').addEventListener('click', e => { const f = e.target.closest('[data-fold]'); if (!f) return; e.stopPropagation();
+  const k = f.closest('tr').dataset.gk; NET.open = NET.open || new Set(); NET.open.has(k) ? NET.open.delete(k) : NET.open.add(k); drawResults(); });
 $('#v-net').addEventListener('click', async e => {
   const b = e.target.closest('[data-nact]'); if (!b) return;
   const act = b.dataset.nact;
   try {
-    if (act === 'download') return netDownload(+b.dataset.ri);
+    if (act === 'download') return b.dataset.gk != null ? netDownloadGroup(b.dataset.gk) : netDownload(+b.dataset.ri);
     if (act === 'browse') { $('#n-friend').value = b.dataset.id; $('#n-q').value = ''; nTab('search'); return netSearch(); }
     if (act === 'refresh') { await api('/api/network', {op:'refresh', id:b.dataset.id}); toast('Checking…'); return; }
     if (act === 'trash') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.title = 'Press again to remove'; toast('Press again to remove this friend'); setTimeout(() => { b.dataset.sure = ''; }, 4000); return; }
