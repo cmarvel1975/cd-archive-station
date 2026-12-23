@@ -90,18 +90,18 @@ What the app does today, and how far each part has been proven. "Real media" mea
 ### Phase 7 — Multi-disc package orchestration
 - [x] Start or resume a package and record expected disc count when known.
 - [ ] Identify each disc and suggest package/disc names from labels and content; allow manual correction.
-- [ ] Preserve and verify each disc before requesting the next.
+- [x] Preserve and verify each disc before requesting the next. (Disc sets: each disc is read and checked, then ejected, before the next is asked for; a wrong disc is refused.)
 - [x] Automatically eject and prompt for the next disc in the same package.
-- [ ] Prevent accidental transition to a new package while the current one is incomplete; allow pause or explicit missing-disc status.
+- [x] Prevent accidental transition to a new package while the current one is incomplete; allow pause or explicit missing-disc status. (Disc sets: Stop to pause and carry on later, "Skip disc N" closes the game without it and the Library and Export list show it as not saved.)
 - [ ] Keep package-level metadata, per-disc reports, and cross-disc relationships together.
 - [ ] Add safe resume/retry using retained archives where possible.
 
 ### Phase 8 — Library, playback, and reporting
 - [x] Search/filter by title, package, disc label, media type, date, and integrity status. (0.16.11: one search box matches all of these; every word must match.)
-- [ ] Visually distinguish preservation masters from access copies and repaired/patched derivatives.
-- [ ] Add playback/launch actions for supported derivatives without modifying masters.
+- [x] Visually distinguish preservation masters from access copies and repaired/patched derivatives. (Library chips per game and disc: original = exactly as read, fixed = repaired from a proven outside source, patched, files; each its own colour with a tooltip. FLAC music and movie MP4s are listed apart from the image.)
+- [x] Add playback/launch actions for supported derivatives without modifying masters. (Play / mount from the Library; DVD titles play from the image; archived copies are never changed by playing.)
 - [x] Provide package-level and disc-level reports of preserved, converted, skipped, damaged, and unavailable content. (0.16.13 Library "Export list": per-game and per-disc report + CSV; 0.16.14 adds each disc's copies (repaired, patched, files taken out, music as FLAC) and a row for every disc of a set that was never saved.)
-- [ ] Make integrity state and validation scope visible in the library.
+- [x] Make integrity state and validation scope visible in the library. (Badges say Verified (whole image matches redump.org) vs Files verified (every file checked, no reference image) vs saved with errors / repaired; Check library health re-hashes every saved file; music check result shown per disc.)
 
 ### Phase 9 — Hardware and real-media validation
 - [ ] Build a drive capability matrix and document supported Windows/drive combinations.
@@ -130,7 +130,7 @@ What the app does today, and how far each part has been proven. "Real media" mea
 - [ ] Second-drive recovery: merge independent reads from multiple drives.
 - [x] Known official patch catalogue per game, with source and checksum.
 - [ ] Drive health panel and speed history.
-- [ ] Library cover/box photos and exportable inventory.
+- [x] Library cover/box photos and exportable inventory. (Cover art per game in artwork/; Library "Export list" since 0.16.13.)
 - [ ] Batch queue improvements after multi-disc package workflow is reliable.
 
 ## Release discipline
