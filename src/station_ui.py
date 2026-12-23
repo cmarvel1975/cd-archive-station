@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.16.16"
+APP_VERSION = "0.16.17"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -1943,6 +1943,7 @@ def movie_op(d):
                                               "codec": movies.CODECS.get(x["meta"].get("codec") or "h264", {}).get("label", ""),
                                               "original": bool(x["original_dir"]), "sizes": x["sizes"]}
                                              for x in p["discs"]]} for p in lib],
+                      "unfinished": movies.unfinished(movies_root()),
                       "drives": DRIVE.state.get("drives", []), "root": movies_root()}
     if op in ("scan", "pick", "pick_folder"):
         src = str(d.get("source", ""))
@@ -1999,6 +2000,38 @@ def movie_op(d):
             except Exception as e:                       # noqa: BLE001  shown to the user
                 MOVIE_STATE.update(stage="error", message=str(e))
         threading.Thread(target=run, daemon=True).start()
+        return True, "started"
+    if op == "retry":
+        if movie_busy():
+            return False, "A movie backup is already running."
+        if JOB.running():
+            return False, "A disc is being read on the Station page. Make the movie when it has finished."
+        pkg = str(d.get("package", ""))
+        try:
+            disc = int(d.get("disc") or 0)
+        except (TypeError, ValueError):
+            disc = 0
+        dd = os.path.join(movies_root(), pkg, f"Disc_{disc:02d}")
+        if not pkg or not disc or not inside_roots(dd) or not os.path.isdir(dd):
+            return False, "not found"
+        quality = d.get("quality") if d.get("quality") in ("best", "high", "good", "small") else None
+        encoder = d.get("encoder") if d.get("encoder") in ("auto", "gpu", "cpu") else None
+        codec = d.get("codec") if d.get("codec") in movies.CODECS else None
+        title = next((u["title"] for u in movies.unfinished(movies_root()) if u["package"] == pkg and u["disc"] == disc), pkg)
+        MOVIE_STATE.update(stage="working", message="Starting…", fraction=0, title=title)
+
+        def again():
+            try:
+                meta = movies.retry(movies_root(), pkg, disc, quality=quality, encoder=encoder, codec=codec,
+                                    log=lambda m: None, status=lambda m, f: MOVIE_STATE.update(message=m, fraction=f),
+                                    app_version=APP_VERSION)
+                n = len(meta["movies"])
+                MOVIE_STATE.update(stage="done", fraction=1, package=meta["package"],
+                                   message=f"{meta['title']} disc {meta['disc']} saved from its original: "
+                                           f"{n} movie{'s' if n != 1 else ''}.")
+            except Exception as e:                       # noqa: BLE001  shown to the user
+                MOVIE_STATE.update(stage="error", message=str(e))
+        threading.Thread(target=again, daemon=True).start()
         return True, "started"
     if op in ("open", "play"):
         pkg = str(d.get("package", ""))

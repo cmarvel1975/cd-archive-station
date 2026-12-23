@@ -4,7 +4,7 @@
 
 **Preserve, verify, and make usable the contents of optical discs—one disc and multi-disc package at a time.**
 
-![version](https://img.shields.io/badge/version-0.16.16-4F8CFF) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-deep%20read%20%2B%20redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E) ![license](https://img.shields.io/badge/license-MIT-F59E0B)
+![version](https://img.shields.io/badge/version-0.16.17-4F8CFF) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-deep%20read%20%2B%20redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E) ![license](https://img.shields.io/badge/license-MIT-F59E0B)
 
 </div>
 

@@ -577,8 +577,19 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
     disc = int(disc or next_disc(movies_root, package))
     base = f"{package}_Disc_{disc:02d}"
     dest = os.path.join(movies_root, package, f"Disc_{disc:02d}")
+    lib = os.path.realpath(movies_root)
+    src_real = os.path.realpath(scan_result["source"])
+    if src_real == lib or src_real.startswith(lib.rstrip(os.sep) + os.sep):
+        raise RuntimeError("That is already in the movie library. To make its movie again, use "
+                           "\"Make the movie again\" on that disc in the list.")
     if os.path.exists(os.path.join(dest, "movie.json")):
         raise RuntimeError(f"{title} disc {disc} is already in the library. Pick another disc number.")
+    waiting = os.path.join(dest, "original")
+    if os.path.isdir(waiting):
+        if not _interrupted(dest):
+            raise RuntimeError(f"{title} disc {disc} has a saved original from a try that did not finish. Use \"Make the movie "
+                               "again\" on it in the list (no disc needed), or pick another disc number.")
+        shutil.rmtree(waiting)                   # a copy cut off half way is no archive: the disc is read again
     items = [i for i in scan_result["items"] if i["id"] in set(item_ids)] or scan_result["items"]
     os.makedirs(dest, exist_ok=True)
     logf = open(os.path.join(dest, base + ".log"), "a", encoding="utf-8")
@@ -624,80 +635,20 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
             copied[f] = target
         L(f"original: {len(files)} file(s), {total} bytes, {bad} unreadable sector(s)")
         original_complete = True
-        # 2. Combine selected title-set segments into one continuous viewing copy.
-        # Optional splitting happens only after the complete MP4 has been encoded.
-        mdir = os.path.join(dest, "movie")
-        os.makedirs(mdir, exist_ok=True)
-        outs = []
-        tmp = []
-        ins = []
-        for it in items:
-            for f in it["files"]:
-                copied_file = copied[f]
-                if copied_file.lower().endswith(".dat"):
-                    converted = copied_file + ".mpg.tmp"
-                    if cdxa_to_mpeg(copied_file, converted):
-                        tmp.append(converted)
-                        copied_file = converted
-                ins.append(copied_file)
-        out = os.path.join(mdir, base + ".mp4")
-        source_duration = probe(ins[0] if len(ins) == 1 else "concat:" + "|".join(ins))
-        L(f"encoding {len(items)} selected title set(s) as one continuous MP4" +
-          (f" ({source_duration // 60} min)" if source_duration else ""))
-        made = pick_codec(codec, encoders(ff))[0]
-        chapters = None
-        if len(items) == 1 and len(items[0].get("chapters") or []) > 1 and source_duration and \
-                abs(source_duration - items[0].get("seconds", 0)) <= max(5, 0.03 * source_duration):
-            chapters = items[0]["chapters"]              # the DVD's chapters, when the title plays as one stretch
-            L(f"{len(chapters)} chapters from the DVD menu go into the MP4")
-        parts = encode(ff, ins, out, quality,
-                       lambda x: status(f"Encoding movie: {int(x * 100)}%", 0.45 + 0.5 * x),
-                       L, source_duration, encoder=encoder, split_mb=split_mb, codec=codec, chapters=chapters)
-        for part in parts:
-            outs.append({"file": os.path.basename(part), "source": ", ".join(i["name"] for i in items),
-                         "seconds": probe(part), "bytes": _size(part)})
-        for temp_file in tmp:
-            os.remove(temp_file)
-        # 3. hash list + movie.json
-        status("Writing the hash list…", 0.97)
-        hl = []
-        for dp, dns, fs in os.walk(dest):
-            dns.sort()
-            for f in sorted(fs):
-                p = os.path.join(dp, f)
-                rel = os.path.relpath(p, dest).replace("\\", "/")
-                if rel.endswith((".log", ".hashes.txt")) or rel == "movie.json":
-                    continue
-                hl.append(f"{sha256(p)}  {rel}")
-        with open(os.path.join(dest, base + ".hashes.txt"), "w", encoding="utf-8", newline="\n") as f:
-            f.write("\n".join(hl) + "\n")
-        meta = {"title": title, "package": package, "disc": disc, "kind": scan_result["kind"],
-                "source": scan_result["source"], "label": scan_result["label"], "movies": outs,
-                "original_kept": True, "unreadable_sectors": bad,
-                "integrity_status": "COMPLETED_WITH_READ_ERRORS" if bad else "COPIED_UNVERIFIED",
-                "recovery_log": "recovery.jsonl", "quality": quality,
-                "encoder": encoder, "codec": made, "split_mb": int(split_mb or 0),
-                "created": datetime.datetime.now().isoformat(timespec="seconds"), "app_version": app_version}
-        with open(os.path.join(dest, "movie.json"), "w", encoding="utf-8") as f:
-            json.dump(meta, f, indent=1)
-        L("done" + (f", {bad} unreadable sector(s) in the original" if bad else ""))
-        status("Done", 1)
+        pending = {"title": title, "package": package, "disc": disc, "kind": scan_result["kind"],
+                   "label": scan_result["label"], "source": scan_result["source"],
+                   "items": [{"name": it["name"], "files": [_rel(copied[f], orig) for f in it["files"]],
+                              **({"chapters": it["chapters"], "seconds": it.get("seconds", 0)} if it.get("chapters") else {})} for it in items],
+                   "unreadable_sectors": bad, "quality": quality, "encoder": encoder, "split_mb": int(split_mb or 0),
+                   "codec": codec, "app_version": app_version}
+        _write_pending(dest, pending)
+        meta = _make_movie(ff, dest, pending, L, status, app_version)
         return meta
     except Exception as e:
         L("FAILED: " + str(e))
         if not os.path.exists(os.path.join(dest, "movie.json")):
             if original_complete:
-                # The exact source copy is the archive of record. Discard only derived/intermediate
-                # encodes so a failed conversion can be retried without rereading the physical disc.
-                shutil.rmtree(os.path.join(dest, "movie"), ignore_errors=True)
-                for dp, _, fs in os.walk(orig):
-                    for name in fs:
-                        if name.endswith(".mpg.tmp"):
-                            try:
-                                os.remove(os.path.join(dp, name))
-                            except OSError:
-                                pass
-                L("Original disc files retained; retry encoding from the saved original copy.")
+                _keep_original(dest, str(e), L)
             else:
                 shutil.rmtree(dest, ignore_errors=True)  # incomplete original copy is not a valid archive
                 try:
@@ -707,6 +658,224 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         raise
     finally:
         logf.close()
+
+
+PENDING = "pending.json"      # a saved original whose movie is not made yet: what the first try chose, and why it failed
+
+
+def _rel(path, root):
+    return os.path.relpath(path, root).replace("\\", "/")
+
+
+def _write_pending(dest, data):
+    tmp = os.path.join(dest, PENDING + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, os.path.join(dest, PENDING))
+
+
+def _read_pending(dest):
+    try:
+        with open(os.path.join(dest, PENDING), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) and d.get("items") else None
+    except (OSError, ValueError):
+        return None
+
+
+def _interrupted(dest):
+    """True when the copy of the disc was cut off (the PC went off): no record of a finished copy and a half
+    written file in the original."""
+    if _read_pending(dest):
+        return False
+    return any(n.endswith(".part") for _, _, fs in os.walk(os.path.join(dest, "original")) for n in fs)
+
+
+def _keep_original(dest, error, L):
+    """After a failed movie: the original copy is the archive of record and stays. Only the half made movie and
+    temporary files go, and the reason is kept for the next try."""
+    shutil.rmtree(os.path.join(dest, "movie"), ignore_errors=True)
+    for dp, _, fs in os.walk(os.path.join(dest, "original")):
+        for name in fs:
+            if name.endswith(".mpg.tmp"):
+                try:
+                    os.remove(os.path.join(dp, name))
+                except OSError:
+                    pass
+    p = _read_pending(dest)
+    if p is not None:
+        p["error"] = error
+        p["failed"] = datetime.datetime.now().isoformat(timespec="seconds")
+        try:
+            _write_pending(dest, p)
+        except OSError:
+            pass
+    L("Original disc files retained: use \"Make the movie again\" to make the movie from them without the disc.")
+
+
+def _guess_pending(dest, package, disc):
+    """A saved original from before 0.16.17, which wrote down nothing: what a new scan of the copy finds. A DVD
+    gets its main feature (what the app ticks first), other discs all their videos."""
+    orig = os.path.join(dest, "original")
+    r = scan(orig)
+    items = r["items"]
+    if r["kind"] == "dvd":
+        items = [next((i for i in items if i.get("main")), None) or max(items, key=lambda i: i["size"])]
+    bad = 0
+    try:
+        with open(os.path.join(dest, "recovery.jsonl"), encoding="utf-8") as f:
+            for line in f:
+                try:
+                    bad += json.loads(line).get("event") == "sector_substituted"
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+    return {"title": package.replace("_", " "), "package": package, "disc": disc, "kind": r["kind"],
+            "label": r["label"], "source": orig, "guessed": True, "unreadable_sectors": bad,
+            "items": [{"name": it["name"], "files": [_rel(f, orig) for f in it["files"]],
+                       **({"chapters": it["chapters"], "seconds": it.get("seconds", 0)} if it.get("chapters") else {})} for it in items]}
+
+
+def _make_movie(ff, dest, p, L, status, app_version):
+    """The MP4, the hash list and movie.json from the original copy in dest/original, as p (pending.json) says."""
+    orig = os.path.join(dest, "original")
+    package, disc, title = p["package"], int(p["disc"]), p["title"]
+    base = f"{package}_Disc_{disc:02d}"
+    quality, encoder = p.get("quality") or "best", p.get("encoder") or "auto"
+    codec, split_mb = p.get("codec") or "av1", int(p.get("split_mb") or 0)
+    items, bad = p["items"], int(p.get("unreadable_sectors") or 0)
+    # Combine the chosen title-set segments into one continuous viewing copy; optional splitting comes after.
+    mdir = os.path.join(dest, "movie")
+    os.makedirs(mdir, exist_ok=True)
+    outs, tmp, ins = [], [], []
+    for it in items:
+        for rel in it["files"]:
+            f = os.path.join(orig, *rel.split("/"))
+            if not os.path.isfile(f):
+                raise RuntimeError(f"The saved original is missing {rel}.")
+            if f.lower().endswith(".dat"):
+                converted = f + ".mpg.tmp"
+                if cdxa_to_mpeg(f, converted):
+                    tmp.append(converted)
+                    f = converted
+            ins.append(f)
+    out = os.path.join(mdir, base + ".mp4")
+    source_duration = probe(ins[0] if len(ins) == 1 else "concat:" + "|".join(ins))
+    L(f"encoding {len(items)} selected title set(s) as one continuous MP4" +
+      (f" ({source_duration // 60} min)" if source_duration else ""))
+    made = pick_codec(codec, encoders(ff))[0]
+    chapters = None
+    if len(items) == 1 and len(items[0].get("chapters") or []) > 1 and source_duration and \
+            abs(source_duration - items[0].get("seconds", 0)) <= max(5, 0.03 * source_duration):
+        chapters = items[0]["chapters"]              # the DVD's chapters, when the title plays as one stretch
+        L(f"{len(chapters)} chapters from the DVD menu go into the MP4")
+    parts = encode(ff, ins, out, quality,
+                   lambda x: status(f"Encoding movie: {int(x * 100)}%", 0.45 + 0.5 * x),
+                   L, source_duration, encoder=encoder, split_mb=split_mb, codec=codec, chapters=chapters)
+    for part in parts:
+        outs.append({"file": os.path.basename(part), "source": ", ".join(i["name"] for i in items),
+                     "seconds": probe(part), "bytes": _size(part)})
+    for temp_file in tmp:
+        os.remove(temp_file)
+    status("Writing the hash list…", 0.97)
+    hl = []
+    for dp, dns, fs in os.walk(dest):
+        dns.sort()
+        for f in sorted(fs):
+            q = os.path.join(dp, f)
+            rel = _rel(q, dest)
+            if rel.endswith((".log", ".hashes.txt")) or rel in ("movie.json", PENDING, PENDING + ".tmp"):
+                continue
+            hl.append(f"{sha256(q)}  {rel}")
+    with open(os.path.join(dest, base + ".hashes.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(hl) + "\n")
+    meta = {"title": title, "package": package, "disc": disc, "kind": p["kind"],
+            "source": p.get("source", ""), "label": p.get("label", ""), "movies": outs,
+            "original_kept": True, "unreadable_sectors": bad,
+            "integrity_status": "COMPLETED_WITH_READ_ERRORS" if bad else "COPIED_UNVERIFIED",
+            "recovery_log": "recovery.jsonl", "quality": quality,
+            "encoder": encoder, "codec": made, "split_mb": split_mb,
+            "created": datetime.datetime.now().isoformat(timespec="seconds"), "app_version": app_version}
+    if p.get("retried"):
+        meta["made_again_from_original"] = True
+    with open(os.path.join(dest, "movie.json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=1)
+    try:
+        os.remove(os.path.join(dest, PENDING))
+    except OSError:
+        pass
+    L("done" + (f", {bad} unreadable sector(s) in the original" if bad else ""))
+    status("Done", 1)
+    return meta
+
+
+def retry(movies_root, package, disc, quality=None, encoder=None, split_mb=None, codec=None,
+          log=print, status=print, app_version=""):
+    """Make the movie again from a saved original whose first movie failed: no disc needed, the original is only
+    read. The first try's choices are kept unless new ones are given. Returns the movie.json dict."""
+    disc = int(disc)
+    dest = os.path.join(movies_root, package, f"Disc_{disc:02d}")
+    if not package or os.path.basename(package) != package or package in (".", ".."):
+        raise RuntimeError("Unknown movie.")
+    if os.path.exists(os.path.join(dest, "movie.json")):
+        raise RuntimeError(f"{package.replace('_', ' ')} disc {disc} is already in the library.")
+    if not os.path.isdir(os.path.join(dest, "original")):
+        raise RuntimeError(f"{package.replace('_', ' ')} disc {disc} has no saved original to make the movie from.")
+    if _interrupted(dest):
+        raise RuntimeError("The copy of this disc did not finish (the PC stopped while it was copied). "
+                           "Put the disc in and read it again with the same disc number.")
+    p = _read_pending(dest) or _guess_pending(dest, package, disc)
+    for k, v in (("quality", quality), ("encoder", encoder), ("codec", codec)):
+        if v:
+            p[k] = v
+    if split_mb is not None:
+        p["split_mb"] = int(split_mb or 0)
+    p["retried"] = True
+    p.pop("error", None)
+    base = f"{package}_Disc_{disc:02d}"
+    logf = open(os.path.join(dest, base + ".log"), "a", encoding="utf-8")
+
+    def L(m):
+        line = time.strftime("%H:%M:%S ") + m
+        logf.write(line + "\n")
+        logf.flush()
+        log(m)
+    L(f"CD Archive Station {app_version}: making the movie again from the saved original of {p['title']} disc {disc}"
+      + (" (the first try's choices were not recorded: the main video was picked again)" if p.get("guessed") else ""))
+    try:
+        _write_pending(dest, p)
+        status("Starting FFmpeg…", 0.45)
+        ff = tools.ffmpeg(log=lambda m: status(m, 0.45))
+        return _make_movie(ff, dest, p, L, status, app_version)
+    except Exception as e:
+        L("FAILED: " + str(e))
+        _keep_original(dest, str(e), L)
+        raise
+    finally:
+        logf.close()
+
+
+def unfinished(movies_root):
+    """Saved originals whose movie was never made: [{package, disc, title, error, size, interrupted, guessed}]."""
+    out = []
+    try:
+        pkgs = sorted(os.listdir(movies_root))
+    except OSError:
+        return out
+    for pk in pkgs:
+        pd = os.path.join(movies_root, pk)
+        for n in sorted(os.listdir(pd)) if os.path.isdir(pd) else []:
+            dd = os.path.join(pd, n)
+            od = os.path.join(dd, "original")
+            if not re.fullmatch(r"Disc_\d+", n) or os.path.exists(os.path.join(dd, "movie.json")) or not os.path.isdir(od):
+                continue
+            p = _read_pending(dd) or {}
+            out.append({"package": pk, "disc": int(n[5:]), "title": p.get("title") or pk.replace("_", " "),
+                        "error": p.get("error", ""), "failed": p.get("failed", ""), "guessed": not p,
+                        "interrupted": _interrupted(dd),
+                        "size": sum(_size(os.path.join(a, f)) for a, _, fs in os.walk(od) for f in fs)})
+    return out
 
 
 def library(movies_root):
