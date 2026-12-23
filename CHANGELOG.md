@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.17.0] - 2026-12-23
+
+### Added
+- **Internet Archive page: find disc images on archive.org and add one to the library.** A new "Internet Archive" page has two lists: Content (Games, Applications, Operating systems, Movies and video, Music and audio) and Operating system (Any, Windows, MS-DOS, Linux, Mac, Other). There is also an optional box for title words. Search shows the items that hold a CD or DVD image (an ISO, or a CUE sheet with its BIN files), most downloaded first, 50 to a page, with year, size, downloads and license. "Discs" lists the images in an item (Ultimate Quake shows its three discs). You can set the title and disc number, then press Download. The disc comes straight from archive.org over HTTPS with a progress bar and a Stop button, and a stopped download carries on where it stopped. Each file must match the SHA-1 that archive.org lists for it. Then the virus check runs (VirusTotal by fingerprint and the PC's virus scanner), and the image goes into the library the same way as "Add a downloaded game": it is compared with redump.org and gets its own hash list, ready for Mount & Play. A file with a virus is deleted. A file that could not be checked (no VirusTotal key and no scanner) stays in downloads, and the next press of Download carries on from there without downloading it again.
+- Left out on purpose: items that archive.org only lends while logged in (they can't be downloaded), titles offering cracks, key generators or warez, torrents, and anything over 10 GB (bigger than any one disc). Search words can only search titles: field names and brackets typed into the box are dropped.
+
+### Tested
+- Tests: the queries for each content type and operating system; search words can't add fields; unknown choices are refused; results are read, and lending-only items and cracks are left out and counted; an item's ISO and CUE+BIN discs are grouped (including multi-track BINs and disc numbers) and a lending-only item is refused; download checks the SHA-1, deletes a wrong file, resumes a cut-off file with HTTP Range, skips a finished file, reports progress, checks free space first, refuses names that would leave the download folder or are torrents, keeps a file's folder inside the item, and stops on Stop keeping the part; the page API files a clean download into the library and removes the download folder, deletes a file with a virus, keeps a file that could not be checked, takes the file list from archive.org rather than the page, and only opens archive.org item pages.
+- Live against archive.org from the Fedora PC: all six content types return results in 1 to 2 seconds (5,203 Windows games); Ultimate Quake (Europe) lists Quake2.cue+bin, Quake3.iso and Winquake.cue+bin; a 14 MB DOS game ISO (Epic Pinball) downloaded in 10 seconds with its SHA-1 matching; half of it cut off and carried on in 4 seconds; a third press downloaded nothing. The page was checked in Chromium: no page errors, no boxes overlapping.
+
 ## [0.16.17] - 2026-12-23
 
 ### Added

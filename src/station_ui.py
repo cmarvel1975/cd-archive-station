@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.16.17"
+APP_VERSION = "0.17.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -1168,7 +1168,7 @@ def state():
                                                "virustotal_key_set": has_secret(c, "virustotal_key"),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
             "update": dict(UPDATE), "update_auto": {k: AUTO_UPDATE.get(k) for k in ("checked", "latest", "newer", "name", "url", "notes")},
-            "tools": dict(TOOLS_STATE), "wine": dict(WINE.state), "import": dict(IMPORT_STATE), "movie": dict(MOVIE_STATE),
+            "tools": dict(TOOLS_STATE), "wine": dict(WINE.state), "import": dict(IMPORT_STATE), "movie": dict(MOVIE_STATE), "ia": dict(IA_STATE),
             "helpers": helpers_banner(c), "game_set": current_set(c),
             "drive": DRIVE.state, "job": {**JOB.info, "running": JOB.running(), "log": list(JOB.log)[-150:]},
             "progress": read_progress(), "map": read_map() if JOB.running() else None, "disk": disk,
@@ -1702,6 +1702,114 @@ def import_op(d):
                                      "IMPORTED": "every data sector checks out; redump.org doesn't list it, so it can't be proven."}[st])
             except Exception as e:                           # noqa: BLE001  shown to the user
                 IMPORT_STATE.update(stage="error", message=str(e), got=0, total=0)
+        threading.Thread(target=run, daemon=True).start()
+        return True, "started"
+    return False, "unknown"
+
+
+# ---------------------------------------------------------------- Internet Archive disc search (iaget.py)
+IA_STATE = {"stage": None, "message": "", "got": 0, "total": 0}
+IA_STOP = threading.Event()
+
+
+def ia_folder(identifier, disc_name):
+    import importer
+    return os.path.join(library_root(), "downloads", "archive.org", identifier,
+                        importer.safe_package(os.path.splitext(os.path.basename(disc_name))[0]) or "disc")
+
+
+def ia_file(identifier, disc, title, number, check=None):
+    """Download one disc of an archive.org item, check it for viruses, and put it in the library like "Add a
+    downloaded game". Returns the message for the page. A file that fails the virus check is deleted; one that
+    could not be checked stays in downloads so a later press (after adding a key or a scanner) carries on."""
+    import cdarchive
+    import iaget
+    import importer
+    import safety
+    folder = ia_folder(identifier, disc["name"])
+    if not inside_roots(folder):
+        raise ValueError("that download would land outside your library")
+    IA_STATE.update(message=f"Downloading {disc['name']} from archive.org", got=0, total=disc.get("size", 0))
+    image = iaget.download(identifier, disc, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b),
+                           cancelled=IA_STOP.is_set)
+    check = check or (lambda path: safety.check(path, get_secret("virustotal_key")))
+    verdicts = []
+    for f in disc["files"]:
+        IA_STATE.update(message=f"Checking {f['name']} for viruses", got=0, total=0)
+        r = check(os.path.join(folder, *f["name"].split("/")))
+        if not r["ok"]:
+            if r["verdict"].startswith("could not be checked"):
+                raise RuntimeError(f"{f['name']} {r['verdict']}. The download is kept in "
+                                   f"{folder}: add a VirusTotal key in Settings or install a virus scanner, "
+                                   "then press Download again (nothing is downloaded twice).")
+            shutil.rmtree(folder, ignore_errors=True)
+            raise RuntimeError(f"Refused: {f['name']}: {r['verdict']}. The download was deleted.")
+        verdicts.append(r["verdict"])
+    IA_STATE.update(message="Adding it to your library", got=0, total=0)
+    r = importer.do_import(image, copy_root("original"), title=title, package=importer.safe_package(title), disc=number,
+                           log=lambda m: IA_STATE.update(message=m, got=0, total=0),
+                           progress=lambda a, b: IA_STATE.update(got=a, total=b))
+    r["notes"] = (f"downloaded from https://archive.org/details/{identifier} ({disc['name']}); "
+                  f"virus check: {verdicts[0] if verdicts else 'none'}; " + r["notes"])
+    row = importer.add_inventory_row(os.path.join(library_root(), "INVENTORY.csv"), cdarchive.FIELDS, r)
+    cdarchive.applog(f"archive.org {identifier}/{disc['name']} -> {r['package']} disc {r['disc']}: {row['verification_status']}")
+    shutil.rmtree(folder, ignore_errors=True)       # the library now holds its own copy of the image
+    try:
+        os.rmdir(os.path.dirname(folder))
+    except OSError:
+        pass
+    return r, row["verification_status"]
+
+
+def ia_op(d):
+    import iaget
+    op = d.get("op")
+    if op == "choices":
+        return True, iaget.choices()
+    if op == "search":
+        return True, iaget.search(str(d.get("content", "")), str(d.get("os", "")), str(d.get("words") or "")[:120],
+                                  page=d.get("page") or 1)
+    if op == "item":
+        it = iaget.item(str(d.get("id", "")))
+        for x in it["discs"]:
+            x["waiting"] = os.path.isdir(ia_folder(it["id"], x["name"]))
+        return True, it
+    if op == "url":
+        u = str(d.get("url") or "")
+        if not u.startswith("https://archive.org/details/"):
+            return False, "Not an archive.org item link."
+        import webbrowser
+        webbrowser.open(u)
+        return True, "Opened in the browser."
+    if op == "cancel":
+        IA_STOP.set()
+        return True, "Stopping…"
+    if op == "download":
+        if IA_STATE.get("stage") == "working":
+            return False, "A download from archive.org is already running."
+        it = iaget.item(str(d.get("id", "")))               # the file list comes from archive.org, never the page
+        disc = next((x for x in it["discs"] if x["name"] == d.get("disc")), None)
+        if not disc:
+            return False, "That disc is not in the item any more."
+        title = re.sub(r"[\x00-\x1f]", "", str(d.get("title") or it["title"])).strip()[:80] or it["title"][:80]
+        try:
+            number = max(1, min(99, int(d.get("number") or disc.get("disc") or 1)))
+        except (TypeError, ValueError):
+            number = 1
+        IA_STOP.clear()
+        IA_STATE.update(stage="working", message="Starting…", got=0, total=disc["size"], title=title, id=it["id"])
+
+        def run():
+            try:
+                r, st = ia_file(it["id"], disc, title, number)
+                IA_STATE.update(stage="done", package=r["package"], status=st, got=0, total=0,
+                                message=f"{r['title']} disc {r['disc']} is in your library as {r['format']}: " +
+                                {"VERIFIED": "bit-identical to the redump.org copy.",
+                                 "ERRORS": "it has problems (see its notes in the Library).",
+                                 "IMPORTED": "every data sector checks out."}[st] +
+                                " Open Mount & Play to mount it and install.")
+            except Exception as e:                       # noqa: BLE001  shown to the user
+                IA_STATE.update(stage="error", message=str(e), got=0, total=0)
         threading.Thread(target=run, daemon=True).start()
         return True, "started"
     return False, "unknown"
@@ -2972,6 +3080,12 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/patches":
             try:
                 ok, msg = patch_op(d)
+            except Exception as e:                    # noqa: BLE001  shown to the user
+                ok, msg = False, str(e)
+            return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
+        if p == "/api/archive":
+            try:
+                ok, msg = ia_op(d)
             except Exception as e:                    # noqa: BLE001  shown to the user
                 ok, msg = False, str(e)
             return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
