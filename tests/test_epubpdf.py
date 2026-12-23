@@ -100,7 +100,7 @@ class EpubTests(unittest.TestCase):
         self.assertIn("--disable-component-update", seen["cmd"])
         self.assertIn("--proxy-server=http://127.0.0.1:9", seen["cmd"])
         self.assertTrue(seen["cmd"][-1].startswith("file:"))
-        self.assertFalse(os.path.exists(pdf + ".part"))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "w4", "out.pdf")))
 
     def test_no_pdf_from_the_browser_is_an_error_and_leaves_nothing(self):
         pdf = os.path.join(self.dir, "cat.pdf")
