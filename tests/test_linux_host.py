@@ -181,6 +181,13 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(cmd[0], "/usr/bin/chromium")
         self.assertIn("--app=http://127.0.0.1:5/?t=x", cmd)
 
+    def test_app_window_draws_without_the_gpu(self):
+        # Owner's Fedora PC (RTX 3060) 12-24: while GPU mining, the window went black or half-drawn, worst when
+        # maximized or resized. The page is light; drawing it in software keeps it stable under any GPU load.
+        cmd = hostos.linux_window_command("u", which={"google-chrome": "/usr/bin/google-chrome"}.get)
+        self.assertIn("--disable-gpu", cmd)
+        self.assertIn("--disable-gpu-compositing", cmd)
+
     def test_snap_browser_profile_stays_in_its_folder(self):
         self.assertIn(os.path.join("snap", "chromium", "common"), hostos.window_profile_dir("/snap/bin/chromium"))
 

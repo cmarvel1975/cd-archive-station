@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.25.5] - 2026-12-24
+
+### Fixed
+- **Linux: the window no longer goes black while the graphics card is busy.** With a GPU miner (or a game) using nearly all of the card's memory, the app window showed large black areas or half-drawn, overlapping parts, worst when maximized or resized. The window now draws without the graphics card; the app's pages are light, so this costs nothing you can see. Only the app's own window is affected, never your normal browser.
+
 ## [0.25.4] - 2026-12-24
 
 ### Fixed
