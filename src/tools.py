@@ -85,7 +85,7 @@ DOSBOX_LINUX = {"version": "0.83.1",
                        "dosbox-staging-linux-x86_64-v0.83.1.tar.xz",
                 "sha256": "3c7c925e28a5c88ae9f9f1a315ad07d91176b135fbe5f6f240eeee148ed176b0"}
 CLOUDFLARED_REPO = "cloudflare/cloudflared"
-FFMPEG_REPO = "BtbN/FFmpeg-Builds"           # official FFmpeg Windows builds linked from ffmpeg.org
+FFMPEG_REPO = "FFmpeg-Builds/FFmpeg-Builds"   # official FFmpeg Windows builds linked from ffmpeg.org (was BtbN/FFmpeg-Builds)
 REDUMPER = {"tag": "b779", "repo": "superg/redumper",          # same build the Windows installer pins
             "linux-x64": "eea43366b83a46c9e7f0734daceaced29446950a96c33f510f4303803dbd2e70",
             "linux-arm64": "c37cd41d68fd354a4c920ccf0c20961401ea0def71a7d434a816e8008dc0fdb9"}

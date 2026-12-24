@@ -27,7 +27,7 @@
      "github": "cloudflare/cloudflared", "tag": "2026.12.2", "latest": true,
      "assets": ["^cloudflared-windows-amd64\\.exe$", "^cloudflared-linux-amd64$", "^cloudflared-linux-arm64$"]},
     {"item": "FFmpeg (Windows build)", "version": "9.1", "license": "GPL-3.0", "source": "https://ffmpeg.org/download.html",
-     "github": "BtbN/FFmpeg-Builds", "tag": "latest", "latest": true,
+     "github": "FFmpeg-Builds/FFmpeg-Builds", "tag": "latest", "latest": true,
      "assets": ["^ffmpeg-n9\\.1-latest-win64-gpl-shared-9\\.1\\.zip$"]},
     {"item": "chdman (from MAME)", "version": "0.289", "license": "GPL-2.0", "source": "https://github.com/mamedev/mame/tree/mame0289",
      "github": "mamedev/mame", "tag": "mame0289", "assets": ["^mame0289b_x64\\.exe$", "^mame0289b_arm64\\.exe$"]},
