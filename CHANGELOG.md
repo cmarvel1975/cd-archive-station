@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.23.3] - 2026-12-24
+
+### Changed
+- **Whole collections download about twice as fast.** archive.org sends one file at a time slowly, so a collection now fetches 4 songs at once, spread over the servers archive.org lists for the item. Tested on RAP US: 7 MB/s instead of 3.5 MB/s. A file that fails is tried again on the next server. The Downloads page says how many files are done ("1,204 of 10,984 files done").
+
 ## [0.23.2] - 2026-12-24
 
 ### Added
