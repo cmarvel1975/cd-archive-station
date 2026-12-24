@@ -107,7 +107,7 @@ class CollectionDownloadTests(unittest.TestCase):
         self.it = item_of(RAP_US)
         self.calls = []
 
-        def fake_download(identifier, col, folder, progress=None, cancelled=None, limit=None, verified=None, on_file=None):
+        def fake_download(identifier, col, folder, progress=None, cancelled=None, limit=None, verified=None, on_file=None, **kw):
             self.calls.append({"limit": limit, "verified": set(verified or ())})
             for f in col["files"]:
                 if verified is not None and f["name"] in verified:
@@ -188,6 +188,32 @@ class CollectionDownloadTests(unittest.TestCase):
         self.assertIn("folder 2 of 3", seen[1][1])
         self.assertEqual([x[2] for x in seen], [0, 1, 2])
         self.assertTrue(all(x[3] == 3 for x in seen))
+
+    def test_when_archive_org_stops_answering_the_queue_tries_again_by_itself(self):
+        import urllib.error
+        self.ui.ia_op({"op": "getall", "id": "rap-us"})
+        later = []
+        err = urllib.error.URLError(TimeoutError(10060, "A connection attempt failed"))
+        with patch.object(iaget, "download", side_effect=err), patch.object(self.ui, "_dl_later", side_effect=lambda s, f: later.append((s, f))):
+            self.ui._dl_run(self.q.next(), check=lambda p: {"ok": True, "verdict": "clean"})
+        job = self.q.list()[0]
+        self.assertEqual(job["state"], "error")
+        self.assertIn("Trying again by itself", job["message"])
+        self.assertNotIn("urlopen", job["message"])
+        self.assertEqual(len(later), 1)
+        later[0][1]()                                                   # the wait is over
+        self.assertEqual(self.q.list()[0]["state"], "waiting")
+        for _ in range(3):                                              # at most three tries by itself
+            n = len(later)
+            with patch.object(iaget, "download", side_effect=err), patch.object(self.ui, "_dl_later", side_effect=lambda s, f: later.append((s, f))):
+                self.ui._dl_run(self.q.next(), check=lambda p: {"ok": True, "verdict": "clean"})
+            if len(later) > n:
+                later[-1][1]()
+        self.assertEqual(len(later), 3)
+        self.assertEqual(self.q.list()[0]["state"], "error")
+        self.assertIn("Try again", self.q.list()[0]["message"])
+        ok, r = self.ui.ia_op({"op": "qretry", "qid": self.q.list()[0]["qid"]})  # by hand: three more by itself
+        self.assertEqual(self.q.list()[0].get("tries"), 0)
 
     def test_a_threat_deletes_the_whole_download(self):
         self.ui.ia_op({"op": "getall", "id": "rap-us"})

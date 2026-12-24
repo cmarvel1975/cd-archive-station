@@ -733,7 +733,7 @@ body:not(.lx) .lx-only{display:none!important}
               <label><input type="checkbox" id="ia-showout"> Show left-out items <span class="muted" id="ia-outcount"></span></label>
               <label><input type="checkbox" id="ia-merge" checked> Put copies of the same title together</label></div>
             <div class="frow" style="grid-template-columns:1fr 1fr 1fr;margin-top:12px">
-              <div><label class="f" for="ia-sort">Order</label><select class="in" id="ia-sort"><option value="downloads">Most downloaded</option><option value="title">A to Z</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></div>
+              <div><label class="f" for="ia-sort">Order</label><select class="in" id="ia-sort"><option value="downloads">Most downloaded</option><option value="title">A to Z</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="biggest">Biggest first</option><option value="smallest">Smallest first</option></select></div>
               <div><label class="f" for="ia-group">Group</label><select class="in" id="ia-group"><option value="">No groups</option><option value="kind">By kind</option><option value="decade">By decade</option></select></div>
               <div><label class="f" for="ia-rows">Per page</label><select class="in" id="ia-rows"><option>25</option><option selected>50</option><option>100</option></select></div></div>
           </div>
@@ -1322,7 +1322,7 @@ function drawQueue(q, m) {
       <div class="acts">${i ? ib('up', j.qid, 'Move up', '<path d="M12 19V5M6 11l6-6 6 6"/>') : ''}${i < wait.length - 1 ? ib('down', j.qid, 'Move down', '<path d="M12 5v14M6 13l6 6 6-6"/>') : ''}
         ${ib('remove', j.qid, 'Take it off the list', '<path d="M6 6l12 12M18 6L6 18"/>')}</div></div>`).join('') : 'Nothing is waiting.';
   const verdict = j => j.state === 'done' ? 'ok' : 'warn';
-  $('#dl-done').innerHTML = done.length ? done.map(j => `<div class="dlrow"><div style="min-width:0"><b>${esc(j.title)}</b> <span class="badge b-${verdict(j)}">${j.state === 'done' ? 'Done' : j.state === 'stopped' ? 'Stopped' : 'Failed'}</span>
+  $('#dl-done').innerHTML = done.length ? done.map(j => `<div class="dlrow"><div style="min-width:0"><b>${esc(j.title)}</b> <span class="badge b-${verdict(j)}">${j.state === 'done' ? 'Done' : j.state === 'stopped' ? 'Stopped' : /Trying again by itself/.test(j.message || '') ? 'Trying again soon' : 'Failed'}</span>
       <div class="muted" style="font-size:13px;margin-top:3px">${esc(j.message)}</div></div>
       <div class="acts">${j.state === 'done' && j.library ? `<button class="btn" data-dlopen="${j.library}" title="Show it in your ${LIBNAME[j.library]}" aria-label="Show ${esc(j.title)} in your ${LIBNAME[j.library]}">Open</button>`
         : `<button class="btn" data-dlact="retry" data-qid="${j.qid}" title="Put it back in the queue; it carries on where it stopped" aria-label="Try ${esc(j.title)} again">${j.state === 'stopped' ? 'Carry on' : 'Try again'}</button>`}

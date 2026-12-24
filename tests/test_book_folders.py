@@ -149,7 +149,7 @@ class QueueFolderTests(unittest.TestCase):
         self.lib = self.temp.name
         self.q = dlqueue.Queue(os.path.join(self.temp.name, "q.json"))
 
-        def fake_download(identifier, disc, folder, progress=None, cancelled=None):
+        def fake_download(identifier, disc, folder, progress=None, cancelled=None, **kw):
             for f in disc["files"]:
                 p = os.path.join(folder, *f["name"].split("/"))
                 os.makedirs(os.path.dirname(p), exist_ok=True)

@@ -19,6 +19,9 @@ import json
 import os
 import re
 import shutil
+import http.client
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -28,8 +31,24 @@ UA = {"User-Agent": "CDArchiveStation (disc search; +https://github.com/cmarvel1
 SEARCH_URL = "https://archive.org/advancedsearch.php"
 ROWS = 50
 PER_PAGE = (25, 50, 100)
-SORTS = {"downloads": "downloads desc", "title": "titleSorter asc", "newest": "year desc", "oldest": "year asc"}
+SORTS = {"downloads": "downloads desc", "title": "titleSorter asc", "newest": "year desc", "oldest": "year asc",
+         "biggest": "item_size desc", "smallest": "item_size asc"}
 BLOCK = 1 << 20
+RETRY_WAITS = (5, 15, 30, 60, 120, 300)   # seconds between tries when archive.org doesn't answer (WinError 10060...)
+
+
+def _sleep(seconds, cancelled=None):
+    for _ in range(int(seconds)):
+        if cancelled and cancelled():
+            return
+        time.sleep(1)
+
+
+def _passing(e):
+    """True for a network hiccup worth another try; False for an answer that won't change (404, 403...)."""
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code in (408, 425, 429, 500, 502, 503, 504)
+    return isinstance(e, (urllib.error.URLError, ConnectionError, TimeoutError, http.client.HTTPException))
 IMAGE_FORMATS = '("ISO Image" OR "Cue Sheet")'
 MAX_DISC = 10 << 30               # a dual-layer DVD is 8.5 GB: anything bigger is not one disc
 
@@ -101,9 +120,16 @@ def _open(req, timeout=60):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
-def _get_json(url):
-    with _open(urllib.request.Request(url, headers=UA), timeout=30) as r:
-        return json.loads(r.read())
+def _get_json(url, waits=(3, 10)):
+    """archive.org's answer as JSON; a connection that drops or times out is tried again (twice) first."""
+    for attempt in range(len(waits) + 1):
+        try:
+            with _open(urllib.request.Request(url, headers=UA), timeout=30) as r:
+                return json.loads(r.read())
+        except Exception as e:                           # noqa: BLE001  sorted by _passing
+            if not _passing(e) or attempt == len(waits):
+                raise
+            _sleep(waits[attempt])
 
 
 def license_name(url):
@@ -419,7 +445,8 @@ def _safe_name(name, depth=4):
     return parts
 
 
-def download(identifier, disc, dest_dir, progress=None, cancelled=None, limit=MAX_DISC, verified=None, on_file=None):
+def download(identifier, disc, dest_dir, progress=None, cancelled=None, limit=MAX_DISC, verified=None, on_file=None,
+             on_retry=None):
     """Download one disc (from item()) into dest_dir. Returns the path of its ISO or CUE. Files already there with
     the right SHA-1 are kept; a .part file carries on where it stopped."""
     _check_id(identifier)
@@ -444,6 +471,8 @@ def download(identifier, disc, dest_dir, progress=None, cancelled=None, limit=MA
         size, want = int(f.get("size") or 0), (f.get("sha1") or "").lower()
         if verified is not None and f["name"] in verified and os.path.isfile(out) and os.path.getsize(out) == size:
             done += size                                # checked on an earlier try: no need to read it again
+            if progress:
+                progress(done, total)
             continue
         if os.path.isfile(out) and os.path.getsize(out) == size and (not want or _sha1(out) == want):
             done += size
@@ -474,29 +503,44 @@ def download(identifier, disc, dest_dir, progress=None, cancelled=None, limit=MA
                     if os.path.isfile(p):
                         os.remove(p)
         part = out + ".part"
-        start = os.path.getsize(part) if os.path.isfile(part) else 0
-        if size and start > size:
-            os.remove(part)
-            start = 0
-        url = f"https://archive.org/download/{urllib.parse.quote(identifier)}/{urllib.parse.quote(f['name'])}"
-        headers = dict(UA, **({"Range": f"bytes={start}-"} if start else {}))
-        with _open(urllib.request.Request(url, headers=headers), timeout=120) as r:
-            if start and getattr(r, "status", 200) != 206:       # the server sent the whole file: start again
-                start = 0
-            with open(part, "ab" if start else "wb") as fo:
-                got = start
-                while True:
-                    if cancelled and cancelled():
-                        raise RuntimeError("Download stopped. Press Download again to carry on where it stopped.")
-                    b = r.read(BLOCK)
-                    if not b:
-                        break
-                    fo.write(b)
-                    got += len(b)
-                    if size and got > size:
-                        raise RuntimeError(f"{f['name']} came in bigger than archive.org says it is.")
-                    if progress:
-                        progress(done + got, total)
+        for attempt in range(len(RETRY_WAITS) + 1):     # a dropped or silent connection: wait, then carry on
+            try:
+                start = os.path.getsize(part) if os.path.isfile(part) else 0
+                if size and start > size:
+                    os.remove(part)
+                    start = 0
+                url = f"https://archive.org/download/{urllib.parse.quote(identifier)}/{urllib.parse.quote(f['name'])}"
+                headers = dict(UA, **({"Range": f"bytes={start}-"} if start else {}))
+                with _open(urllib.request.Request(url, headers=headers), timeout=120) as r:
+                    if start and getattr(r, "status", 200) != 206:       # the server sent the whole file: start again
+                        start = 0
+                    with open(part, "ab" if start else "wb") as fo:
+                        got = start
+                        while True:
+                            if cancelled and cancelled():
+                                raise RuntimeError("Download stopped. Press Download again to carry on where it stopped.")
+                            b = r.read(BLOCK)
+                            if not b:
+                                break
+                            fo.write(b)
+                            got += len(b)
+                            if size and got > size:
+                                raise RuntimeError(f"{f['name']} came in bigger than archive.org says it is.")
+                            if progress:
+                                progress(done + got, total)
+                if not size or os.path.getsize(part) == size:
+                    break
+                raise ConnectionError(f"stopped at {os.path.getsize(part) >> 20} of {size >> 20} MB")
+            except Exception as e:                       # noqa: BLE001  sorted by _passing below
+                if (cancelled and cancelled()) or not _passing(e):
+                    raise
+                if attempt == len(RETRY_WAITS):
+                    raise RuntimeError(f"archive.org did not answer for {f['name']} after {attempt + 1} tries ({e}). "
+                                       "Press Download again to carry on where it stopped.") from e
+                wait = RETRY_WAITS[attempt]
+                if on_retry:
+                    on_retry(f["name"], attempt + 1, wait)
+                _sleep(wait, cancelled)
         if size and os.path.getsize(part) != size:
             raise RuntimeError(f"{f['name']} stopped at {os.path.getsize(part) >> 20} of {size >> 20} MB. "
                                "Press Download again to carry on.")

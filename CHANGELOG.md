@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.23.2] - 2026-12-24
+
+### Added
+- **Sort search results by size.** Internet Archive Search's Order list has "Biggest first" and "Smallest first" (the size of the whole item).
+
+### Fixed
+- **A download no longer fails when archive.org stops answering for a moment.** "WinError 10060" (archive.org not answering in time) used to end the download. Now each file is tried again by itself, up to 7 times over about 9 minutes, and carries on from the byte where it stopped. If archive.org is down for longer, the Downloads page tries the whole download again by itself 3 times, 2 minutes apart. It skips every file already downloaded and checked, and the page says so. Pressing Try again later also carries on where it stopped.
+- archive.org not answering is said in plain words instead of "<urlopen error [WinError 10060] ...>".
+
 ## [0.23.1] - 2026-12-24
 
 ### Changed
