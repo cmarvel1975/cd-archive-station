@@ -9,7 +9,25 @@ says so.
 
 ---
 
-## T-2026-12-24-05 · Accessibility and local server hardening (0.25.3)
+## T-2026-12-24-06 · DVD-ROM game downloads refused (0.25.3)
+
+- **Branch / PR:** `claude/overnight-1` (same PR as T-05)
+- **Roles:** proposer, challenger, tester
+- **Problem (found on the owner's PC):** a queued 4.28 GB DVD game download from the Internet Archive finished,
+  then failed with "The image claims more than a CD can hold; not imported." Every image went through the CD
+  converter, which caps a disc at 500,000 sectors.
+- **Debate:** (a) raise the cap and still convert to raw 2352-byte CD sectors: rejected, a DVD has no CD
+  sectors and the made-up EDC/ECC would pretend to a check that never happened; (b) file a DVD image as the
+  same ISO, byte for byte, with the hash list: chosen. Only a bare .iso/.img of whole 2048-byte sectors,
+  bigger than a CD and no bigger than a dual-layer DVD, with an ISO 9660 or UDF descriptor at sector 16
+  counts as a DVD; anything else keeps the CD path and its checks.
+- **Files:** `src/imageconv.py` (`is_dvd_iso`), `src/importer.py` (`_file_dvd`, `imported_text`, scan),
+  `src/station_ui.py` (honest finish messages), `tests/test_import_dvd.py`.
+- **Tests:** 5 new tests failed before, pass after; import, archive.org and queue tests still pass.
+- **Remaining:** the owner's failed job must be retried after the update (it downloads again); redump.org DVD
+  matching is not done for DVD images.
+
+ Accessibility and local server hardening (0.25.3)
 
 - **Branch / PR:** `claude/overnight-1` → PR (see release notes for 0.25.3)
 - **Roles:** proposer, challenger (security), tester (axe-core, unit tests), reviewer

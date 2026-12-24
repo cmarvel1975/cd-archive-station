@@ -20,6 +20,8 @@ _Last updated: 2026-12-24, version 0.25.3._
 
 - **Disc Reader:** exact images of data and mixed-mode CDs (raw BIN/CUE or ISO), deep reads with C2 and
   EDC/ECC checks, re-reads of damaged sectors, a per-file damage list, redump/AccurateRip/CTDB matching.
+- **Downloaded images:** CUE/BIN, ISO, CCD, MDS, NRG, ECM, CHD and archives; DVD-ROM ISOs up to a dual-layer
+  DVD are filed byte for byte (since 0.25.3).
 - **Repair:** fixes damaged files from proven online or local copies; the original is always kept.
 - **Libraries:** Disc Library (cover cards), Book Library (folders, PDF preview, EPUB to PDF), Audio Library
   (artist/album or whole collections), Movie Library (DVD/VCD/home video access copies; scrambled DVDs are

@@ -1735,7 +1735,7 @@ def import_op(d):
                                     message=f"{r['title']} disc {r['disc']} added as {r['format']}: " +
                                     {"VERIFIED": "bit-identical to the redump.org copy.",
                                      "ERRORS": "it has problems (see the notes in the Library).",
-                                     "IMPORTED": "every data sector checks out; redump.org doesn't list it, so it can't be proven."}[st])
+                                     "IMPORTED": importer.imported_text(r) or "every data sector checks out; redump.org doesn't list it, so it can't be proven."}[st])
             except Exception as e:                           # noqa: BLE001  shown to the user
                 IMPORT_STATE.update(stage="error", message=str(e), got=0, total=0)
         threading.Thread(target=run, daemon=True).start()
@@ -1846,12 +1846,13 @@ def _dl_run(j, check=None):
             r = ia_video(it, f, j["title"], j["number"], check)
             lib, msg = "movies", f"{r['title']} disc {r['disc']} is in your Movie Library. Open Movie Library to play it."
         else:
+            import importer
             r, st = ia_file(it["id"], f, j["title"], j["number"], check)
             lib = "discs"
             msg = (f"{r['title']} disc {r['disc']} is in your Disc Library as {r['format']}: " +
                    {"VERIFIED": "bit-identical to the redump.org copy.",
                     "ERRORS": "it has problems (see its notes in the Disc Library).",
-                    "IMPORTED": "every data sector checks out."}.get(st, st) + " Open Mount & Play to mount it and install.")
+                    "IMPORTED": importer.imported_text(r) or "every data sector checks out."}.get(st, st) + " Open Mount & Play to mount it and install.")
             IA_STATE["status"] = st
         IA_STATE.update(stage="done", package=r["package"], got=0, total=0, library=lib, message=msg)
         dlq().finish(j["qid"], "done", msg, package=r["package"], library=lib)
@@ -3293,7 +3294,7 @@ def network_file(t, folder):
         st = row["verification_status"]
         return {"status": st, "dest": r["dest"], "message": {"VERIFIED": "in your library, bit-identical to redump.org",
                                                              "ERRORS": "in your library, but it has problems (see its notes)",
-                                                             "IMPORTED": "in your library; every data sector checks out"}[st]}
+                                                             "IMPORTED": "in your library; " + (importer.imported_text(r) or "every data sector checks out")}[st]}
     else:
         dest = os.path.join(copy_root(t["copy"]), pkg, f"Disc_{disc:02d}")
     if not inside_roots(dest):

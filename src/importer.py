@@ -78,6 +78,9 @@ def scan(path):
     archive = path.lower().endswith(imageconv.ARCHIVE_EXT)
     if archive:
         files, fmt = [path], f"{os.path.splitext(path)[1][1:].upper()} archive (unpacked when you add it)"
+    elif imageconv.is_dvd_iso(path):
+        files = list(dict.fromkeys([path] + _side_files(folder, stem)))
+        fmt = f"DVD-ROM ISO, {os.path.getsize(path) / 1e9:.1f} GB (kept as it is)"
     else:
         lay = imageconv.open_image(path)
         files, fmt = list(dict.fromkeys(lay.files + _side_files(folder, stem))), lay.describe()
@@ -205,6 +208,8 @@ def do_import(path, original_root, title=None, package=None, disc=None, log=prin
             if not image:
                 raise ValueError(f"There's no disc image inside {os.path.basename(path)}.")
             notes.append(f"unpacked from {os.path.basename(path)}")
+        if imageconv.is_dvd_iso(image):
+            return _file_dvd(image, stage, original_root, pkg, title, disc, s, notes, log, progress)
         lay = imageconv.open_image(image)
         bad_dl = _check_download(os.path.dirname(image), _stem(image), lay.files, log)
         log(f"Converting {lay.format} to the library's own image")
@@ -272,6 +277,50 @@ def do_import(path, original_root, title=None, package=None, disc=None, log=prin
     finally:
         hostos.rmtree(stage, ignore_errors=True)
         hostos.rmtree(unpack, ignore_errors=True)
+
+
+def imported_text(r):
+    """What to tell the owner about an IMPORTED disc that isn't a CD (None for a CD: its sectors were checked)."""
+    if r.get("media") == "dvd":
+        return "kept exactly as downloaded. A DVD image has no per-sector check like a CD, so its checksums are saved as its proof."
+    return None
+
+
+def _file_dvd(image, stage, original_root, pkg, title, disc, s, notes, log, progress):
+    """A DVD-ROM image goes into the library as the same ISO, byte for byte, with our hash list."""
+    dest = os.path.join(original_root, pkg, f"Disc_{disc:02d}")
+    if os.path.isdir(dest) and os.listdir(dest):
+        raise ValueError(f"{pkg} disc {disc} is already in the library.")
+    bad_dl = _check_download(os.path.dirname(image), _stem(image), [image], log)
+    base = f"{pkg}_Disc_{disc:02d}"
+    iso = base + ".iso"
+    total = os.path.getsize(image)
+    log("Copying the DVD image")
+    with open(image, "rb") as fi, open(os.path.join(stage, iso), "xb") as fo:
+        while True:
+            b = fi.read(8 << 20)
+            if not b:
+                break
+            fo.write(b)
+            if progress:
+                progress(fo.tell(), total)
+    import cdarchive
+    log("Writing the hash list")
+    cdarchive.write_hash_manifest(stage, base, [os.path.join(stage, iso)], title)
+    notes = ["imported from a DVD-ROM ISO", f"DVD image ({total / 1e9:.1f} GB), kept as ISO byte for byte"] + notes
+    if bad_dl:
+        notes.append(f"{', '.join(bad_dl)} doesn't match the hash list that came with the download")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if os.path.isdir(dest):
+        os.rmdir(dest)
+    os.replace(stage, dest)
+    st = os.path.join(original_root, pkg, ".package_state.json")
+    if not os.path.exists(st):
+        json.dump({"status": "COMPLETE", "imported": time.strftime("%Y-%m-%d %H:%M:%S")}, open(st, "w"))
+    return {"package": pkg, "title": title, "disc": disc, "dest": dest, "base": base,
+            "files": [iso, base + ".hashes.txt", base + ".dat"], "image": iso, "source": s["source"],
+            "status": "ERRORS" if bad_dl else "IMPORTED", "notes": "; ".join(notes), "format": "ISO", "media": "dvd",
+            "redump": ""}
 
 
 def csv_safe(v):

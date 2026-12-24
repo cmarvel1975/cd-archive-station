@@ -3,6 +3,7 @@
 ## [0.25.3] - 2026-12-24
 
 ### Fixed
+- **DVD game downloads now go into the Disc Library.** A downloaded DVD-ROM game image (bigger than a CD, up to a dual-layer DVD) was refused with "The image claims more than a CD can hold" after the whole download had finished. It is now filed exactly as downloaded, as an ISO with its checksums. A DVD image has no per-sector check like a CD, so the app says so instead of "every data sector checks out".
 - **Easier to read in the light theme.** The gold buttons now have dark text instead of white, which was hard to read. Small green and orange labels (Verified, Repaired) are a shade darker so they are clear on their tinted backgrounds.
 - Screen readers now get a name for every drop-down (Mount & Play, Logs, Downloads at once) and for the action columns in the Friends tables. Cover cards and the Home shelf no longer announce themselves as headings or list items.
 
