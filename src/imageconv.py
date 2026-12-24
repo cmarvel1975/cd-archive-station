@@ -95,6 +95,25 @@ def _in_folder(folder, name):
 
 SECTOR_SIZES = (2048, 2324, 2336, 2352, 2448)    # what a stored CD sector can be (2448 = 2352 + subchannel)
 MAX_SECTORS = 500_000                            # 111 minutes: more than any CD holds
+DVD_MAX_SECTORS = 4_173_824                      # a dual-layer DVD (8.5 GB) in 2048-byte sectors
+
+
+def is_dvd_iso(path):
+    """A plain DVD-ROM image: a bare .iso/.img of whole 2048-byte sectors, bigger than any CD but no bigger
+    than a dual-layer DVD, with an ISO 9660 or UDF volume descriptor where every data disc has one (sector
+    16). DVDs have no per-sector error check like a CD's, so such an image is filed exactly as it is."""
+    low = path.lower()
+    if not low.endswith((".iso", ".img")) or not os.path.isfile(path):
+        return False
+    if _sibling(path, ".cue") or _sibling(path, ".ccd"):
+        return False
+    size = os.path.getsize(path)
+    if size % 2048 or not MAX_SECTORS * 2048 < size <= DVD_MAX_SECTORS * 2048:
+        return False
+    with open(path, "rb") as f:
+        f.seek(16 * 2048)
+        head = f.read(6)
+    return head[1:6] in (b"CD001", b"BEA01")
 
 
 def _validate(lay):

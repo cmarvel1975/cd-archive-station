@@ -126,7 +126,7 @@ class MoreSourcesTests(unittest.TestCase):
     PUBLIC = [(2, 1, 6, "", ("93.184.215.14", 443))]
 
     def test_a_picture_link(self):
-        with tempfile.TemporaryDirectory() as lib, patch.object(artwork, "_get", return_value=JPEG), \
+        with tempfile.TemporaryDirectory() as lib, patch.object(artwork, "_get_public", return_value=JPEG), \
                 patch.object(artwork.socket, "getaddrinfo", return_value=self.PUBLIC):
             a = artwork.choose_link(lib, "games", "Dungeon_Keeper", "https://example.com/dk.jpg")
             self.assertEqual((a["source"], a["file"]), ("link", "cover.jpg"))
@@ -138,8 +138,19 @@ class MoreSourcesTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError, msg=bad):
                     artwork.choose_link(lib, "games", "Dungeon_Keeper", bad)
 
+    def test_a_picture_link_cannot_redirect_into_the_home_network(self):
+        import urllib.request
+        h = artwork._PublicRedirect()
+        req = urllib.request.Request("https://example.com/dk.jpg")
+        with patch.object(artwork.socket, "getaddrinfo", return_value=self.PUBLIC):
+            nxt = h.redirect_request(req, None, 302, "Found", {}, "https://cdn.example.com/dk.jpg")
+            self.assertEqual(nxt.full_url, "https://cdn.example.com/dk.jpg")
+        for bad in ("http://example.com/x.jpg", "https://192.168.1.1/x.jpg", "https://127.0.0.1:8000/x.jpg"):
+            with self.assertRaises(RuntimeError, msg=bad):
+                h.redirect_request(req, None, 302, "Found", {}, bad)
+
     def test_a_link_that_is_not_a_picture_is_refused(self):
-        with tempfile.TemporaryDirectory() as lib, patch.object(artwork, "_get", return_value=b"<html>"), \
+        with tempfile.TemporaryDirectory() as lib, patch.object(artwork, "_get_public", return_value=b"<html>"), \
                 patch.object(artwork.socket, "getaddrinfo", return_value=self.PUBLIC):
             with self.assertRaisesRegex(RuntimeError, "isn't a JPG"):
                 artwork.choose_link(lib, "games", "Dungeon_Keeper", "https://example.com/page")

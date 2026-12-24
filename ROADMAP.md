@@ -58,7 +58,7 @@ What the app does today, and how far each part has been proven. "Real media" mea
 - [ ] Detect CD-ROM, DVD-ROM, DVD-Video, Audio CD, mixed-mode, VCD, SVCD, multisession, hybrid, and unknown media.
 - [ ] Inspect track/session layout, sector sizes, filesystems, volume labels, boot indicators, and recognizable content.
 - [ ] Record identification confidence and drive limitations.
-- [ ] Route media to a format-appropriate workflow; never force unknown media into a game/movie path.
+- [ ] Route media to a format-appropriate workflow; never force unknown media into a game/movie path. (Partly: since 0.21.3 the Disc Reader refuses a movie DVD and points to the Movie Library.)
 - [ ] Offer editable naming and confirmation when identity is uncertain.
 
 ### Phase 4 — Preservation adapters
@@ -66,14 +66,14 @@ What the app does today, and how far each part has been proven. "Real media" mea
 - [ ] Preserve data discs as the best available ISO/BIN-CUE or exact file-level copy, including boot and filesystem information where accessible.
 - [ ] Preserve audio discs with track-aware imaging, order, boundaries, and gaps where supported.
 - [ ] Preserve mixed-mode discs with both audio and data tracks represented.
-- [ ] Preserve DVD-Video structures (VIDEO_TS, IFO, BUP, VOB) and original menus/navigation where readable.
+- [x] Preserve DVD-Video structures (VIDEO_TS, IFO, BUP, VOB) and original menus/navigation where readable. (Movie Library keeps the disc's files exactly as read in `Disc_NN/original/`, menus included; `movies.py`. CSS-scrambled sectors are reported, never decrypted.)
 - [ ] Preserve VCD/SVCD and unknown media without assuming an ISO or DVD file layout is sufficient.
 - [ ] Record every limitation imposed by the drive, disc condition, or chosen image format.
 
 ### Phase 5 — DVD/video access-copy quality
 - [x] Parse IFO metadata for title sets, program chains, chapters, durations, and stream relationships.
 - [x] Replace largest-VOB-only main-feature selection with evidence-based title selection and a clear user override.
-- [ ] Preview runtime, resolution, frame rate, video/audio codecs, languages, and subtitles.
+- [ ] Preview runtime, resolution, frame rate, video/audio codecs, languages, and subtitles. (Partly: `dvdifo.py` reads each title's runtime, chapters, audio and subtitle streams from the IFO files; resolution/frame rate/codec preview not yet.)
 - [ ] Offer explicit audio and subtitle stream selection; preserve all selected streams in the derivative.
 - [ ] Validate multi-segment VOB continuity, audio sync, chapter mapping, and output playback.
 - [ ] Preserve original menus and navigation in the master; explain that MP4/MKV derivatives do not recreate DVD menus.
@@ -82,9 +82,9 @@ What the app does today, and how far each part has been proven. "Real media" mea
 
 ### Phase 6 — Audio CD and mixed-mode
 - [x] Capture track-aware disc images such as BIN/CUE where supported.
-- [ ] Preserve track order, pregaps/gaps, offsets, and layout metadata to the extent the drive exposes them.
+- [x] Preserve track order, pregaps/gaps, offsets, and layout metadata to the extent the drive exposes them. (Pre-gaps from the Q sub-channel in `subq.py`, read offset from AccurateRip/CTDB in `audioverify.py`, track layout in the CUE.)
 - [x] Extract lossless FLAC/WAV access tracks.
-- [ ] Record metadata source/confidence and audio verification results where available.
+- [x] Record metadata source/confidence and audio verification results where available. (AccurateRip and CTDB results per track with their source; MusicBrainz lookups; `audioverify.py`, `musicbrainz.py`.)
 - [ ] Test audio discs and mixed-mode discs on representative drives, including read-error cases.
 
 ### Phase 7 — Multi-disc package orchestration
@@ -127,7 +127,7 @@ What the app does today, and how far each part has been proven. "Real media" mea
 ## Existing deep-read / repair backlog
 
 - [ ] Sub-channel (Q) capture into .sub where supported and lawful.
-- [ ] Second-drive recovery: merge independent reads from multiple drives.
+- [ ] Second-drive recovery: merge independent reads from multiple drives. (Partly: file-level salvage re-reads only the missing ranges, also on another drive, `salvage.py`; sector-level merge of two images not yet.)
 - [x] Known official patch catalogue per game, with source and checksum.
 - [x] Drive health panel and speed history. (Drive report card in Settings: redump tier, C2, offset, USB power; 0.16.15 adds the read speed history from every saved deep read.)
 - [x] Library cover/box photos and exportable inventory. (Cover art per game in artwork/; Library "Export list" since 0.16.13.)

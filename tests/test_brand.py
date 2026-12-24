@@ -132,5 +132,24 @@ class HealthBarTests(unittest.TestCase):
             self.assertIn("iconbtn", b.group(1), i)
 
 
+class AccessibilityTests(unittest.TestCase):
+    """axe-core found these on 2026-12-24; keep them fixed."""
+
+    def test_light_primary_buttons_use_dark_ink(self):
+        self.assertNotRegex(CSS, r"data-theme=light\]\s*\.btn\.primary\s*\{[^}]*color:\s*#fff")
+
+    def test_every_picker_has_a_name(self):
+        for sel in re.findall(r"<select[^>]*>", HTML):
+            sid = re.search(r'id="([^"]+)"', sel)
+            named = "aria-label=" in sel or (sid and re.search(r'<label[^>]*for="%s"' % re.escape(sid.group(1)), HTML))
+            self.assertTrue(named, sel)
+
+    def test_no_empty_table_headers(self):
+        self.assertNotIn("<th></th>", HTML)
+
+    def test_cover_titles_are_not_headings_inside_buttons(self):
+        self.assertNotIn('<div class="pbody"><h3>', HTML)
+
+
 if __name__ == "__main__":
     unittest.main()

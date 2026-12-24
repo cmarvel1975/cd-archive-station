@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.25.3] - 2026-12-24
+
+### Fixed
+- **DVD game downloads now go into the Disc Library.** A downloaded DVD-ROM game image (bigger than a CD, up to a dual-layer DVD) was refused with "The image claims more than a CD can hold" after the whole download had finished. It is now filed exactly as downloaded, as an ISO with its checksums. A DVD image has no per-sector check like a CD, so the app says so instead of "every data sector checks out".
+- **Easier to read in the light theme.** The gold buttons now have dark text instead of white, which was hard to read. Small green and orange labels (Verified, Repaired) are a shade darker so they are clear on their tinted backgrounds.
+- Screen readers now get a name for every drop-down (Mount & Play, Logs, Downloads at once) and for the action columns in the Friends tables. Cover cards and the Home shelf no longer announce themselves as headings or list items.
+
+### Security
+- The app's own page tells the browser never to show it inside another site and never to pass its address on. The address holds the app's private key, so this keeps it to the app.
+- The Logs view only opens logs inside the library, and the app refuses malformed requests cleanly.
+- A picture link you paste for a cover can no longer be redirected by the site to a computer on your home network.
+
+### Docs
+- New project status page (docs/STATUS.md) and a permanent log of how each change was decided and tested (docs/EXECUTION_LOG.md). The roadmap now ticks items the app already does.
+
 ## [0.25.2] - 2026-12-24
 
 ### Changed

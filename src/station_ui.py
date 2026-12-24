@@ -22,7 +22,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.25.2"
+APP_VERSION = "0.25.3"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -1735,7 +1735,7 @@ def import_op(d):
                                     message=f"{r['title']} disc {r['disc']} added as {r['format']}: " +
                                     {"VERIFIED": "bit-identical to the redump.org copy.",
                                      "ERRORS": "it has problems (see the notes in the Library).",
-                                     "IMPORTED": "every data sector checks out; redump.org doesn't list it, so it can't be proven."}[st])
+                                     "IMPORTED": importer.imported_text(r) or "every data sector checks out; redump.org doesn't list it, so it can't be proven."}[st])
             except Exception as e:                           # noqa: BLE001  shown to the user
                 IMPORT_STATE.update(stage="error", message=str(e), got=0, total=0)
         threading.Thread(target=run, daemon=True).start()
@@ -1846,12 +1846,13 @@ def _dl_run(j, check=None):
             r = ia_video(it, f, j["title"], j["number"], check)
             lib, msg = "movies", f"{r['title']} disc {r['disc']} is in your Movie Library. Open Movie Library to play it."
         else:
+            import importer
             r, st = ia_file(it["id"], f, j["title"], j["number"], check)
             lib = "discs"
             msg = (f"{r['title']} disc {r['disc']} is in your Disc Library as {r['format']}: " +
                    {"VERIFIED": "bit-identical to the redump.org copy.",
                     "ERRORS": "it has problems (see its notes in the Disc Library).",
-                    "IMPORTED": "every data sector checks out."}.get(st, st) + " Open Mount & Play to mount it and install.")
+                    "IMPORTED": importer.imported_text(r) or "every data sector checks out."}.get(st, st) + " Open Mount & Play to mount it and install.")
             IA_STATE["status"] = st
         IA_STATE.update(stage="done", package=r["package"], got=0, total=0, library=lib, message=msg)
         dlq().finish(j["qid"], "done", msg, package=r["package"], library=lib)
@@ -3293,7 +3294,7 @@ def network_file(t, folder):
         st = row["verification_status"]
         return {"status": st, "dest": r["dest"], "message": {"VERIFIED": "in your library, bit-identical to redump.org",
                                                              "ERRORS": "in your library, but it has problems (see its notes)",
-                                                             "IMPORTED": "in your library; every data sector checks out"}[st]}
+                                                             "IMPORTED": "in your library; " + (importer.imported_text(r) or "every data sector checks out")}[st]}
     else:
         dest = os.path.join(copy_root(t["copy"]), pkg, f"Disc_{disc:02d}")
     if not inside_roots(dest):
@@ -3836,12 +3837,17 @@ class H(BaseHTTPRequestHandler):
         host = self.headers.get("Host", "")
         return host in (f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}")
 
-    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+    def _send(self, code, body, ctype="application/json; charset=utf-8", page=False):
         b = body if isinstance(body, bytes) else json.dumps(body, default=str).encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(b)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if page:                                    # the page address holds the token: never let another site frame
+            self.send_header("X-Frame-Options", "DENY")          # it or see the address in a Referer header
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+            self.send_header("Referrer-Policy", "same-origin")
         self.end_headers()
         self.wfile.write(b)
 
@@ -3892,9 +3898,10 @@ class H(BaseHTTPRequestHandler):
         if not self._ok_origin():
             return self._send(403, {"error": "forbidden"})
         if u.path in ("/", "/index.html"):
-            if q.get("t", [""])[0] != TOKEN:
+            if not secrets.compare_digest(q.get("t", [""])[0], TOKEN):
                 return self._send(403, b"Open CD Archive Station from its shortcut.", "text/plain")
-            return self._send(200, open(UI, "rb").read(), "text/html; charset=utf-8")
+            with open(UI, "rb") as f:
+                return self._send(200, f.read(), "text/html; charset=utf-8", page=True)
         if u.path == "/api/art" and secrets.compare_digest(q.get("t", [""])[0], TOKEN):
             import artwork
             f = artwork.find(library_root(), q.get("kind", [""])[0], q.get("package", [""])[0])
@@ -3944,6 +3951,9 @@ class H(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "bad disc"})
             return self._send(200, play_info(pkg, disc))
         if u.path == "/api/logs":
+            pkg = q.get("package", [""])[0]
+            if pkg and (any(ch in pkg for ch in "\\/:") or pkg.startswith(".")):
+                return self._send(400, {"error": "bad package"})
             return self._send(200, logs_view(q.get("package", [None])[0], q.get("disc", [None])[0]))
         if u.path == "/api/ia/search":
             import repair
@@ -3984,7 +3994,12 @@ class H(BaseHTTPRequestHandler):
         if not self._auth():
             return self._send(403, {"error": "forbidden"})
         LAST_PING[0] = time.time()
-        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if n < 0:
+            return self._send(400, {"error": "bad request"})
         try:
             limit = (36 << 20) if self.path == "/api/art" else 65536     # a pasted cover picture (up to 25 MB) as base64
             d = json.loads(self.rfile.read(min(n, limit)) or b"{}")

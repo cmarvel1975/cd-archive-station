@@ -234,6 +234,26 @@ def _public_host(host):
     return all(a.is_global for a in addrs)
 
 
+class _PublicRedirect(urllib.request.HTTPRedirectHandler):
+    """A pasted link may redirect, but only to another https picture on the internet (a site must not be able
+    to bounce the request to the router or this PC)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        u = urllib.parse.urlparse(newurl)
+        if u.scheme != "https" or not _public_host(u.hostname):
+            raise RuntimeError("That link sends the download somewhere that isn't a picture on the internet.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _get_public(url, limit=MAX_BYTES, timeout=30):
+    opener = urllib.request.build_opener(_PublicRedirect)
+    with opener.open(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
+        data = r.read(limit + 1)
+    if len(data) > limit:
+        raise RuntimeError("picture too large")
+    return data
+
+
 def choose_link(library, kind, pkg, url):
     """Save a picture from a link the owner pasted (https, on the internet, a JPG, PNG or WebP picture)."""
     url = str(url or "").strip()
@@ -241,7 +261,7 @@ def choose_link(library, kind, pkg, url):
     if u.scheme != "https" or not _public_host(u.hostname):
         raise RuntimeError("Paste an https:// link to a picture on the internet.")
     try:
-        data = _get(url)
+        data = _get_public(url)
     except RuntimeError:
         raise
     except Exception as e:                              # noqa: BLE001  shown to the owner
