@@ -26,7 +26,10 @@ sudo install -d -o software-portal -g software-portal -m 700 /var/lib/software-p
 sudo install -d -m 755 /opt/software-portal /opt/software-portal/static
 sudo install -m 644 server.py /opt/software-portal/ && sudo install -m 644 static/* /opt/software-portal/static/
 sudo install -d -m 750 -g software-portal /etc/software-portal
-python3 -c "import secrets;print(secrets.token_urlsafe(32))" | sudo tee /etc/software-portal/upload-token >/dev/null
+# the upload token is made on the build runner; only its hash comes here (never the token itself):
+#   runner: umask 077; python3 -c "import secrets;print(secrets.token_urlsafe(32))" > ~/.config/software-portal-upload-token
+#           printf 'sha256:%s\n' "$(tr -d '\n' < ~/.config/software-portal-upload-token | sha256sum | cut -d' ' -f1)"
+echo "sha256:<hash printed on the runner>" | sudo tee /etc/software-portal/upload-token >/dev/null
 sudo chgrp software-portal /etc/software-portal/upload-token && sudo chmod 640 /etc/software-portal/upload-token
 sudo install -m 644 deploy/software-portal.service /etc/systemd/system/ && sudo systemctl enable --now software-portal
 # first admin: prints a one-time invite link (72 hours)

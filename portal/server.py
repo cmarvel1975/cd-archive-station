@@ -737,7 +737,7 @@ class Portal(BaseHTTPRequestHandler):
                 S.run("update activations set revoked=? where id=?", now(), a["id"])
             return self.js(200, {"ok": True})
         if path in ("/api/v1/publish", "/api/v1/release", "/api/v1/publish-check"):
-            if not self.upload_token or not hmac.compare_digest(self.bearer().encode(), self.upload_token.encode()):
+            if not upload_ok(self.upload_token, self.bearer()):
                 return self.js(401, {"ok": False, "message": "bad upload token"})
             q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).items()}
             if path == "/api/v1/publish-check":
@@ -757,6 +757,16 @@ class Portal(BaseHTTPRequestHandler):
             except (ValueError, OSError) as e:
                 return self.js(400, {"ok": False, "message": str(e)})
         return self.js(404, {"ok": False, "message": "not found"})
+
+
+def upload_ok(stored, given):
+    """The release runner's upload token. The file may hold the token itself or only its hash ("sha256:<hex>"),
+    so the token can be made on the runner and never copied anywhere."""
+    if not stored or not given:
+        return False
+    if stored.startswith("sha256:"):
+        return hmac.compare_digest(h(given), stored[7:].strip().lower())
+    return hmac.compare_digest(given.encode(), stored.encode())
 
 
 def login_form(error=None):

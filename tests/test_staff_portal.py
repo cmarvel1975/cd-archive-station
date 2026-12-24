@@ -182,6 +182,13 @@ class PortalTests(unittest.TestCase):
                         {"Authorization": "Bearer " + "u" * 40, "X-Sha256": hashlib.sha256(p).hexdigest()})
         self.assertEqual(r.status, 400)
 
+    def test_upload_token_can_be_stored_as_a_hash(self):
+        self.assertTrue(portal.upload_ok("sha256:" + hashlib.sha256(b"secret-token").hexdigest(), "secret-token"))
+        self.assertFalse(portal.upload_ok("sha256:" + hashlib.sha256(b"secret-token").hexdigest(), "other"))
+        self.assertFalse(portal.upload_ok("sha256:" + hashlib.sha256(b"x").hexdigest(), ""))
+        self.assertTrue(portal.upload_ok("plain", "plain"))
+        self.assertFalse(portal.upload_ok(None, "plain"))
+
     def test_only_the_newest_three_versions_are_kept(self):
         for v in ("1.0.0", "1.0.1", "1.0.2", "1.0.3"):
             self.publish(v, v.encode() * 10)
