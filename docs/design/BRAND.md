@@ -65,8 +65,8 @@ badge is never mistaken for decoration.
 | Raised (inputs, buttons) | `#1D222B` | `#F6F4EF` |
 | Hairline / strong line | `#262C36` / `#343B47` | `#E4DFD5` / `#D3CCBF` |
 | Text / secondary / muted | `#EDEFF3` / `#BAC1CC` / `#8F97A5` | `#1A1D23` / `#3D434E` / `#5F6672` |
-| OK (verified) | `#4CC38A` | `#13804F` |
-| Warning (repaired, has errors) | `#F29A4A` | `#B4530F` |
+| OK (verified) | `#4CC38A` | `#0F7146` |
+| Warning (repaired, has errors) | `#F29A4A` | `#A54A0B` |
 | Bad (failed) | `#EF5E6E` | `#C62F42` |
 | Info (added, in progress) | `#6CA8F0` | `#2862B8` |
 | Copy protection | `#A78BFA` | `#6D4FD8` |

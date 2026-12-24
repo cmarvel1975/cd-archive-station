@@ -40,7 +40,7 @@
   --line:#e4dfd5; --line2:#d3ccbf;
   --text:#1a1d23; --text2:#3d434e; --muted:#5f6672;
   --brand:#e3a63a; --brand-strong:#9a6400; --brand-ink:#1b1405; --brand-soft:rgba(227,166,58,.16); --brand-line:rgba(154,100,0,.38);
-  --ok:#13804f; --warn:#b4530f; --bad:#c62f42; --info:#2862b8; --prot:#6d4fd8;
+  --ok:#0f7146; --warn:#a54a0b; --bad:#c62f42; --info:#2862b8; --prot:#6d4fd8;
   --ok-bg:#e3f4ea; --warn-bg:#fcecdc; --bad-bg:#fbe5e8; --info-bg:#e5eefa;
   --todo:rgba(30,25,10,.08); --panel2:rgba(30,25,10,.035);
   --accent:var(--brand-strong); --accent2:var(--brand-strong); --accent3:var(--brand-strong); --ring:0 0 0 3px rgba(227,166,58,.35);
@@ -283,7 +283,6 @@ select.in option{background:var(--panel-solid)}
 .btn.primary{background:var(--brand);border:1px solid var(--brand);color:var(--brand-ink);font-weight:650}
 .btn.primary:hover{background:var(--brand-strong);border-color:var(--brand-strong)}
 :root[data-theme=light] .btn.primary:hover{background:#d4952a;border-color:#d4952a}
-:root[data-theme=light] .btn.primary{color:#fff}
 .btn.soft{background:var(--brand-soft);border-color:var(--brand-line);color:var(--accent)}
 .btn.soft:hover{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
 .btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line2))}
@@ -342,7 +341,7 @@ details.how ul{margin-top:12px}
 .poster .pcover .noart svg{width:56%;max-width:96px;opacity:.9}
 .poster .pstate{position:absolute;left:8px;bottom:8px;max-width:calc(100% - 16px);box-shadow:0 1px 3px rgba(0,0,0,.4);background:var(--surface);border:1px solid var(--line2)}
 .poster .pbody{padding:10px 12px 12px;min-width:0}
-.poster h3{font:650 14.5px/1.3 var(--disp);margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.6em}
+.poster .ptitle{font:650 14.5px/1.3 var(--disp);margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.6em}
 .poster .meta{color:var(--muted);font-size:12.5px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .poster .copies{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}
 .poster .copies .cp{padding:1px 6px;font-size:10.5px}
@@ -372,6 +371,7 @@ td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 .emptystate svg{width:44px;height:44px;color:var(--accent);margin-bottom:4px}
 .emptystate b{font:650 18px/1.3 var(--disp);color:var(--text)}
 .dico{width:15px;height:15px;vertical-align:-2px;margin-right:2px}
+.vh{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .emptystate p{margin:0 0 8px;max-width:46ch;line-height:1.55}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(30px);opacity:0;transition:.25s;
   background:var(--panel-solid);border:1px solid var(--line2);border-radius:12px;padding:12px 18px;box-shadow:var(--shadow);z-index:40;font-weight:600}
@@ -543,7 +543,7 @@ body:not(.lx) .lx-only{display:none!important}
 .ntabs{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:14px;background:var(--panel2)}
 .ntab{border:0;background:none;color:var(--text2);font-weight:650;font-size:14px;padding:8px 16px;border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
 .ntab.on{background:var(--panel-solid);color:var(--text);box-shadow:0 1px 0 var(--line2)}
-.ntab .cnt{min-width:22px;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent);font-size:12px;text-align:center}
+.ntab .cnt{min-width:22px;padding:1px 7px;border-radius:999px;background:var(--brand-soft);color:var(--text);font-size:12px;text-align:center}
 .npane{display:none}.npane.on{display:block}
 .nbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
 .ntbl{table-layout:fixed;width:100%;font-size:13.5px}
@@ -624,7 +624,7 @@ body:not(.lx) .lx-only{display:none!important}
         <button class="hm-stat card glass" data-go="dl"><div class="n" id="hm-dl">–</div><div class="l">Downloads to go</div><div class="s" id="hm-dl-s">Downloads</div></button>
       </div>
       <div class="card glass hm-shelf" id="hm-shelfcard" style="display:none"><h2>On your shelf <span class="sub"><button class="linkbtn" data-go="library" title="Open the Disc Library" aria-label="Open the Disc Library">All games</button></span></h2>
-        <div class="shelf" id="hm-shelf" role="list"></div></div>
+        <div class="shelf" id="hm-shelf" role="group" aria-label="Newest games"></div></div>
       <div class="grid">
         <div class="stack"><div class="card glass"><h2>Running now</h2><div id="hm-run" class="muted">Nothing running. Everything is saved.</div></div></div>
         <div class="stack"><div class="card glass"><h2>Recently added</h2><div id="hm-recent" class="muted">Nothing yet.</div></div></div>
@@ -745,7 +745,7 @@ body:not(.lx) .lx-only{display:none!important}
     <!-- MOUNT & PLAY -->
     <section class="view" id="v-play">
       <div class="top"><div><h1>Mount &amp; Play</h1><p data-lx="Mount an archived disc, install the game in DOSBox or Wine, and test it.">Mount an archived disc, install the game in DOSBox or Windows, and test it.</p></div>
-        <select class="in" id="p-pick" style="width:360px"></select></div>
+        <select class="in" id="p-pick" style="width:360px" aria-label="Disc to mount and play" title="Disc to mount and play"></select></div>
       <div class="grid">
         <div class="stack">
           <div class="card glass"><h2>Disc image <span class="sub" id="p-sub"></span></h2>
@@ -985,13 +985,13 @@ body:not(.lx) .lx-only{display:none!important}
           <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:13.5px;white-space:nowrap"><input type="checkbox" id="n-ver"> Verified only</label>
           <button class="btn primary" id="n-go">Search</button></div>
         <div class="nwrap"><table class="ntbl" id="n-res"><colgroup><col style="width:36%"><col style="width:8%"><col style="width:11%"><col style="width:11%"><col style="width:16%"><col style="width:18%"><col style="width:118px"></colgroup>
-          <thead><tr><th data-sort="title">Title</th><th data-sort="disc">Disc</th><th data-sort="copy">Copy</th><th data-sort="size">Size</th><th data-sort="status">Status</th><th data-sort="friend_name">Friend</th><th></th></tr></thead><tbody></tbody></table>
+          <thead><tr><th data-sort="title">Title</th><th data-sort="disc">Disc</th><th data-sort="copy">Copy</th><th data-sort="size">Size</th><th data-sort="status">Status</th><th data-sort="friend_name">Friend</th><th><span class="vh">Actions</span></th></tr></thead><tbody></tbody></table>
           <div class="nempty" id="n-resempty">Add a friend on the Friends tab, then search here. Double-click a row to download it.</div></div>
         <div class="nfoot"><span id="n-rescount"></span><span>Double-click a result, or press its download button.</span></div></div></div>
       <div class="npane" id="n-friends"><div class="grid">
         <div class="stack"><div class="card glass"><h2>Friends</h2>
           <div class="nwrap" style="max-height:none;min-height:0"><table class="ntbl" id="n-fr"><colgroup><col style="width:34%"><col style="width:15%"><col style="width:17%"><col style="width:15%"><col style="width:19%"><col style="width:164px"></colgroup>
-            <thead><tr><th>Name</th><th>Games</th><th>Size</th><th>Ping</th><th>Seen</th><th></th></tr></thead><tbody></tbody></table>
+            <thead><tr><th>Name</th><th>Games</th><th>Size</th><th>Ping</th><th>Seen</th><th><span class="vh">Actions</span></th></tr></thead><tbody></tbody></table>
             <div class="nempty" id="n-frempty">No friends yet. Ask a friend for their share link and an invite code, then add them here.</div></div></div>
           <div class="card glass"><h2>Let friends download from you</h2>
             <div id="n-shst" class="muted" style="font-size:14px"></div>
@@ -1015,9 +1015,9 @@ body:not(.lx) .lx-only{display:none!important}
       <div class="npane" id="n-transfers">
         <div class="card glass" style="margin-bottom:18px"><h2>Downloads <span class="sub" id="n-dlsum"></span></h2>
           <div class="nwrap" style="max-height:none;min-height:0"><table class="ntbl" id="n-dl"><colgroup><col style="width:30%"><col style="width:13%"><col style="width:31%"><col style="width:13%"><col style="width:13%"><col style="width:252px"></colgroup>
-            <thead><tr><th>Title</th><th>Friend</th><th>Progress</th><th>Speed</th><th>Left</th><th></th></tr></thead><tbody></tbody></table>
+            <thead><tr><th>Title</th><th>Friend</th><th>Progress</th><th>Speed</th><th>Left</th><th><span class="vh">Actions</span></th></tr></thead><tbody></tbody></table>
             <div class="nempty" id="n-dlempty">Nothing queued. Find something on the Search tab.</div></div>
-          <div class="nfoot"><label style="display:flex;gap:8px;align-items:center">Downloads at once <select class="in" id="n-max" style="width:76px;padding:6px 8px"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+          <div class="nfoot"><label style="display:flex;gap:8px;align-items:center">Downloads at once <select class="in" id="n-max" style="width:76px;padding:6px 8px" aria-label="Downloads at once"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
             <button class="btn" id="n-clear">Clear finished</button></div></div>
         <div class="card glass"><h2>Uploads <span class="sub" id="n-upsum"></span></h2>
           <div class="nwrap" style="max-height:none;min-height:0"><table class="ntbl" id="n-up"><colgroup><col style="width:30%"><col style="width:16%"><col style="width:30%"><col style="width:12%"><col style="width:12%"></colgroup>
@@ -1028,7 +1028,7 @@ body:not(.lx) .lx-only{display:none!important}
     <!-- LOGS -->
     <section class="view" id="v-logs">
       <div class="top"><div><h1>Logs</h1><p>Everything the station did, and every step of every read.</p></div>
-        <div style="display:flex;gap:10px"><select class="in" id="lg-pick" style="width:320px"></select><button class="iconbtn" id="lg-refresh" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg></button><button class="iconbtn" id="lg-open" title="Open the logs folder" aria-label="Open the logs folder"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></div></div>
+        <div style="display:flex;gap:10px"><select class="in" id="lg-pick" style="width:320px" aria-label="Disc whose logs to show" title="Disc whose logs to show"></select><button class="iconbtn" id="lg-refresh" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg></button><button class="iconbtn" id="lg-open" title="Open the logs folder" aria-label="Open the logs folder"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></div></div>
       <div class="tabs" id="lg-tabs"><button class="tab on" data-k="app">App log</button><button class="tab" data-k="session">Session log</button><button class="tab" data-k="report">Read report</button><button class="tab" data-k="readlog">Sector-by-sector read log</button></div>
       <pre class="big" id="lg-body">Loading…</pre>
     </section>
@@ -1918,7 +1918,7 @@ async function loadHome() {
   const newest = p => p.discs.reduce((a, d) => (d.imaging_date || '') > a ? d.imaging_date : a, '');
   const shelf = (Array.isArray(L) ? L : []).filter(p => p.art && p.state === 'COMPLETE').sort((a, b) => newest(b).localeCompare(newest(a))).slice(0, 10);
   $('#hm-shelfcard').style.display = shelf.length ? '' : 'none';
-  $('#hm-shelf').innerHTML = shelf.map(p => `<button class="shelfitem" role="listitem" data-shelf="${esc(p.package)}" title="${esc(p.title)}" aria-label="Open ${esc(p.title)}">
+  $('#hm-shelf').innerHTML = shelf.map(p => `<button class="shelfitem" data-shelf="${esc(p.package)}" title="${esc(p.title)}" aria-label="Open ${esc(p.title)}">
     <img alt="" loading="lazy" src="${artUrl('games', p.package, p.art)}"><span>${esc(p.title)}</span></button>`).join('');
   document.querySelectorAll('[data-shelf]').forEach(b => b.onclick = () => { document.querySelector('.nav[data-view=library]').click(); openPkg(b.dataset.shelf); });
 }
@@ -2366,7 +2366,7 @@ function drawLib() {
     return `<div class="glass pkg poster" role="button" tabindex="0" data-p="${esc(p.package)}" aria-label="${esc(p.title)}: ${esc(sub)}" title="${esc(p.title)}">
       <div class="pcover">${p.art ? `<img alt="" loading="lazy" src="${artUrl('games', p.package, p.art)}">` : `<div class="noart">${DISC_SVG}<span>No cover yet</span></div>`}
         ${open ? '<span class="badge b-info pstate">Still reading</span>' : st ? shortBadge(st) : ''}</div>
-      <div class="pbody"><h3>${esc(p.title)}</h3><div class="meta">${esc(sub)}</div>
+      <div class="pbody"><div class="ptitle">${esc(p.title)}</div><div class="meta">${esc(sub)}</div>
         <div class="copies">${copyChipsOn(p.copies)}</div></div></div>`; }).join('')
     : LIB.length ? `<div class="empty">${q ? `No game matches “${esc(q)}”.` : 'No game in this list.'}</div>`
     : emptyState('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3a9 9 0 0 1 9 9"/>', 'Nothing archived yet', 'Put a game disc in the drive and press One-click archive. Every disc is read, proven against redump.org, and lands here with its cover.', 'Open the Disc Reader', '.nav[data-view=station]');

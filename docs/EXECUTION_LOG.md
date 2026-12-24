@@ -1,0 +1,77 @@
+# Execution log
+
+A permanent record of each piece of work: what was wrong, what was looked at, which options were weighed,
+what was chosen and why, how it was checked, and where it shipped. Newest first. Roles are the review
+roles one engineer played in turn (proposer, challenger, tester, reviewer); they are not separate people.
+
+"Verified" means checked on the real app on a real PC, not only by unit tests. Anything not checked that way
+says so.
+
+---
+
+## T-2026-12-24-05 · Accessibility and local server hardening (0.25.3)
+
+- **Branch / PR:** `claude/overnight-1` → PR (see release notes for 0.25.3)
+- **Roles:** proposer, challenger (security), tester (axe-core, unit tests), reviewer
+- **Problem:** no automated accessibility audit had been run on the redesigned screens; the app's local web
+  server had not had a security read since the sharing and audio features were added.
+- **Research:** axe-core 4 over 13 screens × dark/light × 390/768/1440 px against the mock API; bandit 1.9.4
+  over `src/`; a line-by-line read of every file-serving path (`/api/art`, `/api/book`, `/api/song`,
+  `/api/tree`, `/api/logs`), the request checks (`Host`, `X-Token`), the guest sharing server and the
+  pasted-picture download.
+- **Findings (accessibility):** light-theme gold buttons had white text at 2.1:1; small green/orange badges
+  at 4.3:1; 4 drop-downs without a name; empty table headers; poster titles were headings inside buttons;
+  shelf buttons claimed a list role; the Friends tab count was 3.4:1.
+- **Findings (security):** nothing critical. Smaller gaps: the page token was compared with `!=`; the page sent
+  no frame or referrer protection although its address holds the token; `/api/logs` did not check the package
+  name (authenticated callers only, but it could read a report outside the library); a negative or non-number
+  `Content-Length` was not refused cleanly; a pasted picture link could redirect to the home network.
+  Bandit's high/medium hits were reviewed: SHA-1/MD5 are used for redump/archive.org checksums (not security);
+  zip extraction already checks every path; XML parsing is from local UPnP/EPUB data with expat's built-in
+  entity limits; `0.0.0.0` binding is the direct-download server by design (TLS + per-request token).
+- **Debate:** a full Content-Security-Policy on the app page was proposed and rejected for now (the page uses
+  inline scripts and handlers; a broken page is worse than the gap, and the token + Host checks already block
+  other sites). `frame-ancestors 'none'` alone was taken.
+- **Decision:** fix every axe finding; add nosniff to every answer; frame/referrer protection on the page;
+  constant-time token check; package check on `/api/logs`; clean 400 for bad lengths; re-check every redirect
+  of a pasted picture link.
+- **Files:** `src/ui/index.html`, `src/station_ui.py`, `src/artwork.py`, `docs/design/BRAND.md`,
+  `tests/test_brand.py`, `tests/test_local_server_hardening.py`, `tests/test_artwork.py`, `ROADMAP.md`,
+  `docs/EXECUTION_LOG.md`, `docs/STATUS.md`.
+- **Tests:** new tests failed before the fixes (4 accessibility, 4 server, 1 redirect) and pass after. axe:
+  0 violations on every screen and theme. Click-through and overlap checks: clean.
+- **Remaining:** a full CSP for the app page; per-file bad-sector counts in the read report (roadmap item).
+
+## T-2026-12-24-04 · Library health row and icon buttons (0.25.2)
+
+- **PR:** #100, merged `bb23f06`. Released and installed on both PCs.
+- **Problem:** owner: "the top green bar looks bad"; crowded headers read better as icon buttons with tooltips.
+- **Decision:** one slim status row with a tools menu; header actions as icon buttons with tooltip and label.
+- **Tests:** `HealthBarTests`; click-through in Chromium (menu opens, stays on screen on a phone, closes after
+  a pick). **Verified** on the owner's PC after install.
+
+## T-2026-12-24-03 · Icons refresh after an update (0.25.1)
+
+- **PR:** #99, merged `726bba5`. Released and installed on both PCs.
+- **Problem:** the desktop and taskbar kept the old icon after 0.25.0 (Windows icon cache).
+- **Decision:** once per version, ask Windows to redraw icons (`ie4uinit -show` + `SHChangeNotify`); window
+  favicon from the new logo.
+- **Tests:** `tests/test_icon_refresh.py`. The refresh ran on the owner's PC (marker file written); the owner
+  has not yet confirmed what the desktop shows (not verified by sight).
+
+## T-2026-12-24-02 · Rebrand: new look, same name (0.25.0)
+
+- **PR:** #98, merged `957ec7d`. Released and installed on both PCs.
+- **Decision:** design tokens, gold-arc logo and app icon (owner's pick), cover-card libraries, Home shelf,
+  empty states, phone layout. Docs in `docs/design/`.
+- **Tests:** `tests/test_brand.py`, overlap checks on 13 screens × 3 widths. **Verified** with a screenshot of
+  the real app showing the owner's real covers.
+
+## T-2026-12-24-01 · Live download connections (0.24.0)
+
+- **PR:** #97, merged `3a05ef1`. Released and installed on both PCs.
+- **Problem:** owner asked how to see that big downloads really come in pieces from several servers.
+- **Decision:** a Connections panel and log fed by the downloaders. CI caught a duplicate "done" row when two
+  servers sent the same last piece; fixed so only the first counts.
+- **Tests:** `tests/test_multiget.py` checks each piece is done once. **Verified** on a real archive.org
+  download: 4 connections over 3 servers.
