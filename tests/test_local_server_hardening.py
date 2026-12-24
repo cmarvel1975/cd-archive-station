@@ -3,6 +3,7 @@ loopback Host and the per-run token; these tests keep the smaller gaps that revi
 import http.client
 import http.server
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -55,6 +56,22 @@ class LocalServerHardeningTests(unittest.TestCase):
         self.assertEqual(r.getheader("X-Content-Type-Options"), "nosniff")
         self.assertEqual(r.getheader("Referrer-Policy"), "same-origin")   # the page address holds the token
         self.assertIn("frame-ancestors 'none'", r.getheader("Content-Security-Policy") or "")
+
+    def test_page_forbids_scripts_it_did_not_send(self):
+        r, body = self.req("GET", "/?t=" + station_ui.TOKEN)
+        csp = r.getheader("Content-Security-Policy") or ""
+        nonce = re.search(r"script-src 'nonce-([A-Za-z0-9_\-]+)'", csp)
+        self.assertTrue(nonce, csp)
+        self.assertNotIn("unsafe-inline", csp.split("script-src")[1].split(";")[0])
+        for part in ("object-src 'none'", "base-uri 'none'", "connect-src 'self'", "frame-ancestors 'none'"):
+            self.assertIn(part, csp)
+        self.assertEqual(body.count(b"<script"), body.count(('<script nonce="%s">' % nonce.group(1)).encode()))
+        r2, _ = self.req("GET", "/?t=" + station_ui.TOKEN)
+        self.assertNotEqual(csp, r2.getheader("Content-Security-Policy"))   # a new nonce every time
+
+    def test_page_has_no_inline_event_handlers(self):
+        html = Path(station_ui.UI).read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"\son[a-z]+=\"", html), [])
 
     def test_api_answers_carry_nosniff(self):
         r, _ = self.req("GET", "/api/window")

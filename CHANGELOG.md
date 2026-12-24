@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.25.4] - 2026-12-24
+
+### Fixed
+- **Buttons work for every game name.** The buttons in a game's panel (Rename, Mount & Play, Repair, Patch, Delete and the rest) carried the game's name inside a bit of code, so a name with an apostrophe, like "Pee-wee's", could stop the button from doing anything. They now carry the name as plain data.
+
+### Added
+- **DVD game images are compared with redump.org.** redump.org lists over 11,000 PC DVDs. A downloaded DVD image that matches one is marked as proven (bit-identical), like a CD; one that doesn't is marked "not in redump.org's list".
+
+### Security
+- The app's page now runs only its own script: the browser refuses any other code, even if some text from the internet ever slipped into the page. Pictures load only from the app itself and archive.org, and the page can only talk to the app.
+
 ## [0.25.3] - 2026-12-24
 
 ### Fixed

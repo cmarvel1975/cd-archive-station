@@ -9,6 +9,36 @@ says so.
 
 ---
 
+## T-2026-12-24-08 · Strict script policy for the app page (0.25.4)
+
+- **Branch:** `claude/overnight-2`
+- **Roles:** proposer, challenger (security), tester (Chromium click-through), reviewer
+- **Problem:** the page allowed inline code, so any text that ever reached the page unescaped could run as
+  script with the app's token. 31 buttons were wired with inline `onclick="fn('${esc(name)}')"`: the browser
+  decodes `&#39;` back to `'` before running it, so a game name with an apostrophe broke those buttons.
+- **Debate:** (a) `script-src 'unsafe-inline'` plus other limits: rejected, it leaves the main hole open;
+  (b) a per-response nonce and no inline handlers: chosen. Inline styles stay allowed (279 style attributes;
+  styles can't run code).
+- **Decision:** buttons carry `data-act` + `data-args` (JSON) and one document listener calls only a fixed list
+  of functions; image error handlers became `data-onerr`. The server adds a fresh nonce to the page's one
+  script and sends `default-src 'self'; script-src 'nonce-…'; img-src 'self' data: blob: archive.org;
+  connect-src 'self'; frame-src archive.org; object-src 'none'; base-uri 'none'; form-action 'none';
+  frame-ancestors 'none'`.
+- **Tests:** server test checks the nonce, the policy parts, a new nonce per load, and that the page has no
+  inline handlers (failed before, passes after). Chromium under the same policy: all 13 screens load with 0
+  policy refusals; Rename form opens, Rename/Mount & Play/Logs/Play-tools buttons call their functions with
+  the right arguments; a name with ' and " arrives intact; injected inline code is refused (2 refusals, did
+  not run); missing archive.org thumbnails still hide. axe-core still 0 violations.
+
+## T-2026-12-24-07 · redump.org check for DVD images (0.25.4)
+
+- **Problem:** DVD images filed by 0.25.3 were never compared with redump.org.
+- **Research:** the owner's redump PC datfile (2026-12-21) has 11,466 single-`.iso` entries (DVDs). The owner's
+  Box Office Bust download is 4,276,420,608 bytes; redump's USA/Canada entry is 4,252,434,432, so that one is a
+  different pressing or a changed image and correctly stays "not in redump.org's list".
+- **Decision:** size + SHA-1 match of the ISO against the datfile, same as CD tracks; match = VERIFIED.
+- **Tests:** 2 new tests (match, no match) failed before, pass after.
+
 ## T-2026-12-24-06 · DVD-ROM game downloads refused (0.25.3)
 
 - **Branch / PR:** `claude/overnight-1` (same PR as T-05)
