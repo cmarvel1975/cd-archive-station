@@ -22,7 +22,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.25.0"
+APP_VERSION = "0.25.1"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -4221,6 +4221,40 @@ def open_window(url):
 def window_profile():
     return os.path.join(os.environ.get("LOCALAPPDATA", HERE), "CDArchiveStation", "window")
 
+def _shell_notify():
+    """Tell Explorer that file icons changed (SHCNE_ASSOCCHANGED), so shortcuts are drawn again."""
+    ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)
+
+
+def refresh_shell_icons(mark=None):
+    """Once per new version on Windows: make the desktop shortcut, Start menu and taskbar show the app's current
+    icon. Windows keeps a cache of icons, and an update that brings a new icon would otherwise go on showing the
+    old one. Never stops the app from starting."""
+    if not hostos.WINDOWS:
+        return False
+    mark = mark or os.path.join(STATE, "icons_refreshed.txt")
+    try:
+        with open(mark, encoding="utf-8") as f:
+            if f.read().strip() == APP_VERSION:
+                return False
+    except OSError:
+        pass
+    for step in (lambda: subprocess.Popen([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "ie4uinit.exe"), "-show"],
+                                          creationflags=NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                          stderr=subprocess.DEVNULL, close_fds=True),
+                 _shell_notify):
+        try:
+            step()
+        except Exception:                                # noqa: BLE001  an old Windows without ie4uinit still starts
+            pass
+    try:
+        with open(mark, "w", encoding="utf-8") as f:
+            f.write(APP_VERSION)
+    except OSError:
+        pass
+    return True
+
+
 def start_tray():
     """Start the independent Windows tray controller. The tray outlives the Edge app window."""
     if not hostos.WINDOWS:
@@ -4536,6 +4570,8 @@ def main():
         resume_sharing()                                 # sharing that was on before a restart comes back on
     except Exception:                                    # noqa: BLE001  never stop the app from starting
         pass
+    if not no_window:
+        refresh_shell_icons()                            # a new version may bring a new icon
     tray_started = start_tray() if not no_window else False
     if not no_window and not tray_started:
         def reaper():
