@@ -627,7 +627,7 @@ def loop_images(sys_block=SYS_BLOCK):
 
 
 # ---------------------------------------------------------------- virus check (ClamAV on Linux)
-def clamav_scan(path, which=shutil.which, run=subprocess.run):
+def clamav_scan(path, which=shutil.which, run=subprocess.run, timeout=600):
     """{'ran', 'threat', 'name'?, 'error'?} from ClamAV (clamdscan when its service runs, else clamscan).
     Exit codes: 0 clean, 1 virus found, 2 error."""
     for exe_name in ("clamdscan", "clamscan"):
@@ -637,8 +637,10 @@ def clamav_scan(path, which=shutil.which, run=subprocess.run):
         cmd = [exe, "--no-summary", os.path.abspath(path)]
         if exe_name == "clamdscan":
             cmd.insert(1, "--fdpass")
+        elif os.path.isdir(path):
+            cmd.insert(1, "--recursive")
         try:
-            r = run(cmd, capture_output=True, text=True, timeout=600)
+            r = run(cmd, capture_output=True, text=True, timeout=timeout)
         except (OSError, subprocess.SubprocessError):
             continue
         if r.returncode == 0:

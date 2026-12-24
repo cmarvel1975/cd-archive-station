@@ -4,6 +4,9 @@
 order, and album.json (artist, album, year, where it came from, and each song's title, track number, size and
 SHA-256). All albums of one artist share the artist's folder, so songs of different artists never mix.
 An album's package is "<Artist>/<Album>".
+
+A whole collection from one archive.org item (songs in many folders, such as Artist/Album/...) is kept as it is, in
+<library>/audio/<Collection>/ with collection.json; its package is "<Collection>".
 """
 import datetime
 import hashlib
@@ -15,6 +18,7 @@ import shutil
 import hostos
 
 RECORD = "album.json"
+COLLECTION = "collection.json"
 UNKNOWN = "Unknown artist"
 RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 PLAYABLE = {".mp3": "audio/mpeg", ".flac": "audio/flac", ".ogg": "audio/ogg", ".m4a": "audio/mp4", ".wav": "audio/wav",
@@ -47,9 +51,9 @@ def _sha256(path):
     return h.hexdigest()
 
 
-def _record(folder):
+def _record(folder, name=RECORD):
     try:
-        with open(os.path.join(folder, RECORD), encoding="utf-8") as f:
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
             d = json.load(f)
         return d if isinstance(d, dict) else None
     except (OSError, ValueError):
@@ -64,7 +68,7 @@ def _albums(root):
         return
     for a in artists:
         ad = os.path.join(root, a)
-        if not os.path.isdir(ad):
+        if not os.path.isdir(ad) or os.path.isfile(os.path.join(ad, COLLECTION)):
             continue
         for b in sorted(os.listdir(ad), key=str.lower):
             rec = _record(os.path.join(ad, b))
@@ -73,11 +77,95 @@ def _albums(root):
 
 
 def find(root, item):
-    """The album already downloaded from this archive.org item, or None."""
+    """The album or collection already downloaded from this archive.org item, or None."""
     for pkg, _, rec in _albums(root):
         if rec.get("item") == item:
             return dict(rec, package=pkg)
+    for c in collections(root):
+        if c.get("item") == item:
+            return dict(c, album=c["title"])
     return None
+
+
+def collection_dir(root, package):
+    if not isinstance(package, str) or "/" in package or not package or clean(package) != package:
+        return None
+    d = os.path.join(root, package)
+    return d if _record(d, COLLECTION) else None
+
+
+def collections(root):
+    """[{package, title, item, source, license, songs, size, added}], A-Z."""
+    out = []
+    try:
+        names = sorted(os.listdir(root), key=str.lower)
+    except OSError:
+        return out
+    for n in names:
+        rec = _record(os.path.join(root, n), COLLECTION) if clean(n) == n else None
+        if rec:
+            out.append({"package": n, "title": rec.get("title") or n, "item": rec.get("item", ""), "source": rec.get("source", ""),
+                        "license": rec.get("license", ""), "songs": int(rec.get("songs") or 0), "files": int(rec.get("files") or 0),
+                        "size": int(rec.get("size") or 0), "added": rec.get("added", ""), "artist": rec.get("artist", "")})
+    return out
+
+
+def add_collection(root, folder, meta):
+    """Move a downloaded collection (folder, in archive.org's own layout) into the Audio Library as one folder named
+    after it. meta: title, artist, item, source, license, virus_check, skipped. Returns {package, title, artist}."""
+    if meta.get("item") and find(root, meta["item"]):
+        raise ValueError(f"{meta.get('title') or 'That collection'} is already in your Audio Library.")
+    base = clean(meta.get("title")) or clean(meta.get("item")) or "Collection"
+    name, n = base, 2
+    while os.path.exists(os.path.join(root, name)):     # never inside an artist's folder of the same name
+        name = clean(f"{base[:66]} (collection{'' if n == 2 else ' ' + str(n - 1)})")
+        n += 1
+    songs = size = files = 0
+    for dp, _, fs in os.walk(folder):
+        for f in fs:
+            files += 1
+            size += os.path.getsize(os.path.join(dp, f))
+            songs += os.path.splitext(f)[1].lower() in PLAYABLE
+    os.makedirs(root, exist_ok=True)
+    dest = os.path.join(root, name)
+    os.replace(folder, dest)
+    rec = {"title": str(meta.get("title") or name)[:120], "artist": str(meta.get("artist") or "")[:120], "item": meta.get("item", ""),
+           "source": meta.get("source", ""), "license": meta.get("license", ""), "virus_check": meta.get("virus_check", ""),
+           "skipped": list(meta.get("skipped") or [])[:200], "songs": songs, "files": files, "size": size,
+           "added": datetime.datetime.now().isoformat(timespec="seconds")}
+    with open(os.path.join(dest, COLLECTION), "w", encoding="utf-8") as f:
+        json.dump(rec, f, indent=1, ensure_ascii=False)
+    return {"package": name, "title": rec["title"], "artist": rec["artist"]}
+
+
+def _inside(base, rel):
+    parts = [p for p in str(rel or "").replace("\\", "/").split("/") if p]
+    if any(p in (".", "..") or ":" in p for p in parts):
+        return None
+    p = os.path.realpath(os.path.join(base, *parts))
+    b = os.path.realpath(base)
+    return p if p == b or p.startswith(b + os.sep) else None
+
+
+def browse(root, package, sub=""):
+    """One folder of a collection: {path, folders: [{name, songs}], songs: [{file, name, size}], others}."""
+    d = collection_dir(root, package)
+    here = _inside(d, sub) if d else None
+    if not here or not os.path.isdir(here):
+        raise ValueError("That folder is not in the Audio Library.")
+    rel = os.path.relpath(here, d).replace(os.sep, "/")
+    rel = "" if rel == "." else rel
+    folders, songs, others = [], [], 0
+    for n in sorted(os.listdir(here), key=str.lower):
+        p = os.path.join(here, n)
+        if os.path.isdir(p):
+            cnt = sum(os.path.splitext(f)[1].lower() in PLAYABLE for _, _, fs in os.walk(p) for f in fs)
+            folders.append({"name": n, "songs": cnt})
+        elif os.path.splitext(n)[1].lower() in PLAYABLE:
+            songs.append({"file": f"{rel}/{n}" if rel else n, "name": os.path.splitext(n)[0], "size": os.path.getsize(p)})
+        elif n != COLLECTION:
+            others += 1
+    return {"path": rel, "folders": folders, "songs": songs, "others": others}
 
 
 def add(root, folder, tracks, meta):
@@ -146,7 +234,14 @@ def album_dir(root, package):
 
 
 def track_path(root, package, name):
-    """Path of one song (or cover.jpg) of an album, never album.json and never outside the album, or None."""
+    """Path of one song (or cover.jpg) of an album, never album.json and never outside the album, or None.
+    For a collection, name is the song's path inside it ("2Pac/1998 - Greatest Hits/101 - Keep Ya Head Up.mp3")."""
+    cd = collection_dir(root, package)
+    if cd:
+        p = _inside(cd, name)
+        ok = p and os.path.isfile(p) and (os.path.splitext(p)[1].lower() in PLAYABLE or
+                                          os.path.splitext(p)[1].lower() in (".jpg", ".jpeg", ".png"))
+        return p if ok else None
     d = album_dir(root, package)
     if not d or not name or name != os.path.basename(name) or name in (RECORD, ".", ".."):
         return None
@@ -157,6 +252,10 @@ def track_path(root, package, name):
 
 
 def delete(root, package):
+    cd = collection_dir(root, package)
+    if cd:
+        hostos.rmtree(cd)
+        return
     d = album_dir(root, package)
     if not d:
         raise ValueError("That album is not in the Audio Library.")
