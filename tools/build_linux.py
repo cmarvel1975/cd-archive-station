@@ -114,7 +114,8 @@ def stage(dest):
     for f in APP_FILES:
         if f.endswith(".py"):
             shutil.copy2(os.path.join(ROOT, "src", f), os.path.join(app, f))
-    shutil.copy2(os.path.join(ROOT, "src", "ui", "index.html"), os.path.join(app, "ui", "index.html"))
+    for page in ("index.html", "activate.html"):
+        shutil.copy2(os.path.join(ROOT, "src", "ui", page), os.path.join(app, "ui", page))
     with open(os.path.join(app, "VERSION"), "w") as f:
         f.write(version() + "\n")
     size, png = ico_largest_png(os.path.join(ROOT, "installer", "cdarchive.ico"))

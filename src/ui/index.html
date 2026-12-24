@@ -1079,15 +1079,18 @@ body:not(.lx) .lx-only{display:none!important}
       </div>
       <div class="card glass">
         <h2>Updates <span class="sub" id="u-ver"></span></h2>
-        <div class="fone"><label class="f" for="c-tok">GitHub token (optional) <span class="muted" id="u-tokstate" style="font-weight:400"></span></label>
-          <div style="display:flex;gap:10px"><input class="in" id="c-tok" type="password" autocomplete="off" spellcheck="false" placeholder="Only needed for a private repo: read-only token (github_pat_…)" style="flex:1">
+        <div class="fone" id="u-act"><span class="f" style="display:block;font-size:12.5px;color:var(--muted);margin:0 0 5px;font-weight:650;text-transform:uppercase;letter-spacing:.06em">Activation</span>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span id="u-actstate" style="flex:1 1 220px;font-size:14px">…</span>
+          <button class="btn" id="u-actcheck">Check now</button><button class="btn danger" id="u-actout">Sign this PC out</button></div></div>
+        <div class="fone"><label class="f" for="c-tok">GitHub token (optional, to send bug reports) <span class="muted" id="u-tokstate" style="font-weight:400"></span></label>
+          <div style="display:flex;gap:10px"><input class="in" id="c-tok" type="password" autocomplete="off" spellcheck="false" placeholder="Read-only token with Issues: write (github_pat_…)" style="flex:1">
           <button class="btn" id="c-toksave">Save token</button><button class="btn danger" id="c-tokdel">Remove</button></div></div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
           <button class="btn primary" id="u-check">Check for updates</button>
           <button class="btn primary" id="u-install" style="display:none">Install update</button>
           <span class="muted" id="u-msg" style="font-size:14px"></span><div class="pbar" id="u-bar" style="visibility:hidden;flex:1 1 160px;max-width:320px;margin-top:0" aria-hidden="true"><i></i></div></div>
         <div id="u-notes" class="muted" style="font-size:13px;margin-top:10px;max-height:120px;overflow:auto;white-space:pre-wrap;display:none"></div>
-        <p class="muted" style="font-size:13px;margin-top:12px">Updates come from the releases of <b id="u-repo"></b>. No token is needed while that repository is public. A token, if you add one, is stored on this computer only (<span data-lx="in your desktop keyring">encrypted for your Windows account</span>), and only sent to api.github.com.</p>
+        <p class="muted" style="font-size:13px;margin-top:12px">Updates come only from the GeneticRX staff portal (<b id="u-portal">software.geneticrx.online</b>), and only to an activated PC. The activation and a GitHub token, if you add one, are stored on this computer only (<span data-lx="in your desktop keyring">encrypted for your Windows account</span>).</p>
       </div>
       </div>
     </section>
@@ -3077,7 +3080,11 @@ $('#c-drive').addEventListener('change', () => fillDriveCard($('#c-drive').value
 function fillUpdates() {
   if (!S) return; const c = S.config;
   $('#u-ver').textContent = 'installed: v' + S.version;
-  $('#u-repo').textContent = c.update_repo || '';
+  const a = S.activation || {};
+  $('#u-portal').textContent = (a.portal || 'https://software.geneticrx.online').replace(/^https?:\/\//, '');
+  $('#u-actstate').textContent = a.active
+    ? 'Activated' + (a.name ? ' for ' + a.name : '') + (a.key ? ' with key ' + a.key : '') + (a.offline ? ' · can\'t reach the portal: works ' + a.days_left + ' more days without it' : a.last_ok ? ' · last checked ' + new Date(a.last_ok * 1000).toLocaleString() : '')
+    : (a.message || 'Not activated');
   $('#u-tokstate').textContent = c.github_token_set ? '· a token is saved' : '· none saved';
   $('#c-tokdel').style.display = c.github_token_set ? '' : 'none';
   fillVt();
@@ -3096,6 +3103,15 @@ $('#c-toksave').onclick = async () => {
   try { await api('/api/token', {github_token: v}); $('#c-tok').value = ''; toast('Token saved'); S = await api('/api/state'); fillUpdates(); } catch (e) { toast(e.message); }
 };
 $('#c-tokdel').onclick = async () => { try { await api('/api/token', {github_token: ''}); toast('Token removed'); S = await api('/api/state'); fillUpdates(); } catch (e) { toast(e.message); } };
+$('#u-actcheck').onclick = async () => {
+  const b = $('#u-actcheck'); b.disabled = true;
+  try { const r = await api('/api/activation', {op: 'check'}); toast(r.active ? 'Activation is good' : (r.message || 'Not activated')); if (!r.active) { location.reload(); return; } S = await api('/api/state'); fillUpdates(); }
+  catch (e) { toast(e.message); } finally { b.disabled = false; }
+};
+$('#u-actout').onclick = async () => {
+  if (!confirm('Sign this PC out of activation? CD Archive Station stops working here until a key is pasted again.')) return;
+  try { await api('/api/activation', {op: 'deactivate'}); location.reload(); } catch (e) { toast(e.message); }
+};
 $('#u-check').onclick = async () => {
   $('#u-msg').textContent = 'Checking…'; $('#u-install').style.display = 'none'; $('#u-notes').style.display = 'none';
   try {

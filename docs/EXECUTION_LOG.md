@@ -9,6 +9,31 @@ says so.
 
 ---
 
+## T-2026-12-24-09 · Staff portal, activation keys, updates only from the portal (0.26.0)
+
+- **PRs:** #103 (portal), #104 (app 0.26.0). Not released yet: the portal needs its DNS name first.
+- **Ask (owner, 21:51–21:56 UTC):** make the repository private; serve updates from our own servers for staff;
+  an internal, not-for-sale site on a geneticrx.online subdomain about our software (CD Archive Station,
+  Dead Zombie Mining Co., LGO) with an admin section, a staff portal with downloads, and a registration key
+  that unlocks activation and updates, so a leaked copy is useless.
+- **Decision:** `software.geneticrx.online` on the portal server (10.36.12.2:8813) behind the nginx proxy.
+  Stdlib + SQLite like the app, no JavaScript on the site, strict CSP. Staff only by admin invite. One key per
+  person, up to 3 PCs, stored only as a hash and shown once. Each PC trades the key for its own token; the app
+  checks it daily and works 7 days offline. The update feed keeps GitHub's shape, so the updater's SHA-256 and
+  size checks are unchanged. The release runner uploads each version with a token that lives only on the runner.
+  **Order matters:** the app is not released until the portal answers on HTTPS, or both PCs would lock with no
+  way to activate; the repository goes private only after both PCs update from the portal.
+- **Not done, on purpose:** the app does not decrypt CSS-protected DVDs (owner asked the same evening). The
+  local lock is a deterrent (the app is Python source); the real protection is on the server: no key, no
+  download, no updates.
+- **Tests:** `tests/test_staff_portal.py` (11), `tests/test_activation.py` (11, one against the real portal),
+  `tests/test_activation_app.py` (8), `tests/test_publish_portal.py` (2), packaging test for `ui/activate.html`.
+  Real app started with `--no-window` against a local portal: locked page and 403 on `/api/state`, bad key
+  refused, good key unlocks, update published on the portal shows up, sign-out locks again. Chromium
+  click-through of the Activate screen (CSP on, dark/light, 1440/390) and Settings > Updates: 53/53;
+  axe-core 0 violations. **Deployed:** portal running on the portal server, reachable from the proxy; port-80
+  vhost staged. **Blocked:** DNS record (owner, Cloudflare), then certificate.
+
 ## T-2026-12-24-08 · Strict script policy for the app page (0.25.4)
 
 - **Branch:** `claude/overnight-2`

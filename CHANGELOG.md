@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.26.0] - 2026-12-24
+
+### Added
+- **Activation for GeneticRX staff.** CD Archive Station now opens on an Activate screen until it is activated with a staff member's own key from the staff portal (software.geneticrx.online). A key works on up to 3 PCs. The app checks once a day that its activation still counts: a key or person that an admin turns off stops the PC at its next check. A PC that can't reach the portal keeps working for 7 days.
+- **Updates come only from the staff portal**, and only to activated PCs. A copy that leaks outside the company gets no updates and can't be activated. Settings > Updates shows who the PC is activated for, with Check now and Sign this PC out.
+- The staff portal itself (portal/ in this repository): an internal, not-for-sale site about our software, with invite-only staff sign in, downloads, activation keys and an admin section.
+
+### Changed
+- The GitHub token in Settings is now only for sending bug reports; updates no longer use it.
+
 ## [0.25.4] - 2026-12-24
 
 ### Fixed

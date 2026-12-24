@@ -16,3 +16,18 @@ class PackagingTests(unittest.TestCase):
         src = {f for f in os.listdir(ROOT / "src") if f.endswith(".py")}
         self.assertEqual(sorted(src - set(build_msi.APP_FILES)), [])
         self.assertEqual(sorted(src - set(build_installer.APP_FILES)), [])
+
+
+class PagesAreShipped(unittest.TestCase):
+    """A locked copy shows ui/activate.html: an installer without it would open on an error page."""
+
+    def test_every_page_is_in_every_installer(self):
+        import build_installer
+        pages = sorted(f for f in os.listdir(ROOT / "src" / "ui") if f.endswith(".html"))
+        self.assertIn("activate.html", pages)
+        msi = (ROOT / "tools" / "build_msi.py").read_text(encoding="utf-8")
+        linux = (ROOT / "tools" / "build_linux.py").read_text(encoding="utf-8")
+        for p in pages:
+            self.assertIn("ui/" + p, build_installer.APP_FILES)
+            self.assertIn(f'Name="{p}"', msi)
+            self.assertIn(f'"{p}"', linux)
