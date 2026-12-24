@@ -158,7 +158,7 @@ class CollectionDownloadTests(unittest.TestCase):
         self.assertTrue((base / "collection.json").is_file())
         self.assertFalse(Path(self.lib, "downloads", "archive.org", "rap-us").exists())
         self.assertEqual(self.calls[0]["limit"], 0)                     # bigger than a disc is fine here
-        self.assertEqual(len(self.scans), 1)                            # one scan of the whole folder
+        self.assertEqual(len(self.scans), 3)                            # one scan per artist folder
 
     def test_the_whole_queue_run_says_it_is_in_the_audio_library(self):
         self.ui.ia_op({"op": "getall", "id": "rap-us"})
@@ -173,6 +173,21 @@ class CollectionDownloadTests(unittest.TestCase):
         ok, msg = self.ui.ia_op({"op": "getall", "id": "rap-us"})
         self.assertFalse(ok)
         self.assertIn("already in your Audio Library", msg)
+
+    def test_the_virus_scan_goes_folder_by_folder_and_shows_how_far_it_is(self):
+        self.ui.ia_op({"op": "getall", "id": "rap-us"})
+        seen = []
+
+        def scan(p):
+            st = self.ui.IA_STATE
+            seen.append((os.path.basename(p), st.get("message"), st.get("got"), st.get("total")))
+            return {"ran": True, "threat": False}
+        with patch.dict(self.ui.IA_STATE, {}):
+            self.run_job(scan=scan)
+        self.assertEqual([x[0] for x in seen], ["2Pac", "8Ball & MJG", "GangStarr"])
+        self.assertIn("folder 2 of 3", seen[1][1])
+        self.assertEqual([x[2] for x in seen], [0, 1, 2])
+        self.assertTrue(all(x[3] == 3 for x in seen))
 
     def test_a_threat_deletes_the_whole_download(self):
         self.ui.ia_op({"op": "getall", "id": "rap-us"})

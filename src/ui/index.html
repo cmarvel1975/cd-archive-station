@@ -1296,7 +1296,8 @@ $('#ia-words').onkeydown = e => { if (e.key === 'Enter') iarchSearch(1); };
 /* downloads page: the queue */
 const DLQ = {sig:''};
 const dlIcon = d => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-const KINDNAME = {disc:'Disc', book:'Book', video:'Video'};
+const KINDNAME = {disc:'Disc', book:'Book', video:'Video', album:'Album', collection:'Whole collection'};
+const jobName = j => j.kind === 'collection' ? j.title : j.name;
 function drawQueue(q, m) {
   q = q || {jobs:[], counts:{}}; m = m || {};
   const c = q.counts || {}, n = (c.waiting || 0) + (c.running || 0);
@@ -1307,7 +1308,7 @@ function drawQueue(q, m) {
   const pct = m.total ? Math.min(100, Math.round(100 * m.got / m.total)) : 0;
   $('#dl-bar').style.visibility = run ? '' : 'hidden'; $('#dl-fill').style.width = (run ? pct : 0) + '%';
   $('#dl-stop').style.visibility = run && m.stage === 'working' ? '' : 'hidden';
-  $('#dl-now').textContent = run ? `${KINDNAME[run.kind]} · ${run.name} · ${m.message || run.message}` + (m.total ? ` · ${fmtB(m.got)} of ${fmtB(m.total)} (${pct}%)` : '') : 'Nothing is downloading right now.';
+  $('#dl-now').textContent = run ? `${KINDNAME[run.kind] || 'Download'} · ${jobName(run)} · ${m.message || run.message}` + (m.total && m.unit ? ` (${pct}%)` : m.total ? ` · ${fmtB(m.got)} of ${fmtB(m.total)} (${pct}%)` : '') : 'Nothing is downloading right now.';
   const sig = JSON.stringify(q.jobs.map(j => [j.qid, j.state, j.message]));
   if (sig === DLQ.sig) return; DLQ.sig = sig;               // the lists only redraw when something changed
   const wait = q.jobs.filter(j => j.state === 'waiting'), done = q.jobs.filter(j => ['done', 'error', 'stopped'].includes(j.state)).reverse();
@@ -1317,7 +1318,7 @@ function drawQueue(q, m) {
     : 'Everything you download with Internet Archive Search, one at a time, in order. The list is kept when the app closes; a stopped download carries on where it stopped.';
   const ib = (act, qid, label, icon) => `<button class="iconbtn" data-dlact="${act}" data-qid="${qid}" title="${label}" aria-label="${label}">${dlIcon(icon)}</button>`;
   $('#dl-wait').innerHTML = wait.length ? wait.map((j, i) => `<div class="dlrow"><div style="min-width:0"><b>${i + 1}. ${esc(j.title)}</b>
-      <div class="muted" style="font-size:13px;margin-top:3px">${KINDNAME[j.kind]} · ${esc(j.name)} · ${fmtB(j.size)}</div></div>
+      <div class="muted" style="font-size:13px;margin-top:3px">${KINDNAME[j.kind] || 'Download'} · ${esc(jobName(j))} · ${fmtB(j.size)}</div></div>
       <div class="acts">${i ? ib('up', j.qid, 'Move up', '<path d="M12 19V5M6 11l6-6 6 6"/>') : ''}${i < wait.length - 1 ? ib('down', j.qid, 'Move down', '<path d="M12 5v14M6 13l6 6 6-6"/>') : ''}
         ${ib('remove', j.qid, 'Take it off the list', '<path d="M6 6l12 12M18 6L6 18"/>')}</div></div>`).join('') : 'Nothing is waiting.';
   const verdict = j => j.state === 'done' ? 'ok' : 'warn';
