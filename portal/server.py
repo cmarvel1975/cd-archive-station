@@ -334,7 +334,7 @@ PRODUCTS = [
          ("Play and share", "Mounts and plays games (DOSBox and Wine helpers included) and shares a library with "
                             "invited friends, straight from PC to PC."),
      ]},
-    {"slug": "dead-zombie-mining-co", "name": "Dead Zombie Mining Co.", "brand": "dzmc", "logo": None,
+    {"slug": "dead-zombie-mining-co", "name": "Dead Zombie Mining Co.", "brand": "dzmc", "logo": "/static/dzmc-logo.svg",
      "tag": "Our own mining pool, with desktop apps for Windows, Linux and macOS.",
      "link": ("mainingu.geneticrx.online", "https://mainingu.geneticrx.online/"),
      "points": [
@@ -343,7 +343,7 @@ PRODUCTS = [
          ("Pool site", "Members see their rigs, earnings and payouts; admins see the whole pool."),
          ("In-game rewards", "Members who link Steam get in-game cash on the LGO server for what they mine."),
      ]},
-    {"slug": "lgo", "name": "LGO", "brand": "lgo", "logo": None,
+    {"slug": "lgo", "name": "LGO", "brand": "lgo", "logo": "/static/lgo-logo.svg",
      "tag": "Our Project Zomboid game world: server, mods, radio and portal.",
      "link": ("lgo.geneticrx.online", "https://lgo.geneticrx.online/"),
      "points": [
@@ -355,6 +355,8 @@ PRODUCTS = [
 
 
 def page(title, body, user=None, brand="cdas"):
+    # every table scrolls inside its own box on a small screen, reachable by keyboard
+    body = body.replace("<table>", '<div class="tw" tabindex="0"><table>').replace("</table>", "</table></div>")
     nav = ('<a href="/portal">My portal</a>' + ('<a href="/admin">Admin</a>' if user and user["admin"] else "") +
            '<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="%s">'
            '<button class="linkbtn">Sign out</button></form>' % esc(user["csrf"])) if user else '<a href="/login">Staff sign in</a>'
@@ -369,7 +371,7 @@ def page(title, body, user=None, brand="cdas"):
 
 def home_page(user):
     cards = "".join(f"""<a class="pcard" data-brand="{p['brand']}" href="/software/{p['slug']}">
-<span class="pname">{esc(p['name'])}</span><span class="ptag">{esc(p['tag'])}</span><span class="go">Read more</span></a>"""
+<img src="{p['logo']}" alt="" width="44" height="44"><span class="pname">{esc(p['name'])}</span><span class="ptag">{esc(p['tag'])}</span><span class="go">Read more</span></a>"""
                     for p in PRODUCTS)
     return page("Our software", f"""<section class="hero"><h1>The software we build and use</h1>
 <p class="lead">Everything here is made in-house for our own work. Staff can sign in to download it and get an
@@ -377,7 +379,7 @@ activation key; nothing is sold or sent outside the company.</p></section><secti
 
 
 def product_page(p, user):
-    pts = "".join(f"<div class='feat'><h3>{esc(a)}</h3><p>{esc(b)}</p></div>" for a, b in p["points"])
+    pts = "".join(f"<div class='feat'><h2>{esc(a)}</h2><p>{esc(b)}</p></div>" for a, b in p["points"])
     extra = ""
     if p["slug"] == PRODUCT:
         extra = ('<p class="cta"><a class="btn primary" href="/portal">Download and activate</a></p>' if user else

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+<title id="title">Dead Zombie Mining Co. mark: a mine headframe with a lit cage</title>
+<rect x="1" y="1" width="62" height="62" rx="12" fill="#151b20" stroke="#3a464e" stroke-width="2"/>
+<path d="M11 52h42" stroke="#f2a93b" stroke-width="3.5" stroke-linecap="round"/>
+<path d="M17 52 32 17 47 52M22.2 40h19.6M26.9 29h10.2M22.2 40l14.9-11M41.8 40 26.9 29" fill="none" stroke="#eceff0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M32 23v19" stroke="#f2a93b" stroke-width="2.2" stroke-linecap="round"/>
+<circle cx="32" cy="17" r="6.5" fill="#151b20" stroke="#f2a93b" stroke-width="3"/>
+<circle cx="32" cy="17" r="1.8" fill="#f2a93b"/>
+<circle cx="32" cy="46" r="3.6" fill="#5bd69a"/>
+</svg>
