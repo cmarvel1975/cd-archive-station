@@ -12,6 +12,8 @@ activation key, and is the only place an activated CD Archive Station gets its u
     /api/v1/updates/repos/<owner>/<repo>/releases/latest|assets/<id>
                               the GitHub-shaped update feed, only for activated PCs (Bearer token)
     /api/v1/publish           the release runner uploads a new version (Bearer upload token)
+    /downloads                every kept version of our software + the helper programs, for signed-in staff
+    /api/v1/mirror?url=…      our pinned copy of a helper program the app downloads (Python, redumper, 7-Zip, …)
 
 Python standard library only. Keys, tokens, sessions and invite codes are stored as SHA-256 hashes; passwords
 as scrypt. Run: python3 portal/server.py serve --data /var/lib/software-portal --port 8813 --listen 10.36.12.2
@@ -29,6 +31,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -60,6 +63,9 @@ create table if not exists activations(id integer primary key, key_id integer no
 create table if not exists releases(product text not null, version text not null, published integer not null,
   notes text not null default '', files text not null default '[]', live integer not null default 0,
   primary key(product, version));
+create table if not exists mirror(url text primary key, sha256 text not null, size integer not null,
+  kind text not null, item text not null, version text not null, license text not null,
+  source text not null default '', public integer not null default 0, added integer not null);
 create table if not exists audit(id integer primary key, at integer not null, user_id integer, what text not null);
 """
 
@@ -108,6 +114,63 @@ def norm_key(k):
 
 def asset_id(version, name):
     return zlib.crc32(f"{version}/{name}".encode()) & 0x7FFFFFFF
+
+
+def fetch_upstream(url, timeout=900):
+    req = urllib.request.Request(url, headers={"User-Agent": "GeneticRX-Software-mirror",
+                                               "Accept": "application/vnd.github+json" if "api.github.com" in url else "*/*"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def _mirror_one(S, url, want, meta, fetch, log):
+    want = str(want or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", want):
+        raise ValueError(f"{url}: no SHA-256 to check it against")
+    have = S.mirror_get(url)
+    if have and have["sha256"] == want:
+        S.run("update mirror set item=?, version=?, license=?, source=?, public=? where url=?", meta["item"],
+              meta["version"], meta["license"], meta["source"], meta["public"], url)
+        return
+    data = fetch(url)
+    got = hashlib.sha256(data).hexdigest()
+    if got != want:
+        raise ValueError(f"{url}: SHA-256 {got[:16]}… does not match the expected {want[:16]}…; not kept")
+    S.mirror_put(url, data, "file", meta)
+    log(f"mirrored {url} ({len(data)} bytes)")
+
+
+def mirror_sync(S, entries, fetch=fetch_upstream, log=print):
+    """Copy each listed helper program onto the portal, pinned to the listed version and checked against its
+    SHA-256 (the list's own, or GitHub's published digest). A GitHub entry also stores that release's JSON, cut
+    down to the listed files, so the app's own "which file?" question is answered by the same pinned copy."""
+    for e in entries:
+        meta = {"item": e["item"], "version": e["version"], "license": e["license"], "source": e.get("source", ""),
+                "public": 1 if e.get("public") else 0}
+        if "url" in e:
+            _mirror_one(S, e["url"], e["sha256"], meta, fetch, log)
+            continue
+        repo, tag = e["github"], e["tag"]
+        api = f"https://api.github.com/repos/{repo}/releases/tags/{tag}"
+        rel = json.loads(fetch(api))
+        pats = [re.compile(p) for p in e["assets"]]
+        keep = [a for a in rel.get("assets", []) if any(p.search(a.get("name", "")) for p in pats)]
+        if not keep:
+            raise ValueError(f"{e['item']}: none of the listed files is in {repo} {tag}")
+        for a in keep:
+            u = str(a.get("browser_download_url") or "")
+            if not u.startswith(f"https://github.com/{repo}/releases/download/"):
+                raise ValueError(f"{a.get('name')}: unexpected download address {u}")
+            d = str(a.get("digest") or "")
+            if not d.startswith("sha256:"):
+                raise ValueError(f"{a.get('name')}: GitHub published no SHA-256 for it; not mirrored")
+            _mirror_one(S, u, d[7:], meta, fetch, log)
+        slim = {k: rel.get(k) for k in ("tag_name", "name", "published_at", "body", "html_url")}
+        slim["assets"] = [{k: a.get(k) for k in ("id", "name", "size", "digest", "browser_download_url", "content_type")}
+                          for a in keep]
+        doc = json.dumps(slim).encode()
+        for u in [api] + ([f"https://api.github.com/repos/{repo}/releases/latest"] if e.get("latest") else []):
+            S.mirror_put(u, doc, "json", meta)
 
 
 class Store:
@@ -245,7 +308,7 @@ class Store:
 
     # ---- releases
     def rel_dir(self, product, version):
-        if not re.fullmatch(r"[a-z0-9\-]{1,40}", product) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        if product not in PRODUCT_SLUGS or not re.fullmatch(r"\d+\.\d+\.\d+", version):
             raise ValueError("bad product or version")
         return os.path.join(self.data, "releases", product, version)
 
@@ -292,6 +355,34 @@ class Store:
                 os.remove(os.path.join(od, n))
             self.run("delete from releases where product=? and version=?", product, r["version"])
         return files
+
+    def releases(self, product):
+        rows = self.q("select * from releases where product=? and live=1", product)
+        return sorted(rows, key=lambda r: tuple(int(x) for x in r["version"].split(".")), reverse=True)
+
+    # ---- mirror of the helper programs the app downloads
+    def mirror_path(self, row):
+        return os.path.join(self.data, "mirror", row["sha256"])
+
+    def mirror_get(self, url):
+        r = self.one("select * from mirror where url=?", str(url or ""))
+        return r if r and os.path.isfile(self.mirror_path(r)) else None
+
+    def mirror_put(self, url, data, kind, meta):
+        sha = hashlib.sha256(data).hexdigest()
+        d = os.path.join(self.data, "mirror")
+        os.makedirs(d, exist_ok=True)
+        tmp = os.path.join(d, "." + sha + ".part")
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, os.path.join(d, sha))
+        self.run("insert or replace into mirror(url, sha256, size, kind, item, version, license, source, public, added) "
+                 "values(?,?,?,?,?,?,?,?,?,?)", url, sha, len(data), kind, meta["item"], meta["version"],
+                 meta["license"], meta["source"], meta["public"], now())
+        return sha
+
+    def mirror_files(self):
+        return self.q("select * from mirror where kind='file' order by item collate nocase, url")
 
     def latest(self, product=PRODUCT):
         rows = self.q("select * from releases where product=? and live=1", product)
@@ -354,10 +445,13 @@ PRODUCTS = [
 ]
 
 
+PRODUCT_SLUGS = [p["slug"] for p in PRODUCTS]
+
+
 def page(title, body, user=None, brand="cdas"):
     # every table scrolls inside its own box on a small screen, reachable by keyboard
     body = body.replace("<table>", '<div class="tw" tabindex="0"><table>').replace("</table>", "</table></div>")
-    nav = ('<a href="/portal">My portal</a>' + ('<a href="/admin">Admin</a>' if user and user["admin"] else "") +
+    nav = ('<a href="/portal">My portal</a><a href="/downloads">Downloads</a>' + ('<a href="/admin">Admin</a>' if user and user["admin"] else "") +
            '<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="%s">'
            '<button class="linkbtn">Sign out</button></form>' % esc(user["csrf"])) if user else '<a href="/login">Staff sign in</a>'
     return f"""<!DOCTYPE html><html lang="en" data-brand="{esc(brand)}"><head><meta charset="utf-8">
@@ -426,13 +520,77 @@ def portal_page(S, user, new_key_text=None, error=None):
     body = f"""<section class="hero"><h1>Hello, {esc(user['name'])}</h1><p class="lead">Download CD Archive Station,
 then start it and paste your activation key. Updates come from here by themselves once a PC is activated.</p></section>
 {err}{shown}<section class="card"><h2>Download CD Archive Station</h2>{dl}
-<p class="muted">Windows: the .msi file. Fedora: the .rpm. Ubuntu or Debian: the .deb.</p></section>
+<p class="muted">Windows: the .msi file. Fedora: the .rpm. Ubuntu or Debian: the .deb.</p>
+<p><a href="/downloads">All kept versions, other software and helper programs</a></p></section>
 <section class="card"><h2>My activation keys</h2><table><thead><tr><th>Key</th><th>Made</th><th>State</th></tr></thead>
 <tbody>{krows}</tbody></table><form method="post" action="/portal/new-key"><input type="hidden" name="csrf" value="{esc(user['csrf'])}">
 <button class="btn primary">Make a new key</button></form><p class="muted">One key works on up to {MAX_MACHINES} PCs.</p></section>
 <section class="card"><h2>My PCs</h2><table><thead><tr><th>PC</th><th>Version</th><th>Last check</th><th><span class="vh">Remove</span></th></tr></thead>
 <tbody>{arows}</tbody></table><p class="muted">Remove a PC you no longer use to free its place. It stops at its next check.</p></section>"""
     return page("My portal", body, user)
+
+
+def fmt_size(n):
+    return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{max(1, round(n / 1e3))} KB"
+
+
+def file_kind(name):
+    n = name.lower()
+    if n.endswith(".msi"):
+        return "Windows installer (.msi)"
+    if n.endswith(".ps1") and n.startswith("install-"):
+        return "Windows installer without MSI (PowerShell)"
+    if n.endswith(".exe") and ("setup" in n or "install" in n):
+        return "Windows installer (.exe)"
+    if n.endswith(".rpm"):
+        return "Fedora / Red Hat package (.rpm)"
+    if n.endswith(".deb"):
+        return "Ubuntu / Debian package (.deb)"
+    if "patch" in n or n.endswith((".msp", ".patch", ".zip")):
+        return "Patch or update"
+    return "Other file"
+
+
+def downloads_page(S, user):
+    secs = []
+    for p in PRODUCTS:
+        rels = S.releases(p["slug"])
+        if not rels:
+            body = '<p class="muted">Nothing has been published here yet.</p>'
+        else:
+            parts = []
+            for i, r in enumerate(rels):
+                files = json.loads(r["files"])
+                rows = "".join(f'<tr><td><a href="/portal/download/{esc(p["slug"])}/{esc(r["version"])}/{esc(f["name"])}">'
+                               f'{esc(f["name"])}</a></td><td>{esc(file_kind(f["name"]))}</td>'
+                               f'<td>{fmt_size(f["size"])}</td><td><code>{esc(f["sha256"][:16])}…</code></td></tr>'
+                               for f in files)
+                notes = (f'<details><summary>What changed</summary><pre class="notes">{esc(r["notes"])}</pre></details>'
+                         if r["notes"].strip() else "")
+                tag = " (newest)" if i == 0 else ""
+                parts.append(f'<details class="rel"{" open" if i == 0 else ""}><summary>Version {esc(r["version"])}{tag}'
+                             f' <span class="muted">published {fmt_t(r["published"])}</span></summary>'
+                             f'<table><thead><tr><th>File</th><th>Type</th><th>Size</th><th>SHA-256</th></tr></thead>'
+                             f'<tbody>{rows}</tbody></table>{notes}</details>')
+            body = "".join(parts)
+        logo = f'<img src="{p["logo"]}" alt="" width="32" height="32">' if p["logo"] else ""
+        secs.append(f'<section class="card" data-brand="{p["brand"]}"><h2 class="dlh">{logo}{esc(p["name"])}</h2>{body}</section>')
+    by = {}
+    for m in S.mirror_files():
+        by.setdefault((m["item"], m["version"], m["license"], m["source"]), []).append(m)
+    hrows = "".join(
+        f'<tr><td>{esc(k[0])}</td><td>{esc(k[1])}</td><td>{esc(k[2])}</td><td>'
+        + "<br>".join(f'<a href="/api/v1/mirror?url={esc(urllib.parse.quote(m["url"], safe=""))}">'
+                      f'{esc(m["url"].rsplit("/", 1)[-1])}</a> <span class="muted">{fmt_size(m["size"])}</span>' for m in ms)
+        + "</td><td>" + (f'<a href="{esc(k[3])}" rel="noopener">Source</a>' if k[3].startswith("https://") else "") + "</td></tr>"
+        for k, ms in by.items()) or '<tr><td colspan="5" class="muted">No helper programs are mirrored yet.</td></tr>'
+    helpers = f"""<section class="card"><h2>Helper programs</h2><p class="muted">CD Archive Station downloads these
+by itself when it needs them, from this copy first. Each one is pinned to a version we tested and checked by its SHA-256,
+so a new outside release can't break an install.</p><table><thead><tr><th>Program</th><th>Version</th><th>Licence</th>
+<th>Files</th><th><span class="vh">Source code</span></th></tr></thead><tbody>{hrows}</tbody></table></section>"""
+    return page("Downloads", f"""<section class="hero"><h1>Downloads</h1><p class="lead">Installers, Linux packages and
+updates for our software, the newest three versions of each, plus the helper programs CD Archive Station uses.</p></section>
+{"".join(secs)}{helpers}""", user)
 
 
 def admin_page(S, user, invite_link=None, error=None):
@@ -489,6 +647,7 @@ class Limiter:
 
 LOGIN_LIMIT = Limiter(10)
 ACTIVATE_LIMIT = Limiter(20)
+MIRROR_LIMIT = Limiter(120)
 CSP = ("default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; "
        "frame-ancestors 'none'")
 
@@ -572,10 +731,12 @@ class Portal(BaseHTTPRequestHandler):
         with open(p, "rb") as f:
             self.send(200, f.read(), ctype + ("; charset=utf-8" if ctype == "text/css" else ""))
 
-    def send_file(self, path, name):
+    def send_file(self, path, name, ctype="application/octet-stream", extra=None):
         size = os.path.getsize(path)
         self.send_response(200)
-        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Type", ctype)
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.send_header("Content-Length", str(size))
         self.send_header("Content-Disposition", f'attachment; filename="{name}"')
         self.send_header("Cache-Control", "no-store")
@@ -596,6 +757,8 @@ class Portal(BaseHTTPRequestHandler):
             return self.js(200, {"ok": True})
         if path.startswith("/api/v1/updates/"):
             return self.updates(path[len("/api/v1/updates"):])
+        if path == "/api/v1/mirror":
+            return self.mirror()
         u = self.user()
         if path == "/":
             return self.send(200, home_page(u))
@@ -616,6 +779,8 @@ class Portal(BaseHTTPRequestHandler):
             return self.redirect("/login")
         if path == "/portal":
             return self.send(200, portal_page(S, u))
+        if path == "/downloads":
+            return self.send(200, downloads_page(S, u))
         m = re.fullmatch(r"/portal/download/([a-z0-9\-]+)/(\d+\.\d+\.\d+)/([\w.\-]+)", path)
         if m:
             r = S.one("select * from releases where product=? and version=?", m.group(1), m.group(2))
@@ -628,6 +793,21 @@ class Portal(BaseHTTPRequestHandler):
                 return self.send(403, page("Not allowed", "<h1>Admins only</h1>", u))
             return self.send(200, admin_page(S, u))
         return self.send(404, page("Not found", "<h1>Not found</h1>", u))
+
+    def mirror(self):
+        if not MIRROR_LIMIT.ok(self.ip()):
+            return self.js(429, {"message": "Too many downloads at once. Wait a minute."})
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        url = (q.get("url") or [""])[0]
+        row = self.S.mirror_get(url)
+        if not row:
+            return self.js(404, {"message": "Not mirrored"})
+        if not row["public"] and not (self.S.activation(self.bearer()) or self.user()):
+            return self.js(401, {"message": "Activate this PC or sign in to the staff portal first."})
+        name = re.sub(r"[^\w.\-]", "_", url.rstrip("/").rsplit("/", 1)[-1])[:120] or "file"
+        if row["kind"] == "json":
+            return self.send_file(self.S.mirror_path(row), name + ".json", "application/json", {"X-Sha256": row["sha256"]})
+        return self.send_file(self.S.mirror_path(row), name, extra={"X-Sha256": row["sha256"]})
 
     def updates(self, rest):
         """The GitHub-shaped feed CD Archive Station's updater reads, for activated PCs only."""
@@ -800,8 +980,16 @@ def main(argv=None):
     i.add_argument("--email", required=True)
     i.add_argument("--admin", action="store_true")
     i.add_argument("--host", default="software.geneticrx.online")
+    m = sub.add_parser("mirror", help="copy the helper programs in a list (portal/mirror.json) onto the portal")
+    m.add_argument("--data", required=True)
+    m.add_argument("--list", required=True)
     a = ap.parse_args(argv)
     S = Store(a.data)
+    if a.cmd == "mirror":
+        with open(a.list, encoding="utf-8") as f:
+            mirror_sync(S, json.load(f)["helpers"])
+        print(f"{len(S.mirror_files())} helper files mirrored")
+        return
     if a.cmd == "invite":
         print(f"https://{a.host}/invite/{S.invite(a.email, a.admin)}")
         return
