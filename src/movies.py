@@ -190,25 +190,76 @@ def _scrambled(buf):
     return False
 
 
+SPOTS = 16                                     # sectors sampled per title-set file
+CSS_REFUSED = "This DVD is copy-protected (CSS), so the drive won't hand over its video. CD Archive Station " \
+              "doesn't remove copy protection, so it can't make an MP4 from this disc. Home-made DVDs and " \
+              "video files work."
+
+
+def _is_css_code(code):
+    """True for Windows' DVD copy-protection answers: STG_E_STATUS_COPY_PROTECTION_FAILURE (0x80030305)
+    to STG_E_CSS_REGION_MISMATCH / RESETS_EXHAUSTED (0x8003030A-B), e.g. "the sector is encrypted"."""
+    return 0x80030305 <= (code or 0) & 0xFFFFFFFF <= 0x8003030B
+
+
+def _read_sector(path, offset):
+    with open(path, "rb", buffering=0) as fh:
+        fh.seek(offset)
+        return fh.read(SECTOR)
+
+
+def _copy_protection_error(path, offset):
+    """Read one sector the Windows way to learn why it failed (Python only reports EINVAL)."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes as w
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateFileW.restype = w.HANDLE
+        k.VirtualAlloc.restype = ctypes.c_void_p
+        h = k.CreateFileW(str(path), 0x80000000, 1, None, 3, 0x20000000, None)      # unbuffered read
+        if not h or h == ctypes.c_void_p(-1).value:
+            return False
+        buf = k.VirtualAlloc(None, SECTOR, 0x3000, 4)
+        try:
+            hi = w.LONG(offset >> 32)
+            k.SetFilePointer(w.HANDLE(h), w.LONG(offset & 0xFFFFFFFF), ctypes.byref(hi), 0)
+            n = w.DWORD()
+            if k.ReadFile(w.HANDLE(h), ctypes.c_void_p(buf), SECTOR, ctypes.byref(n), None):
+                return False
+            return _is_css_code(ctypes.get_last_error())
+        finally:
+            k.VirtualFree(ctypes.c_void_p(buf), 0, 0x8000)
+            k.CloseHandle(w.HANDLE(h))
+    except (OSError, AttributeError, ValueError):
+        return False
+
+
 def check_not_encrypted(vobs):
-    """Raise Encrypted for a CSS-protected DVD. Reads a few sectors spread over the title set's files."""
-    readable = 0
+    """Raise Encrypted for a CSS-protected DVD, in seconds. Samples SPOTS sectors spread over each title-set file.
+    A protected disc shows as scrambled data, as Windows' copy-protection answer, or as most spots refused (the few
+    plain sectors of a protected movie are its navigation packs, so a 3-spot check could miss it)."""
+    tried = refused = 0
     for f in vobs:
         n = _size(f) // SECTOR
-        for k in (n // 4, n // 2, 3 * n // 4):
+        if not n:
+            continue
+        for k in sorted({n * j // SPOTS for j in range(SPOTS)}):
+            tried += 1
             try:
-                with open(f, "rb") as fh:
-                    fh.seek(k * SECTOR)
-                    buf = fh.read(SECTOR * 32)
+                buf = _read_sector(f, k * SECTOR)
             except OSError:
+                refused += 1
+                if _copy_protection_error(f, k * SECTOR):
+                    raise Encrypted(CSS_REFUSED)
                 continue
-            readable += 1
             if _scrambled(buf):
-                raise Encrypted("This DVD is encrypted (CSS): it is a commercial disc, not a home recording. "
-                                "CD Archive Station doesn't copy encrypted discs.")
-    if vobs and not readable:
-        raise Encrypted("The drive refuses to read this DVD's video at all, which is what an encrypted (CSS) "
-                        "commercial DVD does. CD Archive Station doesn't copy encrypted discs.")
+                raise Encrypted(CSS_REFUSED)
+    if tried and refused * 2 > tried:
+        raise Encrypted("The drive refuses to read most of this DVD's video, which is what a copy-protected (CSS) "
+                        "commercial DVD does. CD Archive Station doesn't remove copy protection, so it can't make an "
+                        "MP4 from this disc. If it is a home-made DVD, clean it and try again.")
 
 
 # ---------------------------------------------------------------- copying with bad-sector tolerance

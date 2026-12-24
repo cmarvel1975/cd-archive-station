@@ -748,9 +748,9 @@ body:not(.lx) .lx-only{display:none!important}
           <div class="card glass" id="mv-setup" style="display:none"><h2>2. Name it and start</h2>
             <div id="mv-items" style="margin-bottom:12px"></div>
             <div class="frow"><div><label class="f" for="mv-title">Movie title (detected from disc when available)</label><input class="in" id="mv-title" placeholder="e.g. Christmas 1994" maxlength="80"></div>
-              <div><label class="f" for="mv-disc">Disc</label><input class="in" id="mv-disc" type="number" min="1" max="99" placeholder="auto"></div></div>
-            <div class="frow"><div><label class="f" for="mv-encoder">Encoding device</label><select class="in" id="mv-encoder">
-              <option value="auto" selected>Automatic · NVIDIA GPU first, CPU fallback</option><option value="gpu">NVIDIA GPU</option><option value="cpu">CPU</option></select></div>
+              <div><label class="f" for="mv-disc">Disc</label><input class="in" id="mv-disc" type="number" min="1" max="99" value="1" title="Which disc of this movie this is. Filled in for you: 1 for a new movie, the next number for its other discs."></div></div>
+            <div class="frow" style="grid-template-columns:3fr 2fr"><div><label class="f" for="mv-encoder">Encoding device</label><select class="in" id="mv-encoder">
+              <option value="auto" selected>Automatic · GPU, else CPU</option><option value="gpu">NVIDIA GPU</option><option value="cpu">CPU</option></select></div>
               <div><label class="f" for="mv-quality">Quality</label><select class="in" id="mv-quality">
               <option value="best" selected>Best quality</option><option value="high">High quality</option><option value="good">Balanced</option><option value="small">Smaller files</option></select></div></div>
             <div class="fone"><label class="f" for="mv-codec">Video format</label><select class="in" id="mv-codec">
@@ -759,6 +759,7 @@ body:not(.lx) .lx-only{display:none!important}
               <option value="0" selected>Off · one continuous movie</option><option value="680">CD-R · about 680 MB per part</option><option value="1024">1 GB per part</option><option value="2048">2 GB per part</option><option value="4300">DVD-sized · about 4.3 GB per part</option></select></div>
             <p class="muted" style="font-size:13px;margin:10px 0 0">One continuous MP4 is the default. Optional splitting creates numbered MP4 parts. Original disc files are always retained unchanged.</p>
             <button class="btn primary" id="mv-go" style="width:100%;margin-top:14px">Create movie MP4</button>
+            <div id="mv-goerr" role="alert" style="margin-top:10px"></div>
           </div>
           <div class="card glass" id="mv-prog" style="display:none"><h2>Backing up <span class="sub" id="mv-ptitle"></span><button class="iconbtn" id="mv-stop" style="display:none;width:32px;height:32px;border-radius:9px" title="Stop copying the disc" aria-label="Stop copying the disc"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></button></h2>
             <div id="mv-msg"></div><div class="mvbar"><i id="mv-fill"></i></div></div>
@@ -1043,8 +1044,17 @@ function mvShow(r) {
   $('#mv-items').innerHTML = '<label class="f">Choose the movie title set or segments to combine into one MP4</label>' + r.items.map(i => `<label class="check" style="font-size:14px;padding:3px 0"><input type="checkbox" value="${esc(i.id)}" ${i === big ? 'checked' : ''}> ${esc(i.name)} <span class="muted">· ${fmtB(i.size)}${i.main ? ' · main feature' : ''}</span></label>`).join('')
     + (r.items.some(i => (i.chapters || []).length > 1) ? '<p class="muted" style="font-size:13px;margin:6px 0 0">One title set chosen: its DVD chapters go into the MP4, and every audio language is kept.</p>' : '');
   if (!$('#mv-title').value) $('#mv-title').value = /^[A-Z]:\\?$/i.test(r.label) ? '' : r.label.replace(/_/g, ' ');
+  $('#mv-disc').value = r.next_disc || 1;
+  if ($('#mv-title').value.trim().toUpperCase() !== r.label.replace(/_/g, ' ').toUpperCase()) mvDiscFor($('#mv-title').value);
+  $('#mv-goerr').innerHTML = '';
   $('#mv-setup').style.display = '';
 }
+// the Disc box follows the title: 1 for a new movie, else the next number not yet in the library
+async function mvDiscFor(title) {
+  try { const r = await mvOp({op:'next_disc', title}); if ($('#mv-title').value === title) $('#mv-disc').value = r.disc || 1; }
+  catch (e) { if (!$('#mv-disc').value) $('#mv-disc').value = 1; }
+}
+$('#mv-title').onchange = () => mvDiscFor($('#mv-title').value);
 async function mvScan(body, btn) {
   btn.disabled = true; $('#mv-found').textContent = body.op === 'scan' ? 'Reading the disc…' : 'Waiting for your pick…';
   try { mvShow(await mvOp(body)); if (!MV.scan) $('#mv-found').textContent = ''; }
@@ -1055,12 +1065,17 @@ $('#mv-scan').onclick = () => mvScan({op:'scan', source:$('#mv-drive').value}, $
 $('#mv-file').onclick = () => mvScan({op:'pick'}, $('#mv-file'));
 $('#mv-folder').onclick = () => mvScan({op:'pick_folder'}, $('#mv-folder'));
 $('#mv-go').onclick = async () => {
-  if (!MV.scan) return;
+  const btn = $('#mv-go'), say = m => { $('#mv-goerr').innerHTML = `<div class="verdict warn">${esc(m)}</div>`; toast(m); };
+  $('#mv-goerr').innerHTML = '';
+  if (!MV.scan) { say('Scan the disc again first (press Scan the disc above), then press Create movie MP4.'); return; }
   const items = [...document.querySelectorAll('#mv-items input:checked')].map(x => x.value);
-  if (!items.length) { toast('Tick at least one video.'); return; }
+  if (!items.length) { say('Tick at least one video.'); return; }
+  if (!$('#mv-disc').value || Number($('#mv-disc').value) < 1) $('#mv-disc').value = MV.scan.next_disc || 1;
+  btn.disabled = true; btn.textContent = 'Starting…';
   try { await mvOp({op:'start', source:MV.scan.source, items, title:$('#mv-title').value, disc:$('#mv-disc').value, quality:$('#mv-quality').value, encoder:$('#mv-encoder').value, codec:$('#mv-codec').value, split_mb:Number($('#mv-split').value || 0)});
-    MV.watch = true; $('#mv-setup').style.display = 'none'; }
-  catch (e) { toast(e.message); }
+    MV.watch = true; $('#mv-setup').style.display = 'none'; toast('Movie started. Its progress shows above.'); }
+  catch (e) { say(e.message); }
+  finally { btn.disabled = false; btn.textContent = 'Create movie MP4'; }
 };
 function drawMovie(m) {
   if (!m || !m.stage) { $('#mv-prog').style.display = 'none'; return; }
