@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.23.0"
+APP_VERSION = "0.23.1"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -1788,7 +1788,7 @@ def _dl_run(j, check=None):
     import iaget
     IA_STOP.clear()
     IA_STATE.update(stage="working", message="Asking archive.org for the file list", got=0, total=j.get("size", 0),
-                    title=j["title"], id=j["item"], qid=j["qid"], package="", library="", status="")
+                    title=j["title"], id=j["item"], qid=j["qid"], package="", library="", status="", unit="")
     try:
         it = iaget.item(j["item"])
         it.setdefault("albums", [])
@@ -2061,24 +2061,33 @@ RISKY_EXT = (".exe", ".com", ".bat", ".cmd", ".scr", ".pif", ".msi", ".dll", ".j
 
 def _ia_check_collection(folder, files, check=None, scan=None):
     """Virus check a whole collection: each program or archive in it on its own (VirusTotal and the PC's scanner),
-    then one scan of the whole folder by the PC's own scanner. A threat deletes the download."""
+    then the PC's own scanner over every folder of it. A threat deletes the download."""
     import safety
     risky = [f for f in files if f["path"].lower().endswith(RISKY_EXT)]
     verdicts = _ia_check_all(folder, [dict(f, name=f["path"]) for f in risky], check) if risky else []
-    IA_STATE.update(message=f"Checking all {len(files):,} files for viruses (one scan of the whole folder; a big "
-                            "collection takes a while)", got=0, total=0)
-    r = (scan or (lambda p: safety.defender_scan(p, timeout=12 * 3600)))(folder)
     av = "Windows Defender" if os.name == "nt" else "ClamAV"
-    if r.get("ran") and r.get("threat"):
-        hostos.rmtree(folder, ignore_errors=True)
-        raise RuntimeError(f"Refused: {av} found a threat" + (f" ({r['name']})" if r.get("name") else "") +
-                           " in the collection. The download was deleted.")
-    if not r.get("ran"):
-        why = r.get("error") or ("ClamAV is not installed (sudo dnf install clamav / sudo apt install clamav)"
-                                 if os.name != "nt" else "Windows Defender did not run")
-        raise RuntimeError(f"The collection could not be checked for viruses: {why}. The download is kept in {folder}: "
-                           "fix that, then press Download again (nothing is downloaded twice).")
-    return sorted(set(verdicts)) + [f"{av}: clean (whole folder, {len(files):,} files)"]
+    # The PC's scanner, one top folder at a time (one artist, say), so the page shows how far it is and a long
+    # collection never waits on a single scan of many hours. Loose files at the top are scanned one by one.
+    parts = sorted({f["path"].split("/")[0] for f in files}, key=str.lower)
+    scan = scan or (lambda p: safety.defender_scan(p, timeout=4 * 3600))
+    for i, part in enumerate(parts):
+        IA_STATE.update(message=f"Checking for viruses: folder {i + 1} of {len(parts):,} ({part})", got=i, total=len(parts),
+                        unit="folders")
+        p = os.path.join(folder, part)
+        if not os.path.exists(p):
+            continue
+        r = scan(p)
+        if r.get("ran") and r.get("threat"):
+            hostos.rmtree(folder, ignore_errors=True)
+            raise RuntimeError(f"Refused: {av} found a threat" + (f" ({r['name']})" if r.get("name") else "") +
+                               f" in {part} of the collection. The download was deleted.")
+        if not r.get("ran"):
+            why = r.get("error") or ("ClamAV is not installed (sudo dnf install clamav / sudo apt install clamav)"
+                                     if os.name != "nt" else "Windows Defender did not run")
+            raise RuntimeError(f"The collection could not be checked for viruses: {why}. The download is kept in {folder}: "
+                               "fix that, then press Download again (nothing is downloaded twice).")
+    IA_STATE.update(got=0, total=0, unit="")
+    return sorted(set(verdicts)) + [f"{av}: clean (every folder, {len(files):,} files)"]
 
 
 def ia_collection(it, col, title, check=None, scan=None):

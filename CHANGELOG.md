@@ -1,12 +1,17 @@
 # Changelog
 
+## [0.23.1] - 2026-12-24
+
+### Changed
+- The virus check at the end of a whole-collection download now goes folder by folder (one artist at a time) and the Downloads page shows how far it is ("Checking for viruses: folder 12 of 120 (2Pac)"), instead of one long scan of the whole collection with nothing moving.
+
 ## [0.23.0] - 2026-12-24
 
 ### Added
 - **Audio Library.** Music downloaded with Internet Archive Search now has a library of its own, apart from the game discs' music. Every artist gets a folder and every album a folder inside it (audio/Artist/Album/), so songs of different artists never mix, and each song is named "01 - Title" so any music player lists them in order. The artist, album, song titles and track numbers come from archive.org's own details of the item.
 - On Internet Archive Search, **Music and audio** now finds albums and songs (MP3, FLAC, Ogg), and the words you type match the artist as well as the title. An item shows "Music, to the Audio Library" with one Download for the whole album. Each song comes in the best format archive.org has (FLAC first, then the best MP3), is checked against archive.org's SHA-1 and for viruses like every other download, and goes through the download queue.
 - The Audio Library page: artists, then their albums, then the songs. Play a song or a whole album right in the app, open a song in your PC's own music player, open the album's folder, see its archive.org page, or delete it. Search covers artists, albums and song titles.
-- **A whole music collection in one click.** Some archive.org items are big collections already sorted into artist and album folders (such as "RAP US": 9,875 songs, 76 GB). For those, the item shows one Download that takes everything in it (songs, covers, booklets) into one Audio Library folder named after it, with its own folders kept inside. Nothing to pick. The Download button on a search result does the same. Names Windows can't use (such as "?" or a trailing space) are cleaned, and paths that are too long are shortened so every program can open them. A stopped download goes on where it stopped without checking finished songs again. Programs and zip files inside are virus checked one by one, then the PC's own scanner checks the whole folder in one go. In the Audio Library, a collection opens folder by folder; play a song or a whole folder, open its folder, or delete it.
+- **A whole music collection in one click.** Some archive.org items are big collections already sorted into artist and album folders (such as "RAP US": 9,875 songs, 76 GB). For those, the item shows one Download that takes everything in it (songs, covers, booklets) into one Audio Library folder named after it, with its own folders kept inside. Nothing to pick. The Download button on a search result does the same. Names Windows can't use (such as "?" or a trailing space) are cleaned, and paths that are too long are shortened so every program can open them. A stopped download goes on where it stopped without checking finished songs again. Programs and zip files inside are virus checked one by one, then the PC's own scanner checks every folder of it. In the Audio Library, a collection opens folder by folder; play a song or a whole folder, open its folder, or delete it.
 
 ## [0.22.2] - 2026-12-24
 
