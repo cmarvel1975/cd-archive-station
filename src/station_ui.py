@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.22.1"
+APP_VERSION = "0.22.2"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -2511,6 +2511,12 @@ def patch_op(d):
     return False, "Unknown patch action."
 
 
+def _next_disc(title):
+    import movies
+    title = title.strip()
+    return movies.next_disc(movies_root(), movies.safe_package(title)) if title else 1
+
+
 def movie_op(d):
     import movies
     op = d.get("op")
@@ -2554,7 +2560,11 @@ def movie_op(d):
         r = movies.scan(src)
         MOVIE_SCANS.clear()
         MOVIE_SCANS[r["source"]] = r
-        return True, {k: v for k, v in r.items()} | {"items": [{k: i[k] for k in ("id", "name", "size")} for i in r["items"]]}
+        label = "" if re.fullmatch(r"[A-Za-z]:\\?", r.get("label") or "") else (r.get("label") or "").replace("_", " ")
+        return True, {k: v for k, v in r.items()} | {"items": [{k: i[k] for k in ("id", "name", "size")} for i in r["items"]],
+                                                     "next_disc": _next_disc(label)}
+    if op == "next_disc":                      # the Disc box follows the title: 1 for a new movie, else the next free number
+        return True, {"disc": _next_disc(str(d.get("title", ""))[:80])}
     if op == "start":
         if movie_busy():
             return False, "A movie backup is already running."

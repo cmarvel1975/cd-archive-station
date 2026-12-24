@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.22.2] - 2026-12-24
+
+### Fixed
+- **Create movie MP4 no longer does nothing.** The Disc box now fills itself in (1 for a new movie, the next free number for a movie's other discs) and follows the title when you change it. The button always answers: it shows "Starting…", and if the movie can't start, the reason appears in a box under the button instead of the button staying silent. If the scan was lost, it tells you to press Scan the disc again.
+- The Encoding device and Quality boxes in the movie form no longer cut their text off.
+
 ## [0.22.1] - 2026-12-24
 
 ### Added
