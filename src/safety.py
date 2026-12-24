@@ -113,18 +113,18 @@ def _mpcmdrun():
     return None
 
 
-def defender_scan(path):
+def defender_scan(path, timeout=300):
     """{'ran': bool, 'threat': bool, 'name'?, 'error'?}. MpCmdRun exits 0 when clean and 2 both when it found
     a threat and when the scan itself failed ("CmdTool: Failed with hr = 0x..."), so the text decides."""
     exe = _mpcmdrun()
     if not exe:
         if os.name != "nt":                         # Linux: ClamAV answers in the same shape
             import hostos
-            return hostos.clamav_scan(path)
+            return hostos.clamav_scan(path, timeout=timeout)
         return {"ran": False}
     try:
         r = subprocess.run([exe, "-Scan", "-ScanType", "3", "-File", os.path.abspath(path), "-DisableRemediation"],
-                           capture_output=True, timeout=300, creationflags=0x08000000 if os.name == "nt" else 0)
+                           capture_output=True, timeout=timeout, creationflags=0x08000000 if os.name == "nt" else 0)
     except (OSError, subprocess.SubprocessError):
         return {"ran": False}
     text = (r.stdout or b"").decode("utf-8", "replace") + (r.stderr or b"").decode("utf-8", "replace")

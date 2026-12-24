@@ -36,6 +36,7 @@ MAX_DISC = 10 << 30               # a dual-layer DVD is 8.5 GB: anything bigger 
 DISC = "Disc library"
 MOVIE = "Movie library"
 BOOK = "Book library"
+AUDIO = "Audio library"
 # (id, label, query, formats searched, the OS list applies, where a download goes)
 CONTENT = [
     ("games", "Games", 'mediatype:software AND (subject:(game OR games OR gaming) OR collection:(classicpcgames OR '
@@ -48,7 +49,8 @@ CONTENT = [
     ("books", "Books, documents and PDFs", "mediatype:texts",
      '(PDF OR "Text PDF" OR "Image Container PDF" OR "Additional Text PDF" OR EPUB)', False, BOOK),
     ("movies", "Movies and video", "mediatype:movies", '("ISO Image" OR "Cue Sheet" OR "MPEG4" OR "h.264")', False, MOVIE),
-    ("music", "Music and audio", "mediatype:audio", IMAGE_FORMATS, False, DISC),
+    ("music", "Music and audio", "mediatype:audio",
+     '("VBR MP3" OR Flac OR "Ogg Vorbis" OR "128Kbps MP3" OR "64Kbps MP3" OR "ISO Image" OR "Cue Sheet")', False, AUDIO),
 ]
 OS = [
     ("any", "Any", ""),
@@ -90,7 +92,8 @@ def build_query(content, os_id, words=""):
     ws = _words(words)
     if ws:
         t = " AND ".join(ws)
-        q += f" AND (title:({t}) OR subject:({t}) OR description:({t}))" if content == "books" else f" AND title:({t})"
+        q += (f" AND (title:({t}) OR subject:({t}) OR description:({t}))" if content == "books" else
+              f" AND (title:({t}) OR creator:({t}) OR subject:({t}))" if content == "music" else f" AND title:({t})")
     return q
 
 
@@ -190,6 +193,11 @@ def item(identifier):
     every = [f for f in d.get("files") or [] if f.get("name") and not str(f["name"]).lower().endswith(".torrent")]
     books = _books(every, entry)
     videos = _videos(every, entry)
+    collection = _collection(files, entry, m, identifier)
+    albums = [] if collection else _albums(every, entry, m)
+    collections = [collection] if collection else []
+    if collection:                                      # everything is in the one folder: no separate picks
+        discs, books, videos = [], [], []
     title = m.get("title")
     title = (title[0] if isinstance(title, list) and title else title) or identifier
     return {"id": identifier, "title": str(title), "year": str(m.get("year") or m.get("date") or "")[:4],
@@ -197,7 +205,7 @@ def item(identifier):
             "author": _first(m.get("creator")), "subjects": _list(m.get("subject"))[:12],
             "language": _first(m.get("language")), "description": _plain(_first(m.get("description")))[:600],
             "cover": any(f.get("name") == "__ia_thumb.jpg" for f in every),
-            "discs": discs, "books": books, "videos": videos}
+            "discs": discs, "books": books, "videos": videos, "albums": albums, "collections": collections}
 
 
 def _first(v):
@@ -257,6 +265,116 @@ def _videos(files, entry):
     return out[:MAX_LIST]
 
 
+# Best first. Lossless FLAC, then MP3s from the best bit rate down, then Ogg; a WAVE original comes as the FLAC
+# archive.org made from it (same sound, half the size), else as itself.
+AUDIO_RANK = ("Flac", "24bit Flac", "VBR MP3", "320Kbps MP3", "256Kbps MP3", "192Kbps MP3", "160Kbps MP3",
+              "128Kbps MP3", "96Kbps MP3", "64Kbps MP3", "Ogg Vorbis", "Apple Lossless Audio", "AIFF", "WAVE")
+AUDIO_EXT = (".flac", ".mp3", ".ogg", ".m4a", ".aif", ".aiff", ".wav")
+AUDIO_KIND = {".flac": "FLAC", ".mp3": "MP3", ".ogg": "Ogg", ".m4a": "AAC", ".aif": "AIFF", ".aiff": "AIFF", ".wav": "WAVE"}
+
+
+def _track_no(v):
+    m = re.match(r"\s*0*(\d{1,3})", str(v or ""))
+    return int(m.group(1)) if m else 0
+
+
+def _albums(files, entry, meta):
+    """[{name, artist, year, format, size, files: [{name, size, sha1, title, track}]}]: an audio item is one album,
+    one file per song (the best format archive.org has of it: see AUDIO_RANK)."""
+    audio = [f for f in files if f.get("format") in AUDIO_RANK and str(f["name"]).lower().endswith(AUDIO_EXT)]
+    songs = {}                                             # the original file each song comes from -> its copies
+    for f in audio:
+        key = f["name"] if f.get("source", "original") == "original" else (f.get("original") or f["name"])
+        songs.setdefault(key, []).append(f)
+    picked = []
+    for key, group in songs.items():
+        best = min(group, key=lambda f: AUDIO_RANK.index(f["format"]))
+        orig = next((f for f in group if f["name"] == key), best)
+        title = str(orig.get("title") or best.get("title") or "").strip() or _stem(os.path.basename(key)).replace("_", " ")
+        picked.append(dict(entry(best), title=title[:120], track=_track_no(orig.get("track") or best.get("track")),
+                           artist=str(orig.get("artist") or orig.get("creator") or "").strip()))
+    if not picked:
+        return []
+    picked.sort(key=lambda t: (t["track"] or 999, t["name"].lower()))
+    nos = [t["track"] for t in picked]
+    if 0 in nos or len(set(nos)) != len(nos):           # a compilation of songs tagged from other albums: 1, 1, 6...
+        for i, t in enumerate(picked, 1):
+            t["track"] = i
+    tags = [t["artist"] for t in picked if t["artist"]]
+    artist = _first(meta.get("creator")).strip() or (max(set(tags), key=tags.count) if tags else "")
+    title = _first(meta.get("title")).strip() or _first(meta.get("identifier"))
+    kinds = sorted({AUDIO_KIND[os.path.splitext(t["name"])[1].lower()] for t in picked})
+    for t in picked:
+        t.pop("artist")
+    return [{"name": title[:120], "artist": artist[:120], "year": str(meta.get("year") or meta.get("date") or "")[:4],
+             "format": " + ".join(kinds), "size": sum(t["size"] for t in picked), "files": picked[:MAX_LIST]}]
+
+
+# Not worth downloading: Windows and archive.org bookkeeping files, web shortcuts.
+JUNK_RE = re.compile(r"(^|/)(thumbs\.db|desktop\.ini|\.ds_store|__ia_thumb\.jpg)$|\.(url|torrent|db|ini|lnk)$", re.I)
+COLLECTION_KINDS = (("songs", AUDIO_EXT), ("pictures", (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp")),
+                    ("documents", (".pdf", ".epub", ".txt", ".nfo", ".log", ".cue", ".m3u", ".m3u8", ".sfv", ".md5")),
+                    ("videos", (".mp4", ".mkv", ".avi", ".mov", ".m4v", ".vob", ".mpg", ".mpeg", ".webm")))
+
+
+def _collection(files, entry, meta, identifier):
+    """An audio item that is a whole collection (songs in many folders, such as Artist/Album/..., or more songs than
+    one album holds): {name, artist, size, counts, files: every file the uploader put there, in its own folders}.
+    None for an item that is one album."""
+    if str(meta.get("mediatype") or "") not in ("audio", "etree"):
+        return None
+    keep = [f for f in files if not JUNK_RE.search(str(f["name"])) and f.get("format") != "Metadata"
+            and not str(f["name"]).startswith(identifier + "_")]
+    songs = [f for f in keep if str(f["name"]).lower().endswith(AUDIO_EXT)]
+    folders = {os.path.dirname(str(f["name"])) for f in songs}
+    if not songs or (len(folders) < 2 and len(songs) <= MAX_LIST):
+        return None
+    counts = {k: 0 for k, _ in COLLECTION_KINDS}
+    counts["other"] = 0
+    for f in keep:
+        k = next((k for k, ext in COLLECTION_KINDS if str(f["name"]).lower().endswith(ext)), "other")
+        counts[k] += 1
+    title = _first(meta.get("title")).strip() or identifier
+    out, taken = [], set()
+    for f in keep:
+        parts = local_parts(f["name"], taken)
+        if parts:
+            out.append(dict(entry(f), out_parts=parts, path="/".join(parts)))
+    return {"name": identifier, "title": title[:120], "artist": _first(meta.get("creator")).strip()[:120],
+            "size": sum(f["size"] for f in out), "counts": counts, "folders": len(folders), "songs": len(songs),
+            "files": out}
+
+
+LOCAL_MAX = 150          # characters of a file's path inside its collection: with the library folder in front it
+#                          stays under Windows' 260-character limit, so Explorer and every program can open it
+
+
+def local_parts(name, taken):
+    """The folders and file name a collection's file is saved as: each part cleaned the way every PC accepts (no
+    ? : * and no trailing spaces or dots), shortened so the whole path fits, and never the same as one already
+    taken (taken: a set of lower-case paths, updated). None for a name that leaves its folder ("..")."""
+    import audiolib
+    raw = str(name or "").split("/")
+    if not raw or any(p in ("", ".", "..") for p in raw) or "\\" in str(name) or len(raw) > 12:
+        return None
+    stem, ext = os.path.splitext(raw[-1])
+    ext = audiolib.clean(ext, 10) if ext and len(ext) <= 10 else ""
+    folders = [audiolib.clean(p, 60) or "_" for p in raw[:-1]]
+    while folders and sum(len(p) + 1 for p in folders) > LOCAL_MAX - 40:
+        longest = max(range(len(folders)), key=lambda i: len(folders[i]))
+        folders[longest] = audiolib.clean(folders[longest][:max(8, len(folders[longest]) - 10)], 60) or "_"
+    room = LOCAL_MAX - sum(len(p) + 1 for p in folders) - len(ext)
+    base = audiolib.clean(stem, max(8, room)) or "_"
+    n = 2
+    while True:
+        file = base + ext if n == 2 else f"{base[:max(8, room - 5)]} ({n - 1}){ext}"
+        key = "/".join(folders + [file]).lower()
+        if key not in taken:
+            taken.add(key)
+            return folders + [file]
+        n += 1
+
+
 HOST_RE = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.archive\.org")
 DIR_RE = re.compile(r"/[0-9]+/items/[A-Za-z0-9._-]+")
 
@@ -290,24 +408,24 @@ def _sha1(path):
     return h.hexdigest()
 
 
-def _safe_name(name):
+def _safe_name(name, depth=4):
     """A path inside the item ("Game.iso", "CD2/Game.cue"): no drive letters, backslashes, empty parts or "..",
     and never a torrent. Returns its parts."""
     n = str(name or "")
     parts = n.split("/")
-    if not n or "\\" in n or ":" in n or any(p in ("", ".", "..") for p in parts) or len(parts) > 4 or \
+    if not n or "\\" in n or ":" in n or any(p in ("", ".", "..") for p in parts) or len(parts) > depth or \
             n.lower().endswith(".torrent"):
         raise ValueError(f"archive.org lists a file this app won't download: {n}")
     return parts
 
 
-def download(identifier, disc, dest_dir, progress=None, cancelled=None):
+def download(identifier, disc, dest_dir, progress=None, cancelled=None, limit=MAX_DISC, verified=None, on_file=None):
     """Download one disc (from item()) into dest_dir. Returns the path of its ISO or CUE. Files already there with
     the right SHA-1 are kept; a .part file carries on where it stopped."""
     _check_id(identifier)
-    files = [dict(f, parts=_safe_name(f["name"])) for f in disc["files"]]
+    files = [dict(f, parts=f.get("out_parts") or _safe_name(f["name"])) for f in disc["files"]]
     total = sum(int(f.get("size") or 0) for f in files)
-    if total > MAX_DISC:
+    if limit and total > limit:
         raise RuntimeError(f"That is {total / 2 ** 30:.1f} GB: bigger than any one disc, so it isn't downloaded.")
     os.makedirs(dest_dir, exist_ok=True)
     for f in files:
@@ -324,10 +442,15 @@ def download(identifier, disc, dest_dir, progress=None, cancelled=None):
         out = f["out"]
         os.makedirs(os.path.dirname(out), exist_ok=True)
         size, want = int(f.get("size") or 0), (f.get("sha1") or "").lower()
+        if verified is not None and f["name"] in verified and os.path.isfile(out) and os.path.getsize(out) == size:
+            done += size                                # checked on an earlier try: no need to read it again
+            continue
         if os.path.isfile(out) and os.path.getsize(out) == size and (not want or _sha1(out) == want):
             done += size
             if progress:
                 progress(done, total)
+            if on_file:
+                on_file(f["name"])
             continue
         if size >= multiget.SPLIT_AT:                   # big: parallel pieces from every server that has it
             if meta is None:
@@ -343,6 +466,8 @@ def download(identifier, disc, dest_dir, progress=None, cancelled=None):
                 done += size
                 if progress:
                     progress(done, total)
+                if on_file:
+                    on_file(f["name"])
                 continue
             except multiget.NoRanges:
                 for p in (out + ".part", out + ".part.json"):          # no server sends pieces: one stream
@@ -382,4 +507,6 @@ def download(identifier, disc, dest_dir, progress=None, cancelled=None):
         done += size
         if progress:
             progress(done, total)
+        if on_file:
+            on_file(f["name"])
     return files[0]["out"]

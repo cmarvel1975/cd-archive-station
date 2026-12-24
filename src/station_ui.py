@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.22.2"
+APP_VERSION = "0.23.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -1791,6 +1791,8 @@ def _dl_run(j, check=None):
                     title=j["title"], id=j["item"], qid=j["qid"], package="", library="", status="")
     try:
         it = iaget.item(j["item"])
+        it.setdefault("albums", [])
+        it.setdefault("collections", [])
         kind = j["kind"]
         f = next((x for x in it[kind + "s"] if x["name"] == j["name"]), None)
         if not f:
@@ -1802,6 +1804,21 @@ def _dl_run(j, check=None):
                 raise RuntimeError(f"{have['title']} is already in your Book Library.")
             r = ia_book(it, f, j["title"], check, into=j.get("folder") or "")
             lib, msg = "books", f"{r['title']} is in your Book Library. Open Book Library to read it."
+        elif kind == "album":
+            import audiolib
+            have = audiolib.find(audio_root(), it["id"])
+            if have:
+                raise RuntimeError(f"{have['album']} is already in your Audio Library.")
+            r = ia_album(it, f, j["title"], check)
+            lib, msg = "audio", f"{r['title']} by {r['artist']} is in your Audio Library. Open Audio Library to play it."
+        elif kind == "collection":
+            import audiolib
+            have = audiolib.find(audio_root(), it["id"])
+            if have:
+                raise RuntimeError(f"{have['title']} is already in your Audio Library.")
+            r = ia_collection(it, f, j["title"], check)
+            lib, msg = "audio", (f"{r['title']} is in your Audio Library as one folder ({r['songs']:,} songs). "
+                                 "Open Audio Library to play it.")
         elif kind == "video":
             r = ia_video(it, f, j["title"], j["number"], check)
             lib, msg = "movies", f"{r['title']} disc {r['disc']} is in your Movie Library. Open Movie Library to play it."
@@ -1854,6 +1871,19 @@ def ia_have():
             if m:
                 add(m.group(1), "books", b.get("package", ""))
     except Exception:                                    # noqa: BLE001  a damaged book folder hides nothing else
+        pass
+    try:
+        import audiolib
+        for art in audiolib.library(audio_root()):
+            for a in art["albums"]:
+                m = re.match(r"https://archive\.org/details/([A-Za-z0-9._-]+)", a.get("source") or "")
+                if m:
+                    add(m.group(1), "audio", a["package"])
+        for c in audiolib.collections(audio_root()):
+            m = re.match(r"https://archive\.org/details/([A-Za-z0-9._-]+)", c.get("source") or "")
+            if m:
+                add(m.group(1), "audio", c["package"])
+    except Exception:                                    # noqa: BLE001  a damaged album folder hides nothing else
         pass
     import glob
     root = movies_root()
@@ -1939,6 +1969,10 @@ def books_root():
     return os.path.join(library_root(), "books")
 
 
+def audio_root():
+    return os.path.join(library_root(), "audio")
+
+
 def _ia_check_all(folder, files, check):
     """Virus check every file of a download: a threat deletes the download, an unchecked file keeps it."""
     import safety
@@ -1993,6 +2027,104 @@ def ia_book(it, book, title, check=None, into=""):
     return r
 
 
+def ia_album(it, album, title, check=None):
+    """Download one album of an archive.org audio item (every song, in the best format there), virus check each song
+    and file it in the Audio Library as <Artist>/<Album>."""
+    import audiolib
+    import iaget
+    folder = ia_folder(it["id"], "album")
+    if not inside_roots(folder):
+        raise ValueError("that download would land outside your library")
+    n = len(album["files"])
+    IA_STATE.update(message=f"Downloading {n} song{'s' if n != 1 else ''} of {title} from archive.org", got=0,
+                    total=album["size"])
+    iaget.download(it["id"], album, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b), cancelled=IA_STOP.is_set)
+    verdicts = _ia_check_all(folder, album["files"], check)
+    if it.get("cover"):
+        try:
+            iaget.download(it["id"], {"name": "__ia_thumb.jpg", "files": [{"name": "__ia_thumb.jpg", "size": 0, "sha1": ""}]},
+                           folder)
+        except Exception:                                # noqa: BLE001  an album without a cover still plays
+            pass
+    r = audiolib.add(audio_root(), folder, album["files"],
+                     {"artist": album.get("artist") or it.get("author", ""), "album": title, "year": album.get("year", ""),
+                      "item": it["id"], "source": it["url"], "license": it.get("license", ""),
+                      "description": it.get("description", ""),
+                      "virus_check": "; ".join(sorted(set(verdicts)))[:300] if verdicts else ""})
+    _ia_cleanup(folder)
+    return r
+
+
+RISKY_EXT = (".exe", ".com", ".bat", ".cmd", ".scr", ".pif", ".msi", ".dll", ".js", ".jse", ".vbs", ".vbe", ".wsf",
+             ".ps1", ".jar", ".lnk", ".hta", ".zip", ".rar", ".7z", ".cab", ".iso", ".bin", ".img")
+
+
+def _ia_check_collection(folder, files, check=None, scan=None):
+    """Virus check a whole collection: each program or archive in it on its own (VirusTotal and the PC's scanner),
+    then one scan of the whole folder by the PC's own scanner. A threat deletes the download."""
+    import safety
+    risky = [f for f in files if f["path"].lower().endswith(RISKY_EXT)]
+    verdicts = _ia_check_all(folder, [dict(f, name=f["path"]) for f in risky], check) if risky else []
+    IA_STATE.update(message=f"Checking all {len(files):,} files for viruses (one scan of the whole folder; a big "
+                            "collection takes a while)", got=0, total=0)
+    r = (scan or (lambda p: safety.defender_scan(p, timeout=12 * 3600)))(folder)
+    av = "Windows Defender" if os.name == "nt" else "ClamAV"
+    if r.get("ran") and r.get("threat"):
+        hostos.rmtree(folder, ignore_errors=True)
+        raise RuntimeError(f"Refused: {av} found a threat" + (f" ({r['name']})" if r.get("name") else "") +
+                           " in the collection. The download was deleted.")
+    if not r.get("ran"):
+        why = r.get("error") or ("ClamAV is not installed (sudo dnf install clamav / sudo apt install clamav)"
+                                 if os.name != "nt" else "Windows Defender did not run")
+        raise RuntimeError(f"The collection could not be checked for viruses: {why}. The download is kept in {folder}: "
+                           "fix that, then press Download again (nothing is downloaded twice).")
+    return sorted(set(verdicts)) + [f"{av}: clean (whole folder, {len(files):,} files)"]
+
+
+def ia_collection(it, col, title, check=None, scan=None):
+    """Download every file of an archive.org music collection (such as Artist/Album/... folders), in its own
+    folders, virus check it and put it in the Audio Library as one folder named after it."""
+    import audiolib
+    import iaget
+    folder = ia_folder(it["id"], "item")
+    if not inside_roots(folder):
+        raise ValueError("that download would land outside your library")
+    mark = folder + ".verified.txt"                     # files already checked: a resumed download skips them
+    try:
+        with open(mark, encoding="utf-8") as f:
+            verified = {ln.rstrip("\n") for ln in f if ln.strip()}
+    except OSError:
+        verified = set()
+    n, gb = len(col["files"]), col["size"] / 2 ** 30
+    done = [len(verified & {f["name"] for f in col["files"]})]
+
+    def said():
+        IA_STATE.update(message=f"Downloading {title}: file {min(done[0] + 1, n):,} of {n:,} ({gb:.1f} GB in all)")
+
+    def on_file(name):
+        if name not in verified:
+            verified.add(name)
+            done[0] += 1
+            with open(mark, "a", encoding="utf-8") as f:
+                f.write(name + "\n")
+        said()
+    said()
+    IA_STATE.update(got=0, total=col["size"])
+    os.makedirs(folder, exist_ok=True)
+    iaget.download(it["id"], col, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b), cancelled=IA_STOP.is_set,
+                   limit=0, verified=verified, on_file=on_file)
+    verdicts = _ia_check_collection(folder, col["files"], check, scan)
+    r = audiolib.add_collection(audio_root(), folder, {
+        "title": title, "artist": col.get("artist") or it.get("author", ""), "item": it["id"], "source": it["url"],
+        "license": it.get("license", ""), "virus_check": "; ".join(verdicts)[:300]})
+    try:
+        os.remove(mark)
+    except OSError:
+        pass
+    _ia_cleanup(folder)
+    return dict(r, songs=col.get("songs", 0))
+
+
 def ia_video(it, video, title, number, check=None):
     """Download one MP4 of an archive.org item, virus check it and file it in the Movie Library as a disc."""
     import iaget
@@ -2045,15 +2177,27 @@ def ia_op(d):
         return True, r
     if op == "item":
         it = iaget.item(str(d.get("id", "")))
+        it.setdefault("albums", [])
+        it.setdefault("collections", [])
         import books
         have, queued = ia_have().get(it["id"], {}), dlq().queued()
         for kind, lib in (("disc", "discs"), ("video", "movies")):
             for x in it[kind + "s"]:
                 x["waiting"] = os.path.isdir(ia_folder(it["id"], x["name"]))
                 x["have"] = lib if x["name"] in have.get(lib, []) else ""
-        for kind in ("disc", "book", "video"):
+        for kind in ("disc", "book", "video", "album", "collection"):
             for x in it[kind + "s"]:
                 x["queued"] = queued.get((it["id"], kind, x["name"]), "")
+        import audiolib
+        for x in it["collections"]:
+            x["waiting"] = os.path.isdir(ia_folder(it["id"], "item"))
+            have = audiolib.find(audio_root(), it["id"])
+            x["have"] = have["package"] if have else ""
+            x.pop("files", None)                         # thousands of names: the page needs only the counts
+        for x in it["albums"]:
+            x["waiting"] = os.path.isdir(ia_folder(it["id"], "album"))
+            have = audiolib.find(audio_root(), it["id"])
+            x["have"] = have["package"] if have else ""
         for x in it["books"]:
             x["waiting"] = os.path.isdir(ia_folder(it["id"], x["path"]))
             have = books.find(books_root(), it["id"], x["path"])
@@ -2090,22 +2234,30 @@ def ia_op(d):
         return True, {"jobs": q.list(), "counts": q.counts()}
     if op == "getall":                                    # the Download button on a search result
         it = iaget.item(str(d.get("id", "")))
+        it.setdefault("albums", [])
+        it.setdefault("collections", [])
+        if it["collections"]:                            # a whole music collection: one job, one folder
+            return ia_op({"op": "download", "id": it["id"], "kind": "collection", "disc": it["collections"][0]["name"],
+                          "title": it["collections"][0]["title"]})
         have, queued = ia_have().get(it["id"], {}), dlq().queued()
         import books
         picks = []
-        for kind, lib in (("disc", "discs"), ("book", "books"), ("video", "movies")):
+        import audiolib
+        for kind, lib in (("disc", "discs"), ("book", "books"), ("video", "movies"), ("album", "audio")):
             for i, x in enumerate(it[kind + "s"]):
                 if (it["id"], kind, x["name"]) in queued:
                     continue
+                if kind == "album" and audiolib.find(audio_root(), it["id"]):
+                    continue
                 if kind == "book" and books.find(books_root(), it["id"], x["path"]):
                     continue
-                if kind != "book" and x["name"] in have.get(lib, []):
+                if kind not in ("book", "album") and x["name"] in have.get(lib, []):
                     continue
                 picks.append((kind, i, x))
         if not picks:
-            done = it["discs"] or it["books"] or it["videos"]
+            done = it["discs"] or it["books"] or it["videos"] or it["albums"]
             return False, ("Everything in this item is already in your libraries or the download queue." if done else
-                           "This item has no disc image, PDF or EPUB book, or MP4 video to download.")
+                           "This item has no disc image, PDF or EPUB book, MP4 video or music to download.")
         if len(picks) > IA_GETALL_MAX:
             return False, f"This item has {len(picks)} files to download. Open it and pick the ones you want."
         many_books = len(it["books"]) > 1
@@ -2115,7 +2267,7 @@ def ia_op(d):
             title = it["title"][:80]
             if kind == "book" and many_books:
                 title = x["name"].replace("_", " ")[:80]
-            number = x.get("disc") or (i + 1) if kind != "book" else 1
+            number = x.get("disc") or (i + 1) if kind not in ("book", "album") else 1
             try:
                 dlq().add({"item": it["id"], "kind": kind, "name": x["name"], "title": title,
                            "number": max(1, min(99, int(number))), "size": x.get("size", 0),
@@ -2127,7 +2279,9 @@ def ia_op(d):
         return True, f"{it['title'][:60]}: {added} file{'s' if added != 1 else ''} added to the download queue."
     if op == "download":
         it = iaget.item(str(d.get("id", "")))               # the file list comes from archive.org, never the page
-        kind = d.get("kind") if d.get("kind") in ("disc", "book", "video") else "disc"
+        it.setdefault("albums", [])
+        it.setdefault("collections", [])
+        kind = d.get("kind") if d.get("kind") in ("disc", "book", "video", "album", "collection") else "disc"
         disc = next((x for x in it[kind + "s"] if x["name"] == d.get("disc")), None)
         if not disc:
             return False, "That file is not in the item any more."
@@ -2137,6 +2291,11 @@ def ia_op(d):
             have = books.find(books_root(), it["id"], disc["path"])
             if have:
                 return False, f"{have['title']} is already in your Book Library."
+        if kind in ("album", "collection"):
+            import audiolib
+            have = audiolib.find(audio_root(), it["id"])
+            if have:
+                return False, f"{have['album']} is already in your Audio Library."
         try:
             number = max(1, min(99, int(d.get("number") or disc.get("disc") or 1)))
         except (TypeError, ValueError):
@@ -2189,6 +2348,51 @@ def book_pdf(pkg, epub, title):
 
 def fmt_mb(n):
     return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{max(1, n // 1000)} KB"
+
+
+def audio_op(d):
+    """The Audio Library page: list, open a song in the PC's own player, open the album's folder, delete an album."""
+    import audiolib
+    op, pkg = d.get("op"), str(d.get("package", ""))
+    if op == "list":
+        lib = audiolib.library(audio_root())
+        cols = audiolib.collections(audio_root())
+        return True, {"artists": lib, "collections": cols, "root": audio_root(), "albums": sum(len(a["albums"]) for a in lib),
+                      "songs": sum(len(x["tracks"]) for a in lib for x in a["albums"]) + sum(c["songs"] for c in cols),
+                      "size": sum(x["size"] for a in lib for x in a["albums"]) + sum(c["size"] for c in cols)}
+    if op == "browse":                                   # one folder of a collection
+        try:
+            return True, audiolib.browse(audio_root(), pkg, str(d.get("path", "")))
+        except ValueError as e:
+            return False, str(e)
+    if op == "open":
+        p = audiolib.track_path(audio_root(), pkg, str(d.get("file", "")))
+        if not p:
+            return False, "That song is not in the Audio Library."
+        hostos.open_path(p)
+        return True, "Opened in your music player."
+    if op == "folder":
+        dd = audiolib.album_dir(audio_root(), pkg) or audiolib.collection_dir(audio_root(), pkg)
+        if not dd:
+            return False, "That album is not in the Audio Library."
+        hostos.open_path(dd)
+        return True, "Opened."
+    if op == "delete":
+        audiolib.delete(audio_root(), pkg)
+        try:
+            import artwork
+            artwork.remove(library_root(), "audio", pkg)
+        except Exception:                                # noqa: BLE001  no cover to remove
+            pass
+        return True, "Deleted."
+    if op == "url":
+        u = str(d.get("url") or "")
+        if not u.startswith("https://archive.org/details/"):
+            return False, "Not an archive.org item link."
+        import webbrowser
+        webbrowser.open(u)
+        return True, "Opened in the browser."
+    return False, "unknown"
 
 
 def book_op(d):
@@ -3566,20 +3770,43 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
-    def _send_file(self, path, ctype):
+    def _send_file(self, path, ctype, ranges=False):
         """Stream a file (a book can be 70 MB) instead of reading it into memory; nosniff so it is only ever shown
-        as what it is."""
+        as what it is. ranges: answer "Range: bytes=a-b" with 206, so the page's music player can jump in a song."""
         size = os.path.getsize(path)
-        self.send_response(200)
+        start, end = 0, size - 1
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "") or "") if ranges else None
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                start, end = int(m.group(1)), min(int(m.group(2) or size - 1), size - 1)
+            else:
+                start = max(0, size - int(m.group(2)))
+            if start > end or start >= size:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+        self.send_response(206 if m and (m.group(1) or m.group(2)) else 200)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Length", str(end - start + 1))
+        if ranges:
+            self.send_header("Accept-Ranges", "bytes")
+            if m and (m.group(1) or m.group(2)):
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.send_header("Content-Disposition", "inline")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         with open(path, "rb") as f:
-            for b in iter(lambda: f.read(1 << 20), b""):
+            f.seek(start)
+            left = end - start + 1
+            while left > 0:
+                b = f.read(min(1 << 20, left))
+                if not b:
+                    break
                 self.wfile.write(b)
+                left -= len(b)
 
     def _auth(self):
         return self._ok_origin() and secrets.compare_digest(self.headers.get("X-Token", ""), TOKEN)
@@ -3607,6 +3834,13 @@ class H(BaseHTTPRequestHandler):
             if not f or ext not in ("pdf", "jpg") or (ext == "pdf" and not books._is_pdf(f)):
                 return self._send(404, {"error": "not found"})
             return self._send_file(f, "application/pdf" if ext == "pdf" else "image/jpeg")
+        if u.path == "/api/song" and secrets.compare_digest(q.get("t", [""])[0], TOKEN):
+            import audiolib
+            f = audiolib.track_path(audio_root(), q.get("package", [""])[0], q.get("file", [""])[0])
+            ext = os.path.splitext(f or "")[1].lower()
+            if not f or (ext not in audiolib.PLAYABLE and not f.endswith("cover.jpg")):
+                return self._send(404, {"error": "not found"})
+            return self._send_file(f, "image/jpeg" if f.endswith("cover.jpg") else audiolib.PLAYABLE[ext], ranges=True)
         if not self._auth():
             return self._send(403, {"error": "forbidden"})
         if u.path == "/api/window":                     # a second launch asks whether a window is open
@@ -3713,6 +3947,12 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/patches":
             try:
                 ok, msg = patch_op(d)
+            except Exception as e:                    # noqa: BLE001  shown to the user
+                ok, msg = False, str(e)
+            return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})
+        if p == "/api/audio":
+            try:
+                ok, msg = audio_op(d)
             except Exception as e:                    # noqa: BLE001  shown to the user
                 ok, msg = False, str(e)
             return self._send(200 if ok else 409, {"ok": ok, "result": msg} if isinstance(msg, dict) else {"ok": ok, "message": msg})

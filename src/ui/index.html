@@ -374,6 +374,14 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
 .bkfolder b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bkpath{display:flex;align-items:center;gap:10px;margin-bottom:14px}
 .bkpath b{font:650 18px/1.2 var(--disp)}
+.aubar{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,420px);gap:16px;align-items:center;margin-bottom:16px;padding:14px 18px}
+.aubar b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aubar audio{width:100%}
+.autracks{margin-top:10px;border-top:1px solid var(--line)}
+.autrack{display:grid;grid-template-columns:34px minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line);font-size:14px}
+.autrack .no{color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+.autrack span.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.autrack.on span.t{color:var(--accent);font-weight:650}
 .bkhead{margin:4px 0 10px;font:650 13px/1.2 var(--disp);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .fpop{position:fixed;left:50%;top:20vh;transform:translateX(-50%);width:min(440px,92vw);z-index:22;display:none;background:var(--panel-solid);border:1px solid var(--line);border-radius:16px;box-shadow:0 30px 80px rgba(0,0,0,.5);padding:20px}
 .fpop.open{display:block}
@@ -447,6 +455,7 @@ body:not(.lx) .lx-only{display:none!important}
     <button class="nav" data-view="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="12" y="4" width="4" height="16" rx="1"/><path d="M18 5l3 .6-2.6 14.6-3-.6"/></svg>Disc Library</button>
     <button class="nav" data-view="movies"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Movie Library</button>
     <button class="nav" data-view="books"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0-2 2z"/><path d="M4 20a2 2 0 0 0 2 2h13v-4"/><path d="M9 7h6M9 10.5h4"/></svg>Book Library</button>
+    <button class="nav" data-view="audio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>Audio Library</button>
     <div class="navgroup" aria-hidden="true">Play</div>
     <button class="nav" data-view="play"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="5" width="19" height="13" rx="2.5"/><path d="M10 9l5 2.5-5 2.5z" fill="currentColor"/><path d="M8 21h8"/></svg>Mount &amp; Play</button>
     <div class="navgroup" aria-hidden="true">Friends</div>
@@ -672,6 +681,16 @@ body:not(.lx) .lx-only{display:none!important}
         <div><label class="f" for="bk-into">New downloads go into</label><select class="in" id="bk-into"></select></div></div>
       <div class="bkpath" id="bk-path" style="display:none"><button class="iconbtn" id="bk-back" title="Back to all folders" aria-label="Back to all folders"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button><b id="bk-at"></b><span class="muted" id="bk-atsum"></span></div>
       <div id="bk-list" class="muted">No books yet. Press Find books, pick Books, type a topic such as dogs or cats, and download one.</div>
+    </section>
+
+    <section class="view" id="v-audio">
+      <div class="top"><div><h1>Audio Library</h1><p id="au-sum">Music you downloaded with Internet Archive Search. Every artist gets a folder, and every album a folder inside it, so songs never mix.</p></div>
+        <div class="btns" style="display:flex;gap:8px"><button class="btn primary" id="au-find" title="Find music on archive.org" aria-label="Find music on archive.org">Find music</button></div></div>
+      <div class="frow" style="grid-template-columns:1fr;margin-bottom:14px"><div><label class="f" for="au-q">Search your music</label><input class="in" id="au-q" maxlength="80" placeholder="Artist, album or song"></div></div>
+      <div class="card glass aubar" id="au-player" style="display:none"><div style="min-width:0"><b id="au-now">Pick a song to play</b><div class="muted" id="au-nowsub" style="font-size:13px"></div></div>
+        <audio id="au-audio" controls preload="none" aria-label="Music player"></audio></div>
+      <div class="bkpath" id="au-path" style="display:none"><button class="iconbtn" id="au-back" title="Back to all artists" aria-label="Back to all artists"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button><b id="au-at"></b><span class="muted" id="au-atsum"></span></div>
+      <div id="au-list" class="muted">No music yet. Press Find music, type an artist or a kind of music, and download an album.</div>
     </section>
 
     <!-- DOWNLOADS -->
@@ -995,6 +1014,7 @@ document.querySelectorAll('.nav').forEach(b => b.onclick = () => {
   if (b.dataset.view === 'movies') loadMovies();
   if (b.dataset.view === 'ia') loadArchive();
   if (b.dataset.view === 'books') loadBooks();
+  if (b.dataset.view === 'audio') loadAudio();
   if (b.dataset.view === 'net') loadNet(true);
   refit();
 });
@@ -1104,7 +1124,8 @@ function iarchKind() {
   $('#ia-oswrap').style.visibility = c.os === false ? 'hidden' : '';
   const book = c.id === 'books';
   $('#ia-wlabel').textContent = book ? 'Topic or title words' : 'Title words (optional)';
-  $('#ia-words').placeholder = book ? 'e.g. dogs, cats, game manual, tax forms' : c.id === 'movies' ? 'e.g. night of the living dead' : 'e.g. quake';
+  $('#ia-wlabel').textContent = book ? 'Topic or title words' : c.id === 'music' ? 'Artist, album or kind of music' : 'Title words (optional)';
+  $('#ia-words').placeholder = book ? 'e.g. dogs, cats, game manual, tax forms' : c.id === 'movies' ? 'e.g. night of the living dead' : c.id === 'music' ? 'e.g. jazz, swing, Dhalius Music' : 'e.g. quake';
   $('#ia-folderrow').style.display = book ? '' : 'none';
   if (book) loadBooks();
 }
@@ -1122,8 +1143,8 @@ async function iarchSearch(page) {
   } catch (e) { $('#ia-found').innerHTML = `<div class="verdict warn">${esc(e.message)}</div>`; }
   btn.disabled = false;
 }
-const LIBNAME = {discs:'Disc Library', books:'Book Library', movies:'Movie Library'};
-const LIBVIEW = {discs:'library', books:'books', movies:'movies'};
+const LIBNAME = {discs:'Disc Library', books:'Book Library', movies:'Movie Library', audio:'Audio Library'};
+const LIBVIEW = {discs:'library', books:'books', movies:'movies', audio:'audio'};
 $('#ia-hidehave').checked = localStorage.getItem('ia-hidehave') === '1';
 $('#ia-hidehave').onchange = () => { localStorage.setItem('ia-hidehave', $('#ia-hidehave').checked ? '1' : '0'); drawIAResults(); };
 $('#ia-showout').onchange = drawIAResults;
@@ -1231,6 +1252,16 @@ async function iarchItem(id) {
              : `<button class="btn" data-iaprevbook="${i}" title="Look inside before you download" aria-label="Preview ${esc(d.name)}">Preview</button>` + dlBtn('book', i, d.name, d.waiting, 'Download this book into your Book Library', d))).join('');
   const vids = it.videos.map((d, i) => row(d.name, `MP4 · ${fmtB(d.size)}${d.waiting ? ' · partly downloaded' : ''}`,
       num('video', i, i + 1) + dlBtn('video', i, d.name, d.waiting, 'Download this video into your Movie Library', d))).join('');
+  const albs = (it.albums || []).map((d, i) => row(d.name, `${d.artist ? 'by ' + esc(d.artist) + ' · ' : ''}${d.files.length} song${d.files.length !== 1 ? 's' : ''} · ${esc(d.format)} · ${fmtB(d.size)}${d.waiting ? ' · partly downloaded' : ''}`,
+      d.have ? `<button class="btn" data-iahaveau="${esc(d.have)}" title="Show it in your Audio Library" aria-label="Show ${esc(d.name)} in your Audio Library">In your Audio Library</button>`
+             : dlBtn('album', i, d.name, d.waiting, 'Download every song into your Audio Library', d))).join('');
+  const plural = (n, w) => `${(n || 0).toLocaleString()} ${w}${n !== 1 ? 's' : ''}`;
+  const cols = (it.collections || []).map((d, i) => row($('#ia-title') ? $('#ia-title').value : it.title,
+      `${plural(d.songs, 'song')} in ${plural(d.folders, 'folder')}` + (d.counts.pictures ? ' · ' + plural(d.counts.pictures, 'picture') : '') +
+      (d.counts.documents ? ' · ' + plural(d.counts.documents, 'document') : '') + (d.counts.videos ? ' · ' + plural(d.counts.videos, 'video') : '') +
+      ` · ${fmtB(d.size)}${d.waiting ? ' · partly downloaded: Carry on goes on from there' : ''}`,
+      d.have ? `<button class="btn" data-iahaveau="${esc(d.have)}" title="Show it in your Audio Library" aria-label="Show ${esc(d.title)} in your Audio Library">In your Audio Library</button>`
+             : dlBtn('collection', i, d.title, d.waiting, 'Download all of it into one Audio Library folder', d))).join('');
   const part = (title, html) => html ? `<h3 style="margin:16px 0 2px">${title}</h3>${html}` : '';
   const desc = it.description ? `<p class="muted" style="font-size:13px;margin:0 0 8px">${esc(it.description.length > 280 ? it.description.slice(0, 280) + '…' : it.description)}</p>` : '';
   const head = `<h2>${esc(it.title)} <span class="sub">${esc(it.year)}</span></h2>
@@ -1239,12 +1270,14 @@ async function iarchItem(id) {
     <div style="min-width:0;flex:1">${head}<div class="btns" style="display:flex;gap:8px;margin-bottom:8px"><button class="btn primary" id="ia-prevtop" title="Look inside before you download" aria-label="Preview ${esc(it.title)}">${iaIco('look')} Preview</button></div></div></div>` : head) + `
     <div class="frow" style="grid-template-columns:1fr"><div><label class="f" for="ia-title">Title in your library</label><input class="in" id="ia-title" maxlength="80" value="${esc(it.title)}"></div></div>
     ${it.license ? `<p class="muted" style="font-size:13px;margin:0 0 8px">License: ${esc(it.license)}</p>` : ''}
-    ${part('Disc images, to the Disc Library', discs)}${part('Books, to the Book Library' + (BK.into ? ' folder ' + esc(BK.into.replace(/_/g, ' ')) : ''), bks)}${part('Videos, to the Movie Library', vids)}
-    ${discs || bks || vids ? '' : '<div class="muted">This item has no disc image, PDF or EPUB book, or MP4 video to download.</div>'}
+    ${part('Disc images, to the Disc Library', discs)}${part('Books, to the Book Library' + (BK.into ? ' folder ' + esc(BK.into.replace(/_/g, ' ')) : ''), bks)}${part('Videos, to the Movie Library', vids)}${part('Music, to the Audio Library (a folder for the artist, one for the album)', albs)}${part('Everything in it, to the Audio Library as one folder named after it (its own artist and album folders kept inside)', cols)}
+    ${discs || bks || vids || albs || cols ? '' : '<div class="muted">This item has no disc image, PDF or EPUB book, MP4 video or music to download.</div>'}
     <div class="btns" style="margin-top:12px"><button class="btn" id="ia-page" title="Open the item page on archive.org" aria-label="Open the item page on archive.org">archive.org page</button></div>`;
   $('#ia-page').onclick = () => iarchOp({op:'url', url:it.url}).catch(e => toast(e.message));
+  $('#ia-title').oninput = () => { const b = box.querySelector('[data-iadl^="collection|"]'); if (b) b.closest('.mvitem').querySelector('b').textContent = $('#ia-title').value || it.title; };
   if ($('#ia-prevtop')) $('#ia-prevtop').onclick = () => preview(it.id, it.title, it.books.length === 1 && !it.books[0].have && !it.books[0].queued ? () => start('book', 0) : null);
   box.querySelectorAll('[data-iahave]').forEach(b => b.onclick = () => { BK.show = b.dataset.iahave; document.querySelector('.nav[data-view=books]').click(); });
+  box.querySelectorAll('[data-iahaveau]').forEach(b => b.onclick = () => { AU.show = b.dataset.iahaveau; document.querySelector('.nav[data-view=audio]').click(); });
   const start = async (kind, i) => {
     const d = it[kind + 's'][+i], n = $('#ia-n' + kind + i);
     // a collection of many books: each book keeps its own name unless the title box was changed
@@ -1405,6 +1438,131 @@ function drawBooks() {
   if (BK.show) { const el = document.getElementById('bk-' + BK.show); if (el) el.scrollIntoView({block:'center'}); BK.show = null; }
 }
 $('#bk-q').oninput = drawBooks;
+
+/* Audio Library: artists -> albums -> songs; songs play right here, or in the PC's own music player */
+const AU = {artists:[], cols:[], col:null, sub:'', here:null, at:null, show:null, queue:[], playing:null};
+async function audioOp(body) { return opResult(await api('/api/audio', body)); }
+const songUrl = (pkg, file) => `/api/song?package=${encodeURIComponent(pkg)}&file=${encodeURIComponent(file)}&t=${encodeURIComponent(T)}`;
+async function loadAudio() {
+  let r; try { r = await audioOp({op:'list'}); } catch (e) { $('#au-list').innerHTML = `<div class="verdict warn">${esc(e.message)}</div>`; return; }
+  AU.artists = r.artists || []; AU.cols = r.collections || [];
+  if (AU.at && !AU.artists.some(a => a.artist === AU.at)) AU.at = null;
+  if (AU.col && !AU.cols.some(c => c.package === AU.col)) { AU.col = null; AU.sub = ''; }
+  if (AU.show && AU.cols.some(c => c.package === AU.show)) { AU.col = AU.show; AU.sub = ''; AU.at = null; AU.show = null; }
+  else if (AU.show) AU.at = AU.show.split('/')[0];
+  const nc = AU.cols.length;
+  $('#au-sum').textContent = r.albums || nc ? [AU.artists.length ? `${AU.artists.length} artist${AU.artists.length !== 1 ? 's' : ''}` : '', r.albums ? `${r.albums} album${r.albums !== 1 ? 's' : ''}` : '',
+      nc ? `${nc} collection${nc !== 1 ? 's' : ''}` : '', `${(r.songs || 0).toLocaleString()} song${r.songs !== 1 ? 's' : ''}`, fmtB(r.size)].filter(Boolean).join(' · ') + '. Every artist has a folder, every album a folder inside it; a whole collection keeps its own folders.'
+    : 'Music you downloaded with Internet Archive Search. Every artist gets a folder, and every album a folder inside it, so songs never mix.';
+  $('#au-player').style.display = r.songs ? '' : 'none';
+  if (AU.col) return auBrowse(AU.sub);
+  drawAudio();
+}
+/* a whole collection: its own folders, opened one at a time (thousands of songs never load at once) */
+async function auBrowse(sub) {
+  try { AU.here = await audioOp({op:'browse', package:AU.col, path:sub || ''}); AU.sub = AU.here.path; }
+  catch (e) { toast(e.message); AU.col = null; AU.sub = ''; AU.here = null; }
+  drawAudio();
+  if (AU.col) $('#au-path').scrollIntoView({block:'nearest'});
+}
+const AUI = {PLAY:'<path d="M7 5l12 7-12 7z" fill="currentColor"/>', EXT:'<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  FOLDER:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', DEL:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  BOX:'<path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>', NOTE:'<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>'};
+const auIc = d => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+function drawCollection(q) {
+  const c = AU.cols.find(x => x.package === AU.col), h = AU.here || {folders:[], songs:[], others:0, path:''};
+  const crumbs = [c.title].concat(h.path ? h.path.split('/') : []);
+  $('#au-path').style.display = '';
+  $('#au-at').textContent = crumbs.join(' / ');
+  $('#au-back').title = h.path ? 'Up one folder' : 'Back to all your music'; $('#au-back').setAttribute('aria-label', $('#au-back').title);
+  const fs = h.folders.filter(f => !q || f.name.toLowerCase().includes(q)), ss = h.songs.filter(t => !q || t.name.toLowerCase().includes(q));
+  $('#au-atsum').textContent = [h.folders.length ? `${h.folders.length.toLocaleString()} folder${h.folders.length !== 1 ? 's' : ''}` : '', h.songs.length ? `${h.songs.length.toLocaleString()} song${h.songs.length !== 1 ? 's' : ''} here` : '',
+    !h.path ? `${c.songs.toLocaleString()} songs in all · ${fmtB(c.size)}` : ''].filter(Boolean).join(' · ');
+  const head = !h.path ? `<div class="card glass book" style="margin-bottom:12px"><div class="art" style="--h:28" aria-hidden="true"></div>
+      <div style="min-width:0"><b>${esc(c.title)}</b><div class="muted" style="font-size:13px;margin-top:4px">A whole collection, kept in its own folders · ${c.files.toLocaleString()} files · ${fmtB(c.size)}${c.license ? ' · ' + esc(c.license) : ''}</div></div>
+      <div class="artacts">${c.source ? `<button class="iconbtn" data-auurl="${esc(c.source)}" title="Open its page on archive.org" aria-label="Open the archive.org page of ${esc(c.title)}">${auIc(AUI.EXT)}</button>` : ''}
+        <button class="iconbtn" data-audir="${esc(c.package)}" title="Open the collection's folder" aria-label="Open the folder of ${esc(c.title)}">${auIc(AUI.FOLDER)}</button>
+        <button class="iconbtn" data-audel="${esc(c.package)}" data-title="${esc(c.title)}" title="Delete this whole collection" aria-label="Delete ${esc(c.title)}">${auIc(AUI.DEL)}</button></div></div>` : '';
+  const tiles = fs.length ? '<div class="bkfolders">' + fs.map(f => `<button class="card glass bkfolder" data-ausub="${esc((h.path ? h.path + '/' : '') + f.name)}" title="Open the ${esc(f.name)} folder" aria-label="Open ${esc(f.name)}, ${f.songs} songs">
+      <span class="ficon">${auIc(AUI.FOLDER)}</span><span style="min-width:0"><b>${esc(f.name)}</b><span class="muted" style="font-size:13px">${f.songs.toLocaleString()} song${f.songs !== 1 ? 's' : ''}</span></span></button>`).join('') + '</div>' : '';
+  const list = ss.length ? `<div class="card glass" style="margin-bottom:12px"><div class="btns" style="margin-bottom:8px;display:flex"><button class="btn primary" id="au-colall" title="Play every song in this folder, in order" aria-label="Play every song in this folder">Play this folder</button></div>
+      <div class="autracks">${ss.map((t, i) => `<div class="autrack${AU.playing === c.package + '|' + t.file ? ' on' : ''}"><span class="no" aria-hidden="true">♪</span><span class="t" title="${esc(t.name)}">${esc(t.name)}</span>
+        <button class="iconbtn" data-auplay="${esc(c.package)}|${esc(t.file)}" title="Play here" aria-label="Play ${esc(t.name)}">${auIc(AUI.PLAY)}</button>
+        <button class="iconbtn" data-auopen="${esc(c.package)}|${esc(t.file)}" title="Open in your PC's music player" aria-label="Open ${esc(t.name)} in your music player">${auIc(AUI.EXT)}</button></div>`).join('')}</div></div>` : '';
+  const more = h.others && !q ? `<p class="muted" style="font-size:13px">${h.others} other file${h.others !== 1 ? 's' : ''} here (pictures, booklets…): press the folder button to see them.</p>` : '';
+  $('#au-list').innerHTML = head + tiles + list + more || (q ? 'Nothing in this folder matches that search.' : 'This folder is empty.');
+  const L = $('#au-list');
+  L.querySelectorAll('[data-ausub]').forEach(b => b.onclick = () => auBrowse(b.dataset.ausub));
+  if ($('#au-colall')) $('#au-colall').onclick = () => { AU.queue = ss.slice(1).map(t => [c.package, t.file]); auPlay(c.package, ss[0].file); };
+  auWire(L, []);
+}
+function drawAudio() {
+  const q = $('#au-q').value.trim().toLowerCase();
+  if (AU.col && AU.cols.some(c => c.package === AU.col)) return drawCollection(q);
+  const ic = auIc, PLAY = AUI.PLAY, EXT = AUI.EXT, FOLDER = AUI.FOLDER;
+  const songs = a => a.tracks.length + ' song' + (a.tracks.length !== 1 ? 's' : '');
+  const all = AU.artists.flatMap(ar => ar.albums.map(a => Object.assign({artist:ar.artist}, a)));
+  const hit = a => !q || [a.artist, a.title, a.year, ...a.tracks.map(t => t.title)].join(' ').toLowerCase().includes(q);
+  const albums = q ? all.filter(hit) : AU.at ? all.filter(a => a.artist === AU.at) : [];
+  const inArtist = !q && AU.at;
+  $('#au-path').style.display = inArtist ? '' : 'none';
+  if (inArtist) { $('#au-at').textContent = AU.at; $('#au-atsum').textContent = `${albums.length} album${albums.length !== 1 ? 's' : ''} · ${fmtB(albums.reduce((n, a) => n + a.size, 0))}`; }
+  const cshow = !AU.at ? AU.cols.filter(c => !q || c.title.toLowerCase().includes(q)) : [];
+  const ctiles = cshow.map(c => `<button class="card glass bkfolder" data-aucol="${esc(c.package)}" title="Open the collection ${esc(c.title)}" aria-label="Open the collection ${esc(c.title)}, ${c.songs} songs">
+      <span class="ficon">${ic(AUI.BOX)}</span><span style="min-width:0"><b>${esc(c.title)}</b><span class="muted" style="font-size:13px">Collection · ${c.songs.toLocaleString()} songs · ${fmtB(c.size)}</span></span></button>`).join('');
+  const tiles = !q && !AU.at ? '<div class="bkfolders">' + ctiles + AU.artists.map(ar => `<button class="card glass bkfolder" data-auat="${esc(ar.artist)}" title="Open the ${esc(ar.artist)} folder" aria-label="Open ${esc(ar.artist)}, ${ar.albums.length} albums">
+      <span class="ficon">${ic('<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>')}</span>
+      <span style="min-width:0"><b>${esc(ar.artist)}</b><span class="muted" style="font-size:13px">${ar.albums.length} album${ar.albums.length !== 1 ? 's' : ''} · ${fmtB(ar.albums.reduce((n, a) => n + a.size, 0))}</span></span></button>`).join('') + '</div>' : '';
+  const card = (a, n) => `<div class="card glass book${AU.show === a.package ? ' hl' : ''}" id="au-${esc(a.package)}" style="margin-bottom:12px">
+      ${a.cover ? `<img class="cover" alt="" src="${songUrl(a.package, 'cover.jpg')}">` : `<div class="art" style="--h:${(n * 67 + 140) % 360}" aria-hidden="true"></div>`}
+      <div style="min-width:0"><b>${esc(a.title)}</b> <span class="muted">${esc(a.year)}</span>
+        <div class="muted" style="font-size:13px;margin-top:4px">${q ? 'by ' + esc(a.artist) + ' · ' : ''}${songs(a)} · ${fmtB(a.size)}${a.license ? ' · ' + esc(a.license) : ''}</div>
+        <div class="btns" style="margin-top:10px"><button class="btn primary" data-auplayall="${esc(a.package)}" title="Play every song of this album, in order" aria-label="Play the album ${esc(a.title)}">Play album</button></div>
+</div>
+      <div class="artacts">${a.source ? `<button class="iconbtn" data-auurl="${esc(a.source)}" title="Open its page on archive.org" aria-label="Open the archive.org page of ${esc(a.title)}">${ic(EXT)}</button>` : ''}
+        <button class="iconbtn" data-audir="${esc(a.package)}" title="Open the album's folder" aria-label="Open the folder of ${esc(a.title)}">${ic(FOLDER)}</button>
+        <button class="iconbtn" data-audel="${esc(a.package)}" data-title="${esc(a.title)}" title="Delete this album" aria-label="Delete ${esc(a.title)}">${ic('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>')}</button></div>
+        <div class="autracks" style="grid-column:2/-1">${a.tracks.map((t, i) => `<div class="autrack${AU.playing === a.package + '|' + t.file ? ' on' : ''}"><span class="no">${t.track || i + 1}</span><span class="t" title="${esc(t.title || t.file)}">${esc(t.title || t.file)}</span>
+          <button class="iconbtn" data-auplay="${esc(a.package)}|${esc(t.file)}" title="Play here" aria-label="Play ${esc(t.title || t.file)}">${ic(PLAY)}</button>
+          <button class="iconbtn" data-auopen="${esc(a.package)}|${esc(t.file)}" title="Open in your PC's music player" aria-label="Open ${esc(t.title || t.file)} in your music player">${ic(EXT)}</button></div>`).join('')}</div></div>`;
+  $('#au-list').innerHTML = !AU.artists.length && !AU.cols.length ? 'No music yet. Press Find music, type an artist or a kind of music, and download an album.'
+    : q && !albums.length && !cshow.length ? 'No artist, album, collection or song matches that search.'
+    : (q && cshow.length ? '<div class="bkfolders">' + ctiles + '</div>' : '') + tiles + albums.map(card).join('');
+  const L = $('#au-list');
+  L.querySelectorAll('[data-auat]').forEach(b => b.onclick = () => { AU.at = b.dataset.auat; drawAudio(); $('#au-path').scrollIntoView({block:'nearest'}); });
+  L.querySelectorAll('[data-aucol]').forEach(b => b.onclick = () => { AU.col = b.dataset.aucol; $('#au-q').value = ''; auBrowse(''); });
+  L.querySelectorAll('[data-auplayall]').forEach(b => b.onclick = () => { const a = all.find(x => x.package === b.dataset.auplayall);
+    AU.queue = a.tracks.slice(1).map(t => [a.package, t.file]); auPlay(a.package, a.tracks[0].file); });
+  auWire(L, all);
+  if (AU.show) { const el = document.getElementById('au-' + AU.show); if (el) el.scrollIntoView({block:'center'}); AU.show = null; }
+}
+function auWire(L) {
+  L.querySelectorAll('[data-auplay]').forEach(b => b.onclick = () => { const [p, f] = b.dataset.auplay.split('|'); AU.queue = []; auPlay(p, f); });
+  L.querySelectorAll('[data-auopen]').forEach(b => b.onclick = () => { const [p, f] = b.dataset.auopen.split('|'); audioOp({op:'open', package:p, file:f}).then(toast).catch(e => toast(e.message)); });
+  L.querySelectorAll('[data-audir]').forEach(b => b.onclick = () => audioOp({op:'folder', package:b.dataset.audir}).catch(e => toast(e.message)));
+  L.querySelectorAll('[data-auurl]').forEach(b => b.onclick = () => audioOp({op:'url', url:b.dataset.auurl}).catch(e => toast(e.message)));
+  L.querySelectorAll('[data-audel]').forEach(b => b.onclick = async () => {
+    if (!confirm(`Delete ${b.dataset.title} (every song of it) from your Audio Library? This can't be undone.`)) return;
+    if (AU.playing && AU.playing.startsWith(b.dataset.audel + '|')) { $('#au-audio').pause(); $('#au-audio').removeAttribute('src'); AU.playing = null; }
+    try { await audioOp({op:'delete', package:b.dataset.audel}); toast('Deleted ' + b.dataset.title); if (AU.col === b.dataset.audel) { AU.col = null; AU.sub = ''; } loadAudio(); } catch (e) { toast(e.message); } });
+}
+function auPlay(pkg, file) {
+  const a = AU.artists.flatMap(ar => ar.albums.map(x => Object.assign({artist:ar.artist}, x))).find(x => x.package === pkg);
+  const c = !a && AU.cols.find(x => x.package === pkg);
+  const t = a ? a.tracks.find(x => x.file === file) : c ? {title:file.split('/').pop().replace(/\.[^.]+$/, '')} : null; if (!t) return;
+  AU.playing = pkg + '|' + file;
+  $('#au-now').textContent = t.title || t.file;
+  $('#au-nowsub').textContent = a ? `${a.artist} · ${a.title}` : [c.title].concat(file.split('/').slice(0, -1)).join(' / ');
+  const el = $('#au-audio'); el.src = songUrl(pkg, file);
+  el.play().catch(e => toast('This song does not play here (' + e.message + '). Press the arrow next to it to open it in your music player.'));
+  document.querySelectorAll('.autrack').forEach(r => r.classList.toggle('on', !!r.querySelector(`[data-auplay="${CSS.escape(pkg + '|' + file)}"]`)));
+}
+$('#au-audio').onended = () => { const n = AU.queue.shift(); if (n) auPlay(n[0], n[1]); };
+$('#au-q').oninput = drawAudio;
+$('#au-back').onclick = () => {
+  if (AU.col) { if (AU.sub) return auBrowse(AU.sub.split('/').slice(0, -1).join('/')); AU.col = null; AU.here = null; }
+  AU.at = null; drawAudio(); };
+$('#au-find').onclick = () => { IA.want = 'music'; if (IA.choices) { $('#ia-content').value = 'music'; iarchKind(); } document.querySelector('.nav[data-view=ia]').click(); };
 $('#bk-find').onclick = () => { IA.want = 'books'; if (IA.choices) { $('#ia-content').value = 'books'; iarchKind(); } document.querySelector('.nav[data-view=ia]').click(); };
 function drawIA(m) {
   m = m || {};
