@@ -93,7 +93,7 @@ class BookAndVideoDownloadTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.lib = self.temp.name
 
-        def fake_download(identifier, disc, folder, progress=None, cancelled=None):
+        def fake_download(identifier, disc, folder, progress=None, cancelled=None, **kw):
             for f in disc["files"]:
                 p = os.path.join(folder, *f["name"].split("/"))
                 os.makedirs(os.path.dirname(p), exist_ok=True)

@@ -154,6 +154,45 @@ class DownloadTests(unittest.TestCase):
             return FakeResponse(data, 200, {"Content-Length": str(len(data))})
         return op
 
+    def flaky(self, fails, error):
+        good = self.opener()
+        n = [0]
+
+        def op(req, timeout=None):
+            n[0] += 1
+            if n[0] <= fails:
+                raise error
+            return good(req, timeout)
+        return op
+
+    def test_a_server_that_does_not_answer_is_tried_again_and_the_file_still_comes(self):
+        import urllib.error
+        waits, tries = [], []
+        err = urllib.error.URLError(TimeoutError(10060, "A connection attempt failed"))
+        with patch.object(iaget, "_open", side_effect=self.flaky(2, err)), patch.object(iaget, "_sleep", side_effect=lambda w, c=None: waits.append(w)):
+            p = iaget.download("Some_Item", self.disc, str(self.dir), on_retry=lambda *a: tries.append(a))
+        self.assertEqual(Path(p).read_bytes(), self.data)
+        self.assertEqual(len(waits), 2)
+        self.assertEqual([t[1] for t in tries], [1, 2])
+
+    def test_it_gives_up_after_the_last_try_and_says_so_plainly(self):
+        import urllib.error
+        err = urllib.error.URLError(TimeoutError(10060, "A connection attempt failed"))
+        with patch.object(iaget, "_open", side_effect=self.flaky(99, err)), patch.object(iaget, "_sleep"):
+            with self.assertRaises(RuntimeError) as e:
+                iaget.download("Some_Item", self.disc, str(self.dir))
+        self.assertIn("archive.org did not answer", str(e.exception))
+        self.assertIn("Press Download again", str(e.exception))
+
+    def test_a_missing_file_is_not_tried_again(self):
+        import urllib.error
+        err = urllib.error.HTTPError("u", 404, "Not Found", {}, None)
+        waits = []
+        with patch.object(iaget, "_open", side_effect=self.flaky(99, err)), patch.object(iaget, "_sleep", side_effect=lambda w, c=None: waits.append(w)):
+            with self.assertRaises(urllib.error.HTTPError):
+                iaget.download("Some_Item", self.disc, str(self.dir))
+        self.assertEqual(waits, [])
+
     def test_download_checks_the_sha1_and_returns_the_image(self):
         with patch.object(iaget, "_open", side_effect=self.opener()):
             p = iaget.download("Some_Item", self.disc, str(self.dir))
@@ -306,7 +345,7 @@ class ArchivePageTests(unittest.TestCase):
                      "files": [{"name": "Game.iso", "size": len(self.data), "sha1": hashlib.sha1(self.data).hexdigest()}]}
         self.imported = []
 
-        def fake_download(identifier, disc, folder, progress=None, cancelled=None):
+        def fake_download(identifier, disc, folder, progress=None, cancelled=None, **kw):
             os.makedirs(folder, exist_ok=True)
             p = os.path.join(folder, disc["files"][0]["name"])
             Path(p).write_bytes(self.data)
@@ -410,7 +449,7 @@ class ArchivePageTests(unittest.TestCase):
         q = self.queue_here()
         calls = []
 
-        def stop_first(identifier, disc, folder, progress=None, cancelled=None):
+        def stop_first(identifier, disc, folder, progress=None, cancelled=None, **kw):
             calls.append(disc["name"])
             if len(calls) == 1:
                 self.ui.IA_STOP.set()
@@ -429,11 +468,11 @@ class ArchivePageTests(unittest.TestCase):
 
     def test_a_failed_download_does_not_stop_the_queue(self):
         q = self.queue_here()
-        with patch.object(iaget, "item", side_effect=[self.item(), self.item(), OSError("archive.org did not answer"), self.item()]):
+        with patch.object(iaget, "item", side_effect=[self.item(), self.item(), OSError("The disk is full"), self.item()]):
             self.ui.ia_op({"op": "download", "id": "Some_Item", "disc": "Game.iso"})
             self.ui.ia_op({"op": "download", "id": "Some_Item", "disc": "Game2.iso"})
             self.ui._dl_worker()
-        self.assertEqual([(j["state"], j["message"]) for j in q.list()][0], ("error", "archive.org did not answer"))
+        self.assertEqual([(j["state"], j["message"]) for j in q.list()][0], ("error", "The disk is full"))
         self.assertEqual(q.list()[1]["state"], "done")
 
     def test_search_results_and_item_files_say_what_is_already_in_the_library(self):
@@ -494,6 +533,19 @@ class ArchivePageTests(unittest.TestCase):
         url = g.call_args[0][0]
         self.assertIn("rows=50", url)
         self.assertIn("downloads+desc", url)
+        for sort, want in (("biggest", "item_size+desc"), ("smallest", "item_size+asc")):
+            with patch.object(iaget, "_get_json", return_value={"response": {"numFound": 0, "docs": []}}) as g:
+                self.ui.ia_op({"op": "search", "content": "music", "os": "any", "sort": sort})
+            self.assertIn(want, g.call_args[0][0])
+
+    def test_archive_org_not_answering_is_said_in_plain_words(self):
+        import urllib.error
+        err = urllib.error.URLError(TimeoutError(10060, "A connection attempt failed because the connected party did not"))
+        with patch.object(iaget, "_get_json", side_effect=err):
+            ok, msg = self.ui.ia_op({"op": "item", "id": "rap-us"})
+        self.assertFalse(ok)
+        self.assertIn("archive.org did not answer", msg)
+        self.assertNotIn("urlopen", msg)
 
     def test_only_archive_org_item_pages_can_be_opened(self):
         ok, _ = self.ui.ia_op({"op": "url", "url": "https://evil.example/details/x"})

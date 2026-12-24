@@ -89,7 +89,7 @@ class Queue:
         with self.lock:
             j = self._get(qid)
             j.update(state=state, message=str(message)[:400], ended=time.strftime("%Y-%m-%d %H:%M"),
-                     **{k: v for k, v in extra.items() if k in ("package", "library")})
+                     **{k: v for k, v in extra.items() if k in ("package", "library", "tries")})
             done = [x for x in self.jobs if x["state"] in FINISHED]
             for old in done[:max(0, len(done) - KEEP_FINISHED)]:
                 self.jobs.remove(old)
@@ -117,7 +117,7 @@ class Queue:
                 self.jobs[i] = x
             self._save()
 
-    def retry(self, qid):
+    def retry(self, qid, by_hand=False):
         with self.lock:
             j = self._get(qid)
             if j["state"] not in ("error", "stopped"):
@@ -125,7 +125,7 @@ class Queue:
             if any(x is not j and x["item"] == j["item"] and x["kind"] == j["kind"] and x["name"] == j["name"]
                    and x["state"] in ACTIVE for x in self.jobs):
                 raise ValueError(f"{j['name']} is already in the download queue.")
-            j.update(state="waiting", message="Waiting its turn", ended="")
+            j.update(state="waiting", message="Waiting its turn", ended="", **({"tries": 0} if by_hand else {}))
             self._save()
 
     def clear_finished(self):

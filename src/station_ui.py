@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.23.1"
+APP_VERSION = "0.23.2"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -1783,6 +1783,26 @@ def _dl_worker():
         _dl_run(j)
 
 
+DL_AUTO_TRIES = 3          # archive.org not answering: the queue tries a download again by itself this many times
+DL_AUTO_WAIT = 120         # seconds between those tries
+
+
+def _dl_later(seconds, fn):
+    t = threading.Timer(seconds, fn)
+    t.daemon = True
+    t.start()
+
+
+def _dl_auto_retry(qid):
+    """Put a download that failed because archive.org stopped answering back in the queue (unless the user removed
+    it or started it again meanwhile)."""
+    try:
+        dlq().retry(qid)
+    except (ValueError, KeyError):
+        return
+    dl_kick()
+
+
 def _dl_run(j, check=None):
     """Run one queued download: the file list comes fresh from archive.org, then the same steps as before."""
     import iaget
@@ -1833,10 +1853,25 @@ def _dl_run(j, check=None):
         IA_STATE.update(stage="done", package=r["package"], got=0, total=0, library=lib, message=msg)
         dlq().finish(j["qid"], "done", msg, package=r["package"], library=lib)
     except Exception as e:                               # noqa: BLE001  shown to the user, the queue goes on
+        import http.client
+        import urllib.error
         stopped = IA_STOP.is_set()
         msg = str(e) or e.__class__.__name__
+        network = not stopped and (msg.startswith("archive.org did not answer") or (
+            isinstance(e, (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException))
+            and not isinstance(e, urllib.error.HTTPError)))
+        tries = int(j.get("tries") or 0) + (1 if network else 0)
+        if network:
+            why = getattr(e, "reason", None) or e
+            if tries <= DL_AUTO_TRIES:
+                msg = (f"archive.org stopped answering ({why}). Trying again by itself in {DL_AUTO_WAIT // 60} minutes "
+                       f"(try {tries} of {DL_AUTO_TRIES}); it carries on where it stopped.")
+                _dl_later(DL_AUTO_WAIT, lambda qid=j["qid"]: _dl_auto_retry(qid))
+            else:
+                msg = (f"archive.org stopped answering ({why}), also after {DL_AUTO_TRIES} more tries. Press Try again "
+                       "when it answers again: the download carries on where it stopped.")
         IA_STATE.update(stage="stopped" if stopped else "error", message=msg, got=0, total=0)
-        dlq().finish(j["qid"], "stopped" if stopped else "error", msg)
+        dlq().finish(j["qid"], "stopped" if stopped else "error", msg, tries=tries if network else 0)
         cdarchive_log(f"archive.org download {j['item']}/{j['name']}: {'stopped' if stopped else 'failed'}: {msg}")
 
 
@@ -1921,7 +1956,7 @@ def ia_file(identifier, disc, title, number, check=None):
         raise ValueError("that download would land outside your library")
     IA_STATE.update(message=f"Downloading {disc['name']} from archive.org", got=0, total=disc.get("size", 0))
     image = iaget.download(identifier, disc, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b),
-                           cancelled=IA_STOP.is_set)
+                           cancelled=IA_STOP.is_set, on_retry=_ia_retry_note)
     verdicts = _ia_check_all(folder, disc["files"], check)
     IA_STATE.update(message="Adding it to your library", got=0, total=0)
     r = importer.do_import(image, copy_root("original"), title=title, package=importer.safe_package(title), disc=number,
@@ -1992,6 +2027,13 @@ def _ia_check_all(folder, files, check):
     return verdicts
 
 
+def _ia_retry_note(name, attempt, wait):
+    """archive.org didn't answer (WinError 10060 and the like): the page says so while the download waits to retry."""
+    import iaget
+    IA_STATE.update(message=f"archive.org did not answer for {os.path.basename(name)}. Trying again in {wait} seconds "
+                            f"(try {attempt + 1} of {len(iaget.RETRY_WAITS) + 1}); nothing already downloaded is lost.")
+
+
 def _ia_cleanup(folder):
     hostos.rmtree(folder, ignore_errors=True)
     try:
@@ -2009,7 +2051,8 @@ def ia_book(it, book, title, check=None, into=""):
     if not inside_roots(folder):
         raise ValueError("that download would land outside your library")
     IA_STATE.update(message=f"Downloading {book['name']} from archive.org", got=0, total=book["size"])
-    iaget.download(it["id"], book, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b), cancelled=IA_STOP.is_set)
+    iaget.download(it["id"], book, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b),
+                   cancelled=IA_STOP.is_set, on_retry=_ia_retry_note)
     verdicts = _ia_check_all(folder, book["files"], check)
     if it.get("cover"):
         try:
@@ -2038,7 +2081,8 @@ def ia_album(it, album, title, check=None):
     n = len(album["files"])
     IA_STATE.update(message=f"Downloading {n} song{'s' if n != 1 else ''} of {title} from archive.org", got=0,
                     total=album["size"])
-    iaget.download(it["id"], album, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b), cancelled=IA_STOP.is_set)
+    iaget.download(it["id"], album, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b),
+                   cancelled=IA_STOP.is_set, on_retry=_ia_retry_note)
     verdicts = _ia_check_all(folder, album["files"], check)
     if it.get("cover"):
         try:
@@ -2120,7 +2164,8 @@ def ia_collection(it, col, title, check=None, scan=None):
     said()
     IA_STATE.update(got=0, total=col["size"])
     os.makedirs(folder, exist_ok=True)
-    iaget.download(it["id"], col, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b), cancelled=IA_STOP.is_set,
+    iaget.download(it["id"], col, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b),
+                   cancelled=IA_STOP.is_set, on_retry=_ia_retry_note,
                    limit=0, verified=verified, on_file=on_file)
     verdicts = _ia_check_collection(folder, col["files"], check, scan)
     r = audiolib.add_collection(audio_root(), folder, {
@@ -2147,7 +2192,7 @@ def ia_video(it, video, title, number, check=None):
         raise ValueError("that download would land outside your library")
     IA_STATE.update(message=f"Downloading {video['name']} from archive.org", got=0, total=video["size"])
     path = iaget.download(it["id"], video, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b),
-                          cancelled=IA_STOP.is_set)
+                          cancelled=IA_STOP.is_set, on_retry=_ia_retry_note)
     verdicts = _ia_check_all(folder, video["files"], check)
     base = f"{package}_Disc_{number:02d}"
     name = base + ".mp4"
@@ -2172,6 +2217,20 @@ def ia_video(it, video, title, number, check=None):
 
 
 def ia_op(d):
+    """The Internet Archive page. archive.org not answering comes back in plain words, not "<urlopen error ...>"."""
+    import http.client
+    import urllib.error
+    try:
+        return _ia_op(d)
+    except urllib.error.HTTPError as e:
+        return False, f"archive.org answered with an error ({e.code} {e.reason}). Try again in a minute."
+    except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as e:
+        why = getattr(e, "reason", None) or e
+        return False, (f"archive.org did not answer ({why}). It may be busy, or this PC's internet dropped: "
+                       "try again in a minute. Nothing already downloaded is lost.")
+
+
+def _ia_op(d):
     import iaget
     op = d.get("op")
     if op == "choices":
@@ -2234,7 +2293,7 @@ def ia_op(d):
             elif op == "qmove":
                 q.move(qid, -1 if int(d.get("by") or 0) < 0 else 1)
             elif op == "qretry":
-                q.retry(qid)
+                q.retry(qid, by_hand=True)                # the user's own try: three more tries by itself
                 dl_kick()
             else:
                 q.clear_finished()
