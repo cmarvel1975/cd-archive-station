@@ -112,5 +112,25 @@ class IconTests(unittest.TestCase):
             self.assertIn("aria-label=", b, b)
 
 
+class HealthBarTests(unittest.TestCase):
+    """Owner 2026-12-24: the big green Library health block looked bad; icon buttons with tooltips fit better."""
+
+    def test_health_is_a_slim_row_not_a_coloured_block(self):
+        bar = re.search(r'<div class="([^"]*)" id="health"', HTML).group(1)
+        self.assertIn("healthbar", bar)
+        self.assertNotIn("verdict", bar)
+
+    def test_library_tools_sit_in_one_menu(self):
+        menu = re.search(r'<details class="tools" id="health-tools">(.*?)</details>', HTML, re.S).group(1)
+        for i in ("health-prove", "health-chd", "health-par"):
+            self.assertIn('id="%s"' % i, menu)
+        self.assertRegex(menu, r'<summary class="iconbtn" title="[^"]+" aria-label="[^"]+">')
+
+    def test_library_header_uses_icon_buttons(self):
+        for i in ("imp-pick", "lib-export", "health-go"):
+            b = re.search(r'<button class="([^"]*)" id="%s"[^>]*>' % i, HTML)
+            self.assertIn("iconbtn", b.group(1), i)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -28,7 +28,8 @@ tokens, so older screens follow the palette. Use the new names in new work.
 | Card | `.card.glass` | Every panel. A flat surface with a hairline border. |
 | Page header | `.top` with `h1`, `p` and the page's buttons | One per page, with at most one `.btn.primary`. |
 | Button | `.btn`, `.btn.primary`, `.btn.soft`, `.btn.danger` | Primary is the page's main action. Soft is a repeated per-item action (Read on every book). |
-| Icon button | `.iconbtn` | Always has `title` and `aria-label`. |
+| Icon button | `.iconbtn` | Always has `title` and `aria-label`. The owner prefers icon buttons with tooltips over worded buttons where a row is crowded (page headers, tool rows). |
+| Status row | `.healthbar` | One line: a status dot, the result, then icon buttons. Rare tools go in a `details.tools` menu. Never a full coloured block. |
 | Field | `label.f` and `.in` | Every input has a label. Inputs are 16 px on phones, so iOS doesn't zoom. |
 | Badge | `.badge.b-ok`, `.b-warn`, `.b-bad`, `.b-info` | A coloured dot and words. No emoji. |
 | Copy chip | `.cp.original`, `.fixed`, `.patched`, `.files` | Which copies a game has. Cards show only the copies it has. |
