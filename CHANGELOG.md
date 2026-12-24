@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.1] - 2026-12-24
+
+### Changed
+- **Every helper program now comes from our own staff portal first.** Python, redumper, 7-Zip, FFmpeg, DOSBox Staging, cloudflared, chdman, ProtectionScan, par2, WinCDEmu, DirectX, cnc-ddraw and DXVK are kept on software.geneticrx.online, each pinned to one tested version. A new release somewhere else can no longer change what a PC installs. The outside site is used only if the portal has no copy or can't be reached, and every file is still checked exactly as before (SHA-256, GitHub's digest or the publisher's signature). The Windows installer gets Python and redumper the same way.
+
+### Added
+- **Downloads page in the staff portal:** every kept version of our software (Windows installer, Linux packages, patches) with sizes, checksums and what changed, plus the helper programs with their licences and source code links.
 ## [0.26.0] - 2026-12-24
 
 ### Added
