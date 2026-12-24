@@ -292,6 +292,10 @@ def _albums(files, entry, meta):
     if not picked:
         return []
     picked.sort(key=lambda t: (t["track"] or 999, t["name"].lower()))
+    nos = [t["track"] for t in picked]
+    if 0 in nos or len(set(nos)) != len(nos):           # a compilation of songs tagged from other albums: 1, 1, 6...
+        for i, t in enumerate(picked, 1):
+            t["track"] = i
     tags = [t["artist"] for t in picked if t["artist"]]
     artist = _first(meta.get("creator")).strip() or (max(set(tags), key=tags.count) if tags else "")
     title = _first(meta.get("title")).strip() or _first(meta.get("identifier"))

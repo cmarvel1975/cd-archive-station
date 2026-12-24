@@ -37,6 +37,13 @@ class AlbumsFromItemTests(unittest.TestCase):
         self.assertEqual(a[0]["files"][1]["title"], "Director")          # no title tag: the file name
         self.assertEqual(a[0]["format"], "MP3")
 
+    def test_repeated_track_numbers_are_numbered_again_in_order(self):
+        # Real case: FREE_background_music_dhalius has songs tagged 1/6, 1, 06 from other albums.
+        a = self.albums([ia_file("b.mp3", "VBR MP3", track="1"), ia_file("a.mp3", "VBR MP3", track="1/6"),
+                         ia_file("c.mp3", "VBR MP3", track="06"), ia_file("d.mp3", "VBR MP3")])
+        self.assertEqual([(t["name"], t["track"]) for t in a[0]["files"]],
+                         [("a.mp3", 1), ("b.mp3", 2), ("c.mp3", 3), ("d.mp3", 4)])
+
     def test_flac_is_picked_over_the_mp3_made_from_it(self):
         a = self.albums([ia_file("01 Song.flac", "Flac", size=30000000),
                          ia_file("01 Song.mp3", "VBR MP3", "derivative", original="01 Song.flac")])
