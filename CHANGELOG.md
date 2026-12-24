@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0] - 2026-12-24
+
+### Added
+- **Audio Library.** Music downloaded with Internet Archive Search now has a library of its own, apart from the game discs' music. Every artist gets a folder and every album a folder inside it (audio/Artist/Album/), so songs of different artists never mix, and each song is named "01 - Title" so any music player lists them in order. The artist, album, song titles and track numbers come from archive.org's own details of the item.
+- On Internet Archive Search, **Music and audio** now finds albums and songs (MP3, FLAC, Ogg), and the words you type match the artist as well as the title. An item shows "Music, to the Audio Library" with one Download for the whole album. Each song comes in the best format archive.org has (FLAC first, then the best MP3), is checked against archive.org's SHA-1 and for viruses like every other download, and goes through the download queue.
+- The Audio Library page: artists, then their albums, then the songs. Play a song or a whole album right in the app, open a song in your PC's own music player, open the album's folder, see its archive.org page, or delete it. Search covers artists, albums and song titles.
+
 ## [0.22.2] - 2026-12-24
 
 ### Fixed

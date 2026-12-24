@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 
-KINDS = ("disc", "book", "video")
+KINDS = ("disc", "book", "video", "album")
 ACTIVE = ("waiting", "running")
 FINISHED = ("done", "error", "stopped")
 KEEP_FINISHED = 30
