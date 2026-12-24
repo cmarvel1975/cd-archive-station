@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.2] - 2026-12-24
+
+### Changed
+- **Disc Library: a slim Library health row instead of the big green block.** It's one line now: a coloured dot (green when all is well, orange when something needs a look), the result and the date it was checked. A shield button checks the library now, and a tools button opens a small menu with Re-check discs with errors, Make compact copies (CHD) and Add recovery files to older discs.
+- The Disc Library's Add a downloaded game and Export list buttons are icon buttons with tooltips, so the top of the page stays on one line.
+- The Book Library's New folder button is an icon button too. The Downloads page's Find more button now sits at the right edge like on every other page.
+
 ## [0.25.1] - 2026-12-24
 
 ### Fixed
