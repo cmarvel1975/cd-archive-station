@@ -165,12 +165,17 @@ def suggest_steam(title, limit=4):
         items = json.loads(_get(f"https://store.steampowered.com/api/storesearch/?{q}", 2_000_000)).get("items", [])
     except Exception:                                   # noqa: BLE001  offline or Steam down: no suggestions
         return []
-    apps = [x for x in items if x.get("type") == "app" and str(x.get("id", "")).isdigit()]
+    want = _key(title)
+    apps = [x for x in items if x.get("type") == "app" and str(x.get("id", "")).isdigit() and want in _key(x.get("name"))]
     apps.sort(key=lambda x: _key(x.get("name")) != _key(title))          # the exact name first
     out = []
     for x in apps[:limit]:
-        for f in ("library_600x900.jpg", "header.jpg"):
-            url = f"https://shared.steamstatic.com/store_item_assets/steam/apps/{x['id']}/{f}"
+        tiny = str(x.get("tiny_image") or "").split("?")[0]
+        tries = [f"https://shared.steamstatic.com/store_item_assets/steam/apps/{x['id']}/{f}"
+                 for f in ("library_600x900.jpg", "header.jpg")]
+        if _store(tiny) == "steam" and tiny.endswith("/capsule_231x87.jpg"):     # newer apps keep their pictures
+            tries += [tiny.replace("/capsule_231x87.jpg", "/header.jpg"), tiny]  # in a folder named by a hash
+        for url in tries:
             try:
                 preview = _data_uri(_get(url, 3_000_000))
             except Exception:                           # noqa: BLE001  no such picture for this app
@@ -189,7 +194,9 @@ def suggest_gog(title, limit=4):
         prods = json.loads(_get(f"https://catalog.gog.com/v1/catalog?{q}", 3_000_000)).get("products", [])
     except Exception:                                   # noqa: BLE001
         return []
-    prods.sort(key=lambda p: not _key(p.get("title")).startswith(_key(title)))
+    want = _key(title)
+    prods = [p for p in prods if want in _key(p.get("title"))]           # GOG's search also returns look-alikes
+    prods.sort(key=lambda p: not _key(p.get("title")).startswith(want))
     out = []
     for p in prods[:limit]:
         url = str(p.get("coverVertical") or "")
