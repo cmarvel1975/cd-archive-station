@@ -305,9 +305,15 @@ def _file_dvd(image, stage, original_root, pkg, title, disc, s, notes, log, prog
             if progress:
                 progress(fo.tell(), total)
     import cdarchive
+    import redump
     log("Writing the hash list")
     cdarchive.write_hash_manifest(stage, base, [os.path.join(stage, iso)], title)
     notes = ["imported from a DVD-ROM ISO", f"DVD image ({total / 1e9:.1f} GB), kept as ISO byte for byte"] + notes
+    game, games = None, redump.load()[0]
+    if games:                                      # redump.org's PC list has DVDs too, as one .iso each
+        log("Comparing with redump.org")
+        game = redump.match([os.path.join(stage, iso)])["redump_game"]
+        notes.append(f"bit-identical to redump.org '{game}'" if game else "not in redump.org's list")
     if bad_dl:
         notes.append(f"{', '.join(bad_dl)} doesn't match the hash list that came with the download")
     os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -319,8 +325,8 @@ def _file_dvd(image, stage, original_root, pkg, title, disc, s, notes, log, prog
         json.dump({"status": "COMPLETE", "imported": time.strftime("%Y-%m-%d %H:%M:%S")}, open(st, "w"))
     return {"package": pkg, "title": title, "disc": disc, "dest": dest, "base": base,
             "files": [iso, base + ".hashes.txt", base + ".dat"], "image": iso, "source": s["source"],
-            "status": "ERRORS" if bad_dl else "IMPORTED", "notes": "; ".join(notes), "format": "ISO", "media": "dvd",
-            "redump": ""}
+            "status": "ERRORS" if bad_dl else "VERIFIED" if game else "IMPORTED", "notes": "; ".join(notes),
+            "format": "ISO", "media": "dvd", "redump": f"{game}: 1/1 tracks" if game else ("no match" if games else "")}
 
 
 def csv_safe(v):

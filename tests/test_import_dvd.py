@@ -57,6 +57,27 @@ class DvdImportTests(unittest.TestCase):
         self.assertEqual(r["status"], "IMPORTED")
         self.assertNotIn("checks out", importer.imported_text(r))
 
+    def test_a_dvd_iso_redump_lists_is_verified(self):
+        src = os.path.join(self.src, "lsl-bob.iso")
+        _iso(src, 64)
+        sha = hashlib.sha1(open(src, "rb").read()).hexdigest()
+        game = "Leisure Suit Larry - Box Office Bust (Europe)"
+        db = ({game: [(game + ".iso", os.path.getsize(src), 0, sha)]}, {(os.path.getsize(src), sha): [(game, game + ".iso")]}, "pc.dat")
+        with mock.patch.object(redump, "load", return_value=db):
+            r = importer.do_import(src, self.lib, title="Leisure Suit Larry Box Office Bust", log=lambda m: None)
+        self.assertEqual(r["status"], "VERIFIED")
+        self.assertIn(game, r["redump"])
+        self.assertIn("bit-identical to redump.org", r["notes"])
+
+    def test_a_dvd_iso_redump_does_not_list_says_so(self):
+        src = os.path.join(self.src, "other.iso")
+        _iso(src, 64)
+        db = ({"Some Game": [("x.iso", 1, 0, "0" * 40)]}, {(1, "0" * 40): [("Some Game", "x.iso")]}, "pc.dat")
+        with mock.patch.object(redump, "load", return_value=db):
+            r = importer.do_import(src, self.lib, title="Other", log=lambda m: None)
+        self.assertEqual((r["status"], r["redump"]), ("IMPORTED", "no match"))
+        self.assertIn("not in redump.org's list", r["notes"])
+
     def test_a_udf_only_dvd_iso_is_accepted(self):
         src = os.path.join(self.src, "udf.iso")
         _iso(src, 64, sig=b"\x00BEA01")

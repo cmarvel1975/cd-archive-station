@@ -22,7 +22,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.25.3"
+APP_VERSION = "0.25.4"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -3827,6 +3827,12 @@ def _install_linux_package(inst, latest, got):
 
 
 # ---------------------------------------------------------------- HTTP
+PAGE_CSP = ("default-src 'self'; script-src 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: blob: https://archive.org https://*.archive.org; media-src 'self' blob:; "
+            "connect-src 'self'; frame-src https://archive.org; object-src 'none'; base-uri 'none'; "
+            "form-action 'none'; frame-ancestors 'none'")
+
+
 class H(BaseHTTPRequestHandler):
     server_version = "CDArchiveStation"
 
@@ -3837,7 +3843,7 @@ class H(BaseHTTPRequestHandler):
         host = self.headers.get("Host", "")
         return host in (f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}")
 
-    def _send(self, code, body, ctype="application/json; charset=utf-8", page=False):
+    def _send(self, code, body, ctype="application/json; charset=utf-8", page=None):
         b = body if isinstance(body, bytes) else json.dumps(body, default=str).encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -3846,7 +3852,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         if page:                                    # the page address holds the token: never let another site frame
             self.send_header("X-Frame-Options", "DENY")          # it or see the address in a Referer header
-            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+            self.send_header("Content-Security-Policy", PAGE_CSP.format(nonce=page))
             self.send_header("Referrer-Policy", "same-origin")
         self.end_headers()
         self.wfile.write(b)
@@ -3900,8 +3906,10 @@ class H(BaseHTTPRequestHandler):
         if u.path in ("/", "/index.html"):
             if not secrets.compare_digest(q.get("t", [""])[0], TOKEN):
                 return self._send(403, b"Open CD Archive Station from its shortcut.", "text/plain")
+            nonce = secrets.token_urlsafe(18)          # only the page's own script runs, never injected code
             with open(UI, "rb") as f:
-                return self._send(200, f.read(), "text/html; charset=utf-8", page=True)
+                html = f.read().replace(b"<script>", b'<script nonce="' + nonce.encode() + b'">')
+            return self._send(200, html, "text/html; charset=utf-8", page=nonce)
         if u.path == "/api/art" and secrets.compare_digest(q.get("t", [""])[0], TOKEN):
             import artwork
             f = artwork.find(library_root(), q.get("kind", [""])[0], q.get("package", [""])[0])

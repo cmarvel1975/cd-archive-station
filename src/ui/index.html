@@ -1118,6 +1118,22 @@ body:not(.lx) .lx-only{display:none!important}
 const T = new URLSearchParams(location.search).get('t');
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Buttons drawn from data say what they do with data-act + data-args (JSON) instead of inline onclick code,
+// so the page can forbid inline scripts (Content-Security-Policy) and a name with ' or " can't break a button.
+const ACTS = new Set(['goPlay', 'closeDrawer', 'toggleForm', 'runRename', 'doAction', 'openPath', 'logsFor', 'runMove',
+  'iaSearch', 'runRepair', 'runPatch', 'delCopy', 'playOp']);
+const act = (fn, ...args) => `data-act="${fn}" data-args="${esc(JSON.stringify(args))}"`;
+document.addEventListener('click', e => {
+  const el = e.target.closest && e.target.closest('[data-act]');
+  if (!el || !ACTS.has(el.dataset.act) || el.disabled) return;
+  const f = window[el.dataset.act];
+  if (typeof f === 'function') f(...JSON.parse(el.dataset.args || '[]'));
+});
+document.addEventListener('error', e => {          // archive.org thumbnails that don't load are hidden
+  const t = e.target;
+  if (t && t.dataset && t.dataset.onerr === 'hide') t.style.visibility = 'hidden';
+  else if (t && t.dataset && t.dataset.onerr === 'none') t.style.display = 'none';
+}, true);
 const fmtB = n => { n = +n || 0; const u = ['B','KB','MB','GB','TB']; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return (i ? n.toFixed(n < 10 ? 2 : 1) : n) + ' ' + u[i]; };
 const coarse = s => s < 60 ? 1 : s < 3600 ? Math.max(5, Math.round(s / 300) * 5) : Math.round(s / 1800) / 2;
 function fmtRange(lo, hi) {
@@ -1329,7 +1345,7 @@ function drawIAResults() {
   const tags = x => [(x.have || []).map(l => `<span class="badge b-ok">In your ${LIBNAME[l] || l}</span>`).join(' '),
       x.queued ? '<span class="badge b-info">In the download queue</span>' : '', x.left_out ? `<span class="badge b-warn">Left out: ${esc(x.left_out)}</span>` : ''].filter(Boolean).join(' ');
   const row = (x, more) => `<div class="mvitem${x.left_out ? ' dim' : ''}${book && !x.left_out ? ' has-cover' : ''}">
-      ${book && !x.left_out ? `<img class="ia-cover" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'" src="https://archive.org/services/img/${encodeURIComponent(x.id)}">` : ''}
+      ${book && !x.left_out ? `<img class="ia-cover" alt="" loading="lazy" referrerpolicy="no-referrer" data-onerr="hide" src="https://archive.org/services/img/${encodeURIComponent(x.id)}">` : ''}
       <div style="min-width:0;flex:1"><b>${esc(x.title)}</b> <span class="muted">${esc(x.year)}</span>
       <div class="muted" style="font-size:13px;margin-top:4px">${x.creator ? esc(x.creator) + ' · ' : ''}${fmtB(x.size)} · ${x.downloads.toLocaleString()} downloads${x.license ? ' · ' + esc(x.license) : ''}</div>
       ${tags(x) || more ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">${tags(x)}${more ? `<button class="badge b-info" style="border:0;cursor:pointer" data-iamore="${esc(x.id)}" aria-expanded="false" title="Show the other copies of this title">${more} more cop${more > 1 ? 'ies' : 'y'}</button>` : ''}</div>` : ''}</div>
@@ -1411,7 +1427,7 @@ async function iarchItem(id) {
   const desc = it.description ? `<p class="muted" style="font-size:13px;margin:0 0 8px">${esc(it.description.length > 280 ? it.description.slice(0, 280) + '…' : it.description)}</p>` : '';
   const head = `<h2>${esc(it.title)} <span class="sub">${esc(it.year)}</span></h2>
     ${it.author ? `<p class="muted" style="font-size:13.5px;margin:-4px 0 8px">by ${esc(it.author)}</p>` : ''}${desc}`;
-  box.innerHTML = (it.books.length ? `<div class="ia-itemhead"><img alt="" referrerpolicy="no-referrer" onerror="this.style.display='none'" src="https://archive.org/services/img/${encodeURIComponent(it.id)}">
+  box.innerHTML = (it.books.length ? `<div class="ia-itemhead"><img alt="" referrerpolicy="no-referrer" data-onerr="none" src="https://archive.org/services/img/${encodeURIComponent(it.id)}">
     <div style="min-width:0;flex:1">${head}<div class="btns" style="display:flex;gap:8px;margin-bottom:8px"><button class="btn primary" id="ia-prevtop" title="Look inside before you download" aria-label="Preview ${esc(it.title)}">${iaIco('look')} Preview</button></div></div></div>` : head) + `
     <div class="frow" style="grid-template-columns:1fr"><div><label class="f" for="ia-title">Title in your library</label><input class="in" id="ia-title" maxlength="80" value="${esc(it.title)}"></div></div>
     ${it.license ? `<p class="muted" style="font-size:13px;margin:0 0 8px">License: ${esc(it.license)}</p>` : ''}
@@ -2138,7 +2154,7 @@ function renderResult(job) {
     <tr><td class="muted">SHA-256 (ISO)</td><td style="font-family:var(--mono);font-size:13px;word-break:break-all">${esc(r.sha256)}</td></tr>
     <tr><td class="muted">Notes</td><td style="font-size:14px">${esc(r.notes)}</td></tr></table>
     <button class="iconbtn" data-open="1" data-pkg="${esc(r.software_package)}" data-root="original" data-rel="" title="Open the folder" aria-label="Open the folder" style="margin-top:14px"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
-    <button class="btn" style="margin-top:14px" onclick="goPlay('${esc(r.software_package)}', '${esc(r.disc_number)}')">Mount &amp; Play</button>`;
+    <button class="btn" style="margin-top:14px" ${act('goPlay', r.software_package, r.disc_number)}>Mount &amp; Play</button>`;
 }
 function impactHtml(imp) {
   if (!imp || !(imp.files || []).length) return '';
@@ -2289,7 +2305,7 @@ function artPanel(el, kind, pkg, title, stamp) {
 }
 function artDialog(kind, pkg, title) {
   closeDrawer();
-  $('#drawer').innerHTML = `<div style="display:flex;align-items:center;gap:12px"><h2 style="font-size:24px">${esc(title)}</h2><button class="iconbtn" style="margin-left:auto" onclick="closeDrawer()" title="Close" aria-label="Close">✕</button></div><div id="mv-art"></div>`;
+  $('#drawer').innerHTML = `<div style="display:flex;align-items:center;gap:12px"><h2 style="font-size:24px">${esc(title)}</h2><button class="iconbtn" style="margin-left:auto" ${act('closeDrawer')} title="Close" aria-label="Close">✕</button></div><div id="mv-art"></div>`;
   $('#drawer').classList.add('open'); $('#scrim').classList.add('open');
   api('/api/movies', {op:'list'}).then(r => { const p = (r.result || r).movies.find(x => x.package === pkg); artPanel($('#mv-art'), kind, pkg, title, p && p.art); }).catch(() => artPanel($('#mv-art'), kind, pkg, title, null));
 }
@@ -2436,15 +2452,15 @@ async function openPkg(name) {
   await Promise.all(discs.map(async n => { try { infos[n] = await api(`/api/disc?package=${encodeURIComponent(name)}&disc=${n}`); } catch (e) { infos[n] = {copies:{}}; } }));
   DR = {name, p, infos};
   $('#drawer').innerHTML = `<div style="display:flex;align-items:center;gap:12px"><h2 style="font-size:24px">${esc(p.title)}</h2>
-      <button class="iconbtn" style="margin-left:auto" onclick="toggleForm('dr-ren')" title="Rename this game" aria-label="Rename this game"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button>
+      <button class="iconbtn" style="margin-left:auto" ${act('toggleForm', 'dr-ren')} title="Rename this game" aria-label="Rename this game"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button>
       <button class="iconbtn" id="dr-del" title="Delete this game" aria-label="Delete this game"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
-      <button class="iconbtn" onclick="closeDrawer()" title="Close" aria-label="Close">✕</button></div>
+      <button class="iconbtn" ${act('closeDrawer')} title="Close" aria-label="Close">✕</button></div>
     <div class="muted" style="margin:4px 0 6px">${esc(p.package)}</div>
     <div class="subform" id="dr-ren">
       <b>Rename this game</b><p class="muted" style="font-size:13px;margin:4px 0 10px">Every disc, copy, report and the cover follow the new name. Use the game's real title.</p>
       <div class="grid2"><div><label class="f" for="dr-rt">Title</label><input class="in" id="dr-rt" value="${esc(p.title)}"></div>
       <div><label class="f" for="dr-rp">Folder name</label><input class="in" id="dr-rp" value="${esc(p.package)}"></div></div>
-      <button class="btn primary" style="margin-top:10px" onclick="runRename('${esc(name)}')">Rename</button>
+      <button class="btn primary" style="margin-top:10px" ${act('runRename', name)}>Rename</button>
     </div>
     ${p.state === 'COMPLETE' ? '' : `<div class="verdict" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:10px 0"><span style="flex:1;min-width:220px">Still open: ${discs.length} of ${p.expected || discs.length} disc${(p.expected || discs.length) === 1 ? '' : 's'} read. Close it once every disc is read: only closed games can be shared.</span><button class="btn primary" id="dr-close">Close game</button></div>`}
     <div id="dr-art"></div>
@@ -2531,49 +2547,49 @@ function discBox(pkg, n, info, row) {
     ${lastRepairHtml(info.last_repair)}
     ${(info.rescan || []).length ? `<div class="verdict warn" style="font-size:13.5px" title="Listed in RESCAN_LIST.md in the library folder"><b>Read again later with a better drive:</b> ${info.rescan.map(esc).join('; ')}</div>` : ''}
     <div class="acts">
-      <button class="btn" onclick="goPlay('${esc(pkg)}','${n}')">Mount &amp; Play</button>
-      ${info.refinable && cs.includes('original') ? `<button class="btn" onclick="toggleForm('${id}t')">Read damaged parts again</button>` : ''}
-      ${mountCheckable(row, info, cs) ? `<button class="btn" onclick="toggleForm('${id}k')" title="Compare the saved image with the disc in the drive, without reading it again">Check against the disc</button>` : ''}
-      ${info.has_music && cs.includes('original') ? `<button class="btn" onclick="doAction('musiccheck','${esc(pkg)}','${n}',{})" title="Compare the music tracks with AccurateRip and the CUETools database">Check music online</button>` : ''}
-      ${info.has_music && cs.includes('original') ? (info.flac ? `<button class="btn" onclick="openPath('${esc(pkg)}','music','Disc_${String(n).padStart(2, '0')}')" title="Open the folder with this disc's music as FLAC files">Open music (FLAC)</button>` : `<button class="btn" onclick="doAction('music','${esc(pkg)}','${n}',{})" title="Save every music track as a FLAC file that plays anywhere, proven identical to the disc">Save music as FLAC</button>`) : ''}
-      ${cs.includes('original') ? `<button class="btn" onclick="toggleForm('${id}r')">Repair</button><button class="btn" onclick="toggleForm('${id}p')">Patch</button>
-      <button class="btn" onclick="doAction('extract','${esc(pkg)}','${n}',{copy:'${cs.includes('patched') ? 'patched' : cs.includes('fixed') ? 'fixed' : 'original'}'})">Copy files out</button>` : ''}
-      <button class="iconbtn" onclick="logsFor('${esc(pkg)}','${n}')" title="Read the log" aria-label="Read the log"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h7"/></svg></button>
-      <button class="iconbtn" onclick="toggleForm('${id}m')" title="Move this disc to another game" aria-label="Move this disc to another game"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M10 13h6M13 10l3 3-3 3"/></svg></button>
-      <button class="btn danger" onclick="toggleForm('${id}x')">Delete…</button>
+      <button class="btn" ${act('goPlay', pkg, String(n))}>Mount &amp; Play</button>
+      ${info.refinable && cs.includes('original') ? `<button class="btn" ${act('toggleForm', id + 't')}>Read damaged parts again</button>` : ''}
+      ${mountCheckable(row, info, cs) ? `<button class="btn" ${act('toggleForm', id + 'k')} title="Compare the saved image with the disc in the drive, without reading it again">Check against the disc</button>` : ''}
+      ${info.has_music && cs.includes('original') ? `<button class="btn" ${act('doAction', 'musiccheck', pkg, String(n), {})} title="Compare the music tracks with AccurateRip and the CUETools database">Check music online</button>` : ''}
+      ${info.has_music && cs.includes('original') ? (info.flac ? `<button class="btn" ${act('openPath', pkg, 'music', 'Disc_' + String(n).padStart(2, '0'))} title="Open the folder with this disc's music as FLAC files">Open music (FLAC)</button>` : `<button class="btn" ${act('doAction', 'music', pkg, String(n), {})} title="Save every music track as a FLAC file that plays anywhere, proven identical to the disc">Save music as FLAC</button>`) : ''}
+      ${cs.includes('original') ? `<button class="btn" ${act('toggleForm', id + 'r')}>Repair</button><button class="btn" ${act('toggleForm', id + 'p')}>Patch</button>
+      <button class="btn" ${act('doAction', 'extract', pkg, String(n), {copy: cs.includes('patched') ? 'patched' : cs.includes('fixed') ? 'fixed' : 'original'})}>Copy files out</button>` : ''}
+      <button class="iconbtn" ${act('logsFor', pkg, String(n))} title="Read the log" aria-label="Read the log"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h7"/></svg></button>
+      <button class="iconbtn" ${act('toggleForm', id + 'm')} title="Move this disc to another game" aria-label="Move this disc to another game"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M10 13h6M13 10l3 3-3 3"/></svg></button>
+      <button class="btn danger" ${act('toggleForm', id + 'x')}>Delete…</button>
     </div>
     <div class="subform" id="${id}m">
       <b>Move disc ${n} to another game</b><p class="muted" style="font-size:13px;margin:4px 0 10px">For a game whose discs were saved under different names. Type a new name to make a new game.</p>
       <div class="frow" style="margin:0"><div><label class="f" for="${id}mg">Game folder</label><input class="in" id="${id}mg" list="pkglist" placeholder="Mafia"></div>
       <div><label class="f" for="${id}mn">Disc #</label><input class="in" id="${id}mn" type="number" min="1" max="99" value="${n}"></div></div>
       <datalist id="pkglist">${LIB.filter(x => x.package !== pkg).map(x => `<option value="${esc(x.package)}">${esc(x.title)}</option>`).join('')}</datalist>
-      <button class="btn primary" style="margin-top:10px" onclick="runMove('${esc(pkg)}','${n}','${id}')">Move disc</button>
+      <button class="btn primary" style="margin-top:10px" ${act('runMove', pkg, String(n), id)}>Move disc</button>
     </div>
     <div class="subform" id="${id}k">
       <b>Check against the disc</b><p class="muted" style="font-size:13px;margin:4px 0 10px">The mount test, which compares every file in the saved image with the disc, did not pass when this disc was saved. Put this disc in the drive, then press Start: only the mount test runs (about a minute), and the disc gets the status a full read would give. The saved image is not changed.</p>
-      <button class="btn primary" onclick="doAction('mountcheck','${esc(pkg)}','${n}',{})">Start</button>
+      <button class="btn primary" ${act('doAction', 'mountcheck', pkg, String(n), {})}>Start</button>
     </div>
     <div class="subform" id="${id}t">
       <b>Read the damaged parts again</b><p class="muted" style="font-size:13px;margin:4px 0 10px">${info.bad_sectors} sector(s) of this disc were never proven. Clean the disc (or put it in another drive), put it in, then press Start: only those sectors are read, and every one that now checks out goes into the saved image. Nothing that is already proven is touched.</p>
-      <button class="btn primary" onclick="doAction('refine','${esc(pkg)}','${n}',{})">Start</button>
+      <button class="btn primary" ${act('doAction', 'refine', pkg, String(n), {})}>Start</button>
     </div>
     <div class="subform" id="${id}r">
       <b>Repair damaged files</b><p class="muted" style="font-size:13px;margin:4px 0 10px">Point at anything that may hold the same files: a patch, another disc image, a folder, a ZIP/7z/RAR, or a download link. A file is used only if every byte the disc read cleanly matches it, and every file is virus-checked first (VirusTotal by fingerprint and <span data-lx="ClamAV">Windows Defender</span>). Torrents are never used. The result goes to <b>fixed</b>; the original is never changed.</p>
       <label class="check" style="margin-bottom:10px"><input type="checkbox" id="${id}ra" checked> Search the Internet Archive for this game automatically</label>
       <label class="f">Files, folders or links (http, https, public FTP), one per line</label><textarea class="in" id="${id}rs" rows="3" placeholder="D:\\Downloads\\algpatch.zip&#10;ftp://ftp.example.org/pub/patches/"></textarea>
       <label class="f" style="margin-top:10px">Search archive.org</label>
-      <div style="display:flex;gap:8px"><input class="in" id="${id}rq" value="${esc((DR && DR.p.title) || pkg)}"><button class="btn" onclick="iaSearch('${id}')">Search</button></div>
+      <div style="display:flex;gap:8px"><input class="in" id="${id}rq" value="${esc((DR && DR.p.title) || pkg)}"><button class="btn" ${act('iaSearch', id)}>Search</button></div>
       <div class="iares" id="${id}ri"></div>
-      <button class="btn primary" style="margin-top:10px" onclick="runRepair('${esc(pkg)}','${n}','${id}')">Repair</button>
+      <button class="btn primary" style="margin-top:10px" ${act('runRepair', pkg, String(n), id)}>Repair</button>
     </div>
     <div class="subform" id="${id}p">
       <b>Make a patched copy</b><p class="muted" style="font-size:13px;margin:4px 0 10px">Choose an official patch (its folder, ZIP/7z/EXE archive). Files with the same name replace the disc's files, new files go in PATCH\\. The result goes to <b>patched</b>.</p>
       <input class="in" id="${id}pp" placeholder="D:\\Downloads\\alien_legacy_patch">
-      <button class="btn primary" style="margin-top:10px" onclick="runPatch('${esc(pkg)}','${n}','${id}')">Build patched copy</button>
+      <button class="btn primary" style="margin-top:10px" ${act('runPatch', pkg, String(n), id)}>Build patched copy</button>
     </div>
     <div class="subform" id="${id}x">
       <b>Delete</b><p class="muted" style="font-size:13px;margin:4px 0 10px">Deleting can't be undone.</p>
-      <div class="acts">${cs.map(c => `<button class="btn danger" onclick="delCopy('${esc(pkg)}','${n}','${c}')">Delete ${c}</button>`).join('')}<button class="btn danger" onclick="delCopy('${esc(pkg)}','${n}','all')">Delete every copy of disc ${n}</button></div>
+      <div class="acts">${cs.map(c => `<button class="btn danger" ${act('delCopy', pkg, String(n), c)}>Delete ${c}</button>`).join('')}<button class="btn danger" ${act('delCopy', pkg, String(n), 'all')}>Delete every copy of disc ${n}</button></div>
     </div></div>`;
 }
 async function libMove(body, openAfter) {
@@ -2705,23 +2721,23 @@ function drawTools(t, _) {
     const hint = k => `<span class="badge b-warn" title="Install it with: ${esc((t.hints || {})[k] || '')}">${esc((t.hints || {})[k] || 'Not installed')}</span>`;
     $('#p-tools').innerHTML =
       row(t.udisks !== false, 'udisks', 'Mounts images read-only without a password, like the file manager does.', '<span class="badge b-warn">Install udisks2</span>') +
-      row(t.redumper, 'redumper', 'Only for drives that can read scrambled sectors (redump-style reads). The deep read needs nothing extra.', '<button class="btn" onclick="playOp(\'install_redumper\')" title="Download the official redumper release (checked against its SHA-256)" aria-label="Download redumper">Get it</button>') +
+      row(t.redumper, 'redumper', 'Only for drives that can read scrambled sectors (redump-style reads). The deep read needs nothing extra.', '<button class="btn" data-act="playOp" data-args="[&quot;install_redumper&quot;]" title="Download the official redumper release (checked against its SHA-256)" aria-label="Download redumper">Get it</button>') +
       row(t.clamav, 'ClamAV', 'Virus check for replacement files that Repair downloads.', hint('clamscan')) +
-      row(t.dosbox && !t.dosbox_old, 'DOSBox Staging', t.dosbox_old ? 'Your system\'s DOSBox is old (no MDS images, weaker CD music). Get DOSBox Staging ' + esc(t.dosbox_pinned || '') + ' just for this app.' : 'Runs DOS games with the CD image and its music. Free, open source.', `<button class="btn" onclick="playOp('install_dosbox')" title="Download DOSBox Staging ${esc(t.dosbox_pinned || '')} (checked against its SHA-256)" aria-label="Download DOSBox Staging">Get it</button>`) +
+      row(t.dosbox && !t.dosbox_old, 'DOSBox Staging', t.dosbox_old ? 'Your system\'s DOSBox is old (no MDS images, weaker CD music). Get DOSBox Staging ' + esc(t.dosbox_pinned || '') + ' just for this app.' : 'Runs DOS games with the CD image and its music. Free, open source.', `<button class="btn" ${act('playOp', 'install_dosbox')} title="Download DOSBox Staging ${esc(t.dosbox_pinned || '')} (checked against its SHA-256)" aria-label="Download DOSBox Staging">Get it</button>`) +
       row(t.sevenzip, '7-Zip', 'Opens patch archives (7z, RAR, CAB, self-extracting EXE) for Repair and Patch.', hint('7z')) +
-      row(t.cdemu, 'CDEmu', t.cdemu_installed && !t.cdemu ? 'Installed, but its drive is not ready yet: restart the PC once (Secure Boot may ask to enroll a key).' : 'A virtual CD drive: discs with music tracks play their music in Windows games, like WinCDEmu on Windows.', t.cdemu_installed ? '<span class="badge b-warn">Restart needed</span>' : '<button class="btn" onclick="playOp(\'cdemu_support\')" title="Install CDEmu (the system asks for your password)" aria-label="Install CDEmu">Get it</button>') +
+      row(t.cdemu, 'CDEmu', t.cdemu_installed && !t.cdemu ? 'Installed, but its drive is not ready yet: restart the PC once (Secure Boot may ask to enroll a key).' : 'A virtual CD drive: discs with music tracks play their music in Windows games, like WinCDEmu on Windows.', t.cdemu_installed ? '<span class="badge b-warn">Restart needed</span>' : '<button class="btn" data-act="playOp" data-args="[&quot;cdemu_support&quot;]" title="Install CDEmu (the system asks for your password)" aria-label="Install CDEmu">Get it</button>') +
       row(t.ffmpeg, 'FFmpeg', 'Turns home DVDs and video files into MP4 on the Movie Library page.', hint('ffmpeg'));
     const ts = S && S.tools; $('#p-toolmsg').textContent = ts && ts.message ? ts.message : '';
     return;
   }
   $('#p-tools').innerHTML =
     row(true, 'Windows mounter', 'Built in. Used only when WinCDEmu is missing: Windows then picks the first free letter itself.', '') +
-    row(t.dosbox, 'DOSBox Staging', 'Runs DOS games with the CD image and its music. Free, open source.', '<button class="btn" onclick="playOp(\'install_tools\')">Get it</button>') +
-    row(t.sevenzip, '7-Zip', 'Opens patch archives (7z, RAR, CAB, self-extracting EXE) for Repair and Patch.', '<button class="btn" onclick="playOp(\'install_tools\')">Get it</button>') +
+    row(t.dosbox, 'DOSBox Staging', 'Runs DOS games with the CD image and its music. Free, open source.', '<button class="btn" data-act="playOp" data-args="[&quot;install_tools&quot;]">Get it</button>') +
+    row(t.sevenzip, '7-Zip', 'Opens patch archives (7z, RAR, CAB, self-extracting EXE) for Repair and Patch.', '<button class="btn" data-act="playOp" data-args="[&quot;install_tools&quot;]">Get it</button>') +
     row(t.wincdemu, 'WinCDEmu', 'Mounts discs (also BIN/CUE with music tracks) on the last free drive letter, Z: and down.', '') +
     row(t.directx, 'DirectX 9 runtime', 'Microsoft\'s June 2010 package. Many 1998 to 2010 Windows games need it to start.', '') +
     row(t.directplay, 'DirectPlay', 'A Windows feature late-90s games use, mostly for multiplayer.', '') +
-    (t.wincdemu && t.directx && t.directplay ? '' : '<div style="margin-top:14px"><button class="btn primary" style="width:100%" onclick="playOp(\'install_helpers\')">Install the missing ones</button><div class="muted" style="font-size:12.5px;margin-top:8px;line-height:1.45">Official downloads, signature-checked. Windows asks for permission once.</div></div>');
+    (t.wincdemu && t.directx && t.directplay ? '' : '<div style="margin-top:14px"><button class="btn primary" style="width:100%" data-act="playOp" data-args="[&quot;install_helpers&quot;]">Install the missing ones</button><div class="muted" style="font-size:12.5px;margin-top:8px;line-height:1.45">Official downloads, signature-checked. Windows asks for permission once.</div></div>');
   const ts = S && S.tools; $('#p-toolmsg').textContent = ts && ts.message ? ts.message : '';
 }
 async function playOp(op, extra) {
