@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.25.0] - 2026-12-24
+
+### Changed
+- **A new look, same name.** CD Archive Station has a calm, flat design with one brand colour, gold, used for the main button on each page, the selected menu item, progress bars and the logo. The purple gradients, the moving background, the grain and the glass blur are gone. Dark and light themes both use the same set of design tokens and pass contrast checks.
+- **New logo and app icon:** a disc with a gold arc, the part that has been read and proven. It is on the Start menu, the taskbar, the installer and the window.
+- **Covers first.** The Disc Library is now a grid of box art cards. Each card shows the cover, a short verdict on the cover (Verified, Repaired, Has errors and so on; the full verdict is the tooltip), the title, the number of discs and the size, and only the copies the game has. A game with no art shows a plain disc and "No cover yet". Cards open with a click, Enter or Space.
+- Home has a new **On your shelf** row with the 10 newest finished games. Click a cover to open it.
+- The Book Library shows two columns of books on wide screens.
+- Empty libraries show what is missing and one button that fixes it (Find music, Find books, Open the Disc Reader).
+- Buttons, badges and notices use line icons and words instead of emoji.
+
+### Added
+- **Phone and small-window layout** (820 px wide and less): a top bar with the menu button and the page name, a menu that slides in and closes on a choice, Escape or a tap outside, pages in one column, and bigger touch targets. Above 820 px nothing changes.
+- Design docs in `docs/design/`: brand, design system, research and the test report.
+
 ## [0.24.0] - 2026-12-24
 
 ### Added
