@@ -1,4 +1,5 @@
 """Cover art: stored apart from disc copies, real image types only, Wikipedia picks only from Wikimedia."""
+import json
 import os
 import sys
 import tempfile
@@ -83,3 +84,76 @@ class CoverSearchTitleTests(unittest.TestCase):
         self.assertTrue(asked)
         self.assertTrue(all("ISO" not in u for u in asked), asked)
         self.assertIn("Dungeon+Keeper", asked[0])
+
+
+JPEG = b"\xff\xd8\xff\xe0" + b"\0" * 64
+
+
+class MoreSourcesTests(unittest.TestCase):
+    """0.22.1 (owner: "search the internet, not just Wikipedia"): Steam and GOG box art too, any picture link, a
+    pasted picture, and a Search the web button that opens the browser."""
+
+    def fake(self, url, limit=0, timeout=30):
+        if "store.steampowered.com/api/storesearch" in url:
+            return json.dumps({"items": [{"type": "app", "name": "Dungeon Keeper™ 2", "id": 2616460},
+                                         {"type": "app", "name": "Dungeon Keeper", "id": 3946420}]}).encode()
+        if "catalog.gog.com" in url:
+            return json.dumps({"products": [{"title": "Dungeon Keeper Gold™", "slug": "dungeon_keeper",
+                                             "coverVertical": "https://images.gog-statics.com/abc.jpg"}]}).encode()
+        if "wikipedia.org/w/api.php" in url:
+            return b'{"query": {"pages": {}}}'
+        if "steamstatic.com" in url or "gog-statics.com" in url:
+            return JPEG
+        raise OSError("offline")
+
+    def test_steam_and_gog_are_searched_and_the_exact_name_comes_first(self):
+        with patch.object(artwork, "_get", side_effect=self.fake):
+            items = artwork.suggest_online("Dungeon Keeper (ISO)", "games")
+        labels = [x["label"] for x in items]
+        self.assertEqual(labels[0], "Dungeon Keeper (Steam)")
+        self.assertIn("Dungeon Keeper Gold™ (GOG)", labels)
+        self.assertTrue(all(x["preview"].startswith("data:image/jpeg") for x in items))
+        self.assertIn("library_600x900", items[0]["id"])
+
+    def test_store_pictures_can_be_chosen(self):
+        with tempfile.TemporaryDirectory() as lib, patch.object(artwork, "_get", return_value=JPEG):
+            a = artwork.choose_online(lib, "games", "Dungeon_Keeper", "https://images.gog-statics.com/abc.jpg", "")
+            self.assertEqual(a["source"], "gog")
+            a = artwork.choose_online(lib, "games", "Dungeon_Keeper",
+                                      "https://shared.steamstatic.com/store_item_assets/steam/apps/1/library_600x900.jpg")
+            self.assertEqual(a["source"], "steam")
+
+    PUBLIC = [(2, 1, 6, "", ("93.184.215.14", 443))]
+
+    def test_a_picture_link(self):
+        with tempfile.TemporaryDirectory() as lib, patch.object(artwork, "_get", return_value=JPEG), \
+                patch.object(artwork.socket, "getaddrinfo", return_value=self.PUBLIC):
+            a = artwork.choose_link(lib, "games", "Dungeon_Keeper", "https://example.com/dk.jpg")
+            self.assertEqual((a["source"], a["file"]), ("link", "cover.jpg"))
+            with patch.object(artwork.socket, "getaddrinfo", return_value=[(2, 1, 6, "", ("10.0.0.1", 443))]):
+                with self.assertRaises(RuntimeError):                 # a name that points into the home network
+                    artwork.choose_link(lib, "games", "Dungeon_Keeper", "https://router.example/x.jpg")
+            for bad in ("http://example.com/x.jpg", "https://127.0.0.1/x.jpg", "https://192.168.1.5/x.jpg",
+                        "https://localhost/x.jpg", "file:///c:/x.jpg"):
+                with self.assertRaises(RuntimeError, msg=bad):
+                    artwork.choose_link(lib, "games", "Dungeon_Keeper", bad)
+
+    def test_a_link_that_is_not_a_picture_is_refused(self):
+        with tempfile.TemporaryDirectory() as lib, patch.object(artwork, "_get", return_value=b"<html>"), \
+                patch.object(artwork.socket, "getaddrinfo", return_value=self.PUBLIC):
+            with self.assertRaisesRegex(RuntimeError, "isn't a JPG"):
+                artwork.choose_link(lib, "games", "Dungeon_Keeper", "https://example.com/page")
+
+    def test_a_pasted_picture(self):
+        import base64
+        with tempfile.TemporaryDirectory() as lib:
+            a = artwork.save_pasted(lib, "games", "Dungeon_Keeper", "data:image/jpeg;base64," + base64.b64encode(JPEG).decode())
+            self.assertEqual(a["source"], "pasted")
+            with self.assertRaises(RuntimeError):
+                artwork.save_pasted(lib, "games", "Dungeon_Keeper", "data:text/plain;base64,aGk=")
+
+    def test_web_search_link(self):
+        u = artwork.web_search_url("Dungeon Keeper (ISO)", "games")
+        self.assertTrue(u.startswith("https://www.bing.com/images/search?q="))
+        self.assertIn("Dungeon+Keeper+box+art", u)
+        self.assertNotIn("ISO", u)

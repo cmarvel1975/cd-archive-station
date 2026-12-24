@@ -172,7 +172,7 @@ def sevenzip():
     for f in ("7z.exe", "7z.dll", "License.txt"):
         if os.path.exists(os.path.join(out, f)):
             shutil.copy2(os.path.join(out, f), os.path.join(TOOLS, "7zip", f))
-    shutil.rmtree(out, ignore_errors=True)
+    hostos.rmtree(out, ignore_errors=True)
     os.remove(inst)
     if not os.path.exists(exe):
         raise RuntimeError("7-Zip could not be unpacked")
@@ -261,7 +261,7 @@ def dosbox_download_linux():
     _check(data, spec["sha256"], "DOSBox Staging")
     root = os.path.join(TOOLS, "dosbox")
     tmp = root + ".part"
-    shutil.rmtree(tmp, ignore_errors=True)
+    hostos.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as t:
         for m in t.getmembers():
@@ -276,7 +276,7 @@ def dosbox_download_linux():
             with t.extractfile(m) as src, open(dest, "wb") as out:
                 shutil.copyfileobj(src, out)
             os.chmod(dest, 0o755 if m.mode & 0o111 else 0o644)
-    shutil.rmtree(root, ignore_errors=True)
+    hostos.rmtree(root, ignore_errors=True)
     os.replace(tmp, root)
     with open(os.path.join(root, "VERSION.txt"), "w") as f:
         f.write(spec["version"])
@@ -394,7 +394,7 @@ def redumper():
     _check(data, REDUMPER[arch], "redumper")
     root = os.path.join(TOOLS, "redumper", REDUMPER["tag"])
     tmp = root + ".download"
-    shutil.rmtree(tmp, ignore_errors=True)
+    hostos.rmtree(tmp, ignore_errors=True)
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         for m in z.infolist():                       # refuse paths that would land outside the folder
             dest = os.path.realpath(os.path.join(tmp, m.filename))
@@ -403,10 +403,10 @@ def redumper():
         z.extractall(tmp)
     exe = next((os.path.join(dp, "redumper") for dp, _, fs in os.walk(tmp) if "redumper" in fs), None)
     if not exe:
-        shutil.rmtree(tmp, ignore_errors=True)
+        hostos.rmtree(tmp, ignore_errors=True)
         raise RuntimeError("redumper was not found in the download")
     os.chmod(exe, 0o755)
-    shutil.rmtree(root, ignore_errors=True)
+    hostos.rmtree(root, ignore_errors=True)
     os.replace(tmp, root)
     return redumper_path()
 
@@ -446,7 +446,7 @@ def ffmpeg(log=print):
     data = _get(asset["browser_download_url"], 900)
     _check(data, want, "FFmpeg")
     tmp = root + ".download"
-    shutil.rmtree(tmp, ignore_errors=True)
+    hostos.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
     zp = os.path.join(tmp, asset["name"])
     open(zp, "wb").write(data)
@@ -461,7 +461,7 @@ def ffmpeg(log=print):
     os.remove(zp)
     if not os.path.exists(os.path.join(tmp, "bin", "ffmpeg.exe")):
         raise RuntimeError("FFmpeg could not be unpacked")
-    shutil.rmtree(root, ignore_errors=True)
+    hostos.rmtree(root, ignore_errors=True)
     os.replace(tmp, root)
     with open(os.path.join(root, "VERSION.txt"), "w") as f:
         f.write(asset["name"])
@@ -644,7 +644,7 @@ def _github_zip_tool(name, repo, pick, exe_names):
     data = _get(asset["browser_download_url"], 600)
     _check(data, want, name)
     tmp = root + ".download"
-    shutil.rmtree(tmp, ignore_errors=True)
+    hostos.rmtree(tmp, ignore_errors=True)
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         for m in z.infolist():                       # refuse paths that would land outside the folder
             dest = os.path.realpath(os.path.join(tmp, m.filename))
@@ -653,13 +653,13 @@ def _github_zip_tool(name, repo, pick, exe_names):
         z.extractall(tmp)
     exe = next((os.path.join(dp, f) for dp, _, fs in os.walk(tmp) for f in fs if f in exe_names), None)
     if not exe:
-        shutil.rmtree(tmp, ignore_errors=True)
+        hostos.rmtree(tmp, ignore_errors=True)
         raise RuntimeError(f"{name} was not found in the download")
     if hostos.LINUX:
         os.chmod(exe, 0o755)
     with open(os.path.join(tmp, "VERSION.txt"), "w") as f:
         f.write(rel.get("tag_name", ""))
-    shutil.rmtree(root, ignore_errors=True)
+    hostos.rmtree(root, ignore_errors=True)
     os.replace(tmp, root)
     return _github_zip_tool(name, repo, pick, exe_names)
 

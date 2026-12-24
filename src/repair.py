@@ -738,7 +738,7 @@ def make_fixed(orig_dir, fixed_dir, base, bad_lbas, sources, say=lambda m: None,
         return report
     finally:
         _DL_SAY[0] = None
-        shutil.rmtree(work, ignore_errors=True)
+        hostos.rmtree(work, ignore_errors=True)
 
 
 RESULT_FILE = "repair_result.json"     # the last repair of a disc, kept beside its read_result.json
@@ -826,5 +826,5 @@ def make_patched(image_path, patch_source, patched_dir, base, volume_id, say=lam
                     "Install in DOSBox, then run the patch there.\n")
         return rep
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        hostos.rmtree(work, ignore_errors=True)
 

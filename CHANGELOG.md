@@ -2,7 +2,11 @@
 
 ## [0.22.1] - 2026-12-24
 
+### Added
+- **Find box art looks further.** Besides Wikipedia it now shows the box art from the Steam and GOG store pages (their public search, no account needed), with the exact name first. A new **Search the web** button opens a picture search in your browser: copy a picture there and press Ctrl+V in the cover panel, or paste the picture's link into the new link box and press Use it.
+
 ### Fixed
+- **Deleting an unfinished movie works again.** Files copied off a DVD kept the disc's read-only mark, and Windows refused to delete them ("[WinError 5] Access is denied" on VIDEO_TS.BUP). Every delete in the app now clears that mark first, and movie copies no longer take it over from the disc.
 - **Find image finds box art for downloaded games again.** A game added from a download kept tags from its file name, such as "Dungeon Keeper (ISO)", and the Wikipedia search found nothing for that. Tags in brackets ((ISO), (USA), [!]) and Disc 1 / CD 2 are now taken off before searching, so Dungeon Keeper shows its box art.
 
 ## [0.22.0] - 2026-12-23

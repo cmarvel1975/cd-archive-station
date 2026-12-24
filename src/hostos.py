@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -670,3 +671,24 @@ def load_json(path, default=None):
         return json.load(open(path, encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {} if default is None else default
+
+
+def rmtree(path, ignore_errors=False):
+    """shutil.rmtree that also deletes read-only files and folders. Files copied off a CD or DVD keep the disc's
+    read-only mark, and Windows refuses to delete those ([WinError 5] Access is denied): the mark is cleared and
+    the delete tried again."""
+    def again(func, p, _exc):
+        try:
+            os.chmod(p, stat.S_IWRITE | stat.S_IREAD | (stat.S_IEXEC if os.path.isdir(p) else 0))
+            func(p)
+        except OSError:
+            if not ignore_errors:
+                raise
+    if not os.path.lexists(path):
+        if ignore_errors:
+            return
+        raise FileNotFoundError(2, "No such file or directory", path)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=again)
+    else:                                                  # pragma: no cover  (older Pythons)
+        shutil.rmtree(path, onerror=lambda f, p, e: again(f, p, e[1]))

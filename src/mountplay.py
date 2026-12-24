@@ -91,7 +91,7 @@ def data_iso(image, cache=None, keep=3):
                     raise RuntimeError(f"Could not normalize {os.path.basename(image)} for mounting.")
                 os.replace(data_iso(cue, cache=work, keep=1), out)
             finally:
-                shutil.rmtree(work, ignore_errors=True)
+                hostos.rmtree(work, ignore_errors=True)
         _prune_cache(cache, out, keep)
         return out
     near = iso_beside(image)

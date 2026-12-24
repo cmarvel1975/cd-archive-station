@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import hostos
 import shutil
 import sys
 import time
@@ -269,8 +270,8 @@ def do_import(path, original_root, title=None, package=None, disc=None, log=prin
                 "format": "ISO" if image_name.endswith(".iso") else "BIN/CUE",
                 "redump": f"{game}: {len(res['bins'])}/{len(res['bins'])} tracks" if game else ("no match" if games else "")}
     finally:
-        shutil.rmtree(stage, ignore_errors=True)
-        shutil.rmtree(unpack, ignore_errors=True)
+        hostos.rmtree(stage, ignore_errors=True)
+        hostos.rmtree(unpack, ignore_errors=True)
 
 
 def csv_safe(v):

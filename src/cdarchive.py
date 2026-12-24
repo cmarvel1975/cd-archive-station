@@ -2280,7 +2280,7 @@ def _restore_data_tracks(work, keep):
         return []
     for fn in keep["data"] + [keep["cue"]]:
         shutil.copy2(os.path.join(keep["dir"], fn), os.path.join(work, fn))
-    shutil.rmtree(keep["dir"], ignore_errors=True)
+    hostos.rmtree(keep["dir"], ignore_errors=True)
     return keep["data"]
 
 

@@ -21,6 +21,7 @@ import json
 import os
 import re
 import secrets
+import hostos
 import shutil
 import threading
 import time
@@ -516,7 +517,7 @@ class Network:
     def _discard(self, t):
         for p in (self.part_path(t), self.part_path(t)[:-9] + ".unpack"):
             if os.path.isdir(p):
-                shutil.rmtree(p, ignore_errors=True)
+                hostos.rmtree(p, ignore_errors=True)
             elif os.path.exists(p):
                 try:
                     os.remove(p)
@@ -726,11 +727,11 @@ class Network:
         self._set(t, "checking", "testing every file in the download (CRC-32)")
         dest = self._unpack(t, part)
         if self._flag(t):
-            shutil.rmtree(dest, ignore_errors=True)
+            hostos.rmtree(dest, ignore_errors=True)
             return
         self._set(t, "filing", "adding it to your library")
         res = self.file_download(t, dest)
-        shutil.rmtree(dest, ignore_errors=True)
+        hostos.rmtree(dest, ignore_errors=True)
         os.remove(part)
         with self.lock:
             t["result"] = res
@@ -803,7 +804,7 @@ class Network:
         """Check the finished ZIP and unpack it next to the part file. A ZIP that is damaged in any way is thrown
         away, so Start downloads it again instead of failing the same check forever."""
         dest = part[:-9] + ".unpack"
-        shutil.rmtree(dest, ignore_errors=True)
+        hostos.rmtree(dest, ignore_errors=True)
         try:
             with zipfile.ZipFile(part) as z:
                 check_zip(z, os.path.getsize(part))
@@ -817,12 +818,12 @@ class Network:
                         raise ValueError("the download holds a file outside its folder; not unpacked")
                 z.extractall(dest)
         except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, OSError) as e:
-            shutil.rmtree(dest, ignore_errors=True)
+            hostos.rmtree(dest, ignore_errors=True)
             with self.lock:
                 self._discard(t)
             raise ValueError(f"the download arrived damaged ({e}); press Start to download it again") from e
         except ValueError:
-            shutil.rmtree(dest, ignore_errors=True)
+            hostos.rmtree(dest, ignore_errors=True)
             with self.lock:
                 self._discard(t)
             raise

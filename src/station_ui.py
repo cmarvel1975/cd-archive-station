@@ -935,18 +935,18 @@ def delete_copies(pkg, disc, copy):
     for c in (COPIES if copy == "all" else (copy,)):
         target = os.path.join(copy_root(c), pkg) if not disc.isdigit() else os.path.join(copy_root(c), pkg, f"Disc_{int(disc):02d}")
         if os.path.isdir(target) and inside_roots(target):
-            shutil.rmtree(target)
+            hostos.rmtree(target)
             gone.append(c)
             parent = os.path.dirname(target)
             if disc.isdigit() and os.path.isdir(parent) and not [x for x in os.listdir(parent) if not x.startswith(".")]:
-                shutil.rmtree(parent)
+                hostos.rmtree(parent)
     if copy == "all" and disc.isdigit():                 # the disc's FLAC music copy goes with it
         md = os.path.join(library_root(), "music", pkg, f"Disc_{int(disc):02d}")
         if os.path.isdir(md) and inside_roots(md):
-            shutil.rmtree(md)
+            hostos.rmtree(md)
             gone.append("music")
             if not [x for x in os.listdir(os.path.dirname(md)) if not x.startswith(".")]:
-                shutil.rmtree(os.path.dirname(md))
+                hostos.rmtree(os.path.dirname(md))
     if copy in ("all", "original"):
         inv = os.path.join(library_root(), "INVENTORY.csv")
         with hostos.file_lock(inv):
@@ -968,12 +968,12 @@ def delete_game(pkg):
     for c in COPIES:
         target = os.path.join(copy_root(c), pkg)
         if os.path.isdir(target) and inside_roots(target):
-            shutil.rmtree(target)
+            hostos.rmtree(target)
             gone.append(c)
     for side in GAME_SIDE:
         target = os.path.join(lib, side, pkg)
         if os.path.isdir(target) and inside_roots(target):
-            shutil.rmtree(target)
+            hostos.rmtree(target)
             gone.append(side.replace(os.sep, "/"))
     inv = os.path.join(lib, "INVENTORY.csv")
     if os.path.exists(inv):
@@ -1952,14 +1952,14 @@ def _ia_check_all(folder, files, check):
                 raise RuntimeError(f"{os.path.basename(f['name'])} {r['verdict']}. The download is kept in {folder}: add a "
                                    "VirusTotal key in Settings or install a virus scanner, then press Download again "
                                    "(nothing is downloaded twice).")
-            shutil.rmtree(folder, ignore_errors=True)
+            hostos.rmtree(folder, ignore_errors=True)
             raise RuntimeError(f"Refused: {os.path.basename(f['name'])}: {r['verdict']}. The download was deleted.")
         verdicts.append(r["verdict"])
     return verdicts
 
 
 def _ia_cleanup(folder):
-    shutil.rmtree(folder, ignore_errors=True)
+    hostos.rmtree(folder, ignore_errors=True)
     try:
         os.rmdir(os.path.dirname(folder))
     except OSError:
@@ -2184,7 +2184,7 @@ def book_pdf(pkg, epub, title):
     except Exception as e:                               # noqa: BLE001  shown to the user
         BOOK_STATE.update(stage="error", message=str(e))
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        hostos.rmtree(work, ignore_errors=True)
 
 
 def fmt_mb(n):
@@ -2357,6 +2357,14 @@ def art_op(d):
         return True, {"art": artwork.save_file(lib, kind, pkg, path)}
     if op == "remove":
         return True, {"removed": artwork.remove(lib, kind, pkg)}
+    if op == "link":                                     # a picture link the owner pasted
+        return True, {"art": artwork.choose_link(lib, kind, pkg, str(d.get("url", ""))[:2000])}
+    if op == "paste":                                    # a picture pasted from the clipboard
+        return True, {"art": artwork.save_pasted(lib, kind, pkg, str(d.get("data", "")))}
+    if op == "websearch":                                # opens the browser on a picture search
+        import webbrowser
+        webbrowser.open(artwork.web_search_url(str(d.get("title") or pkg.replace("_", " ")), kind))
+        return True, {"opened": True}
     if op == "suggest":
         if kind == "games" or d.get("source") == "online":
             title = str(d.get("title") or pkg.replace("_", " "))
@@ -3654,7 +3662,8 @@ class H(BaseHTTPRequestHandler):
         LAST_PING[0] = time.time()
         n = int(self.headers.get("Content-Length") or 0)
         try:
-            d = json.loads(self.rfile.read(min(n, 65536)) or b"{}")
+            limit = (36 << 20) if self.path == "/api/art" else 65536     # a pasted cover picture (up to 25 MB) as base64
+            d = json.loads(self.rfile.read(min(n, limit)) or b"{}")
         except ValueError:
             return self._send(400, {"error": "bad json"})
         p = self.path

@@ -19,6 +19,7 @@ import hashlib
 import io
 import json
 import os
+import hostos
 import shutil
 import tarfile
 import zipfile
@@ -77,12 +78,12 @@ def fetch(key, cache_dir, get, spec=None):
         raise RuntimeError(f"the {spec['name']} download does not match its known checksum (got {got[:12]}…); "
                            "nothing was installed")
     tmp = out + ".part"
-    shutil.rmtree(tmp, ignore_errors=True)
+    hostos.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
     _unpack(data, spec["kind"], tmp)
     with open(os.path.join(tmp, ".ok"), "w") as f:
         f.write(spec["sha256"])
-    shutil.rmtree(out, ignore_errors=True)
+    hostos.rmtree(out, ignore_errors=True)
     os.replace(tmp, out)
     return out
 

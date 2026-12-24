@@ -7,14 +7,18 @@ Kept apart from the preservation copies, so no disc folder ever changes:
 The picture is stored exactly as chosen (no re-encoding). Suggestions are only suggestions: nothing is
 saved until the owner picks one.
   music   the Cover Art Archive's front cover for the disc's MusicBrainz release (musicbrainz.json), first
-  games   Wikipedia's lead image for the best matching articles (usually the box art), via the public API
+  games   Wikipedia's lead image for the best matching articles (usually the box art), via the public API, and the
+          box art of the Steam and GOG store pages (their public search, no account or key)
+  any     a picture link the owner pastes, a picture pasted from the clipboard, or Search the web (opens the browser)
   movies  still frames from the movie's own MP4 (home videos have no box art online)
 """
 import base64
 import datetime
+import ipaddress
 import json
 import os
 import re
+import socket
 import subprocess
 import urllib.parse
 import urllib.request
@@ -137,6 +141,119 @@ def _wiki_file_ok(url):
     return u.scheme == "https" and u.hostname == "upload.wikimedia.org"
 
 
+STEAM_HOSTS = ("shared.steamstatic.com", "shared.akamai.steamstatic.com", "cdn.cloudflare.steamstatic.com",
+               "cdn.akamai.steamstatic.com")
+GOG_HOSTS = ("images.gog-statics.com",)
+
+
+def _store(url):
+    """'steam' or 'gog' when the link is a picture on that store's own image server, else None."""
+    u = urllib.parse.urlparse(url)
+    if u.scheme != "https":
+        return None
+    return "steam" if u.hostname in STEAM_HOSTS else "gog" if u.hostname in GOG_HOSTS else None
+
+
+def _key(s):
+    return re.sub(r"[^a-z0-9]+", "", re.sub(r"[\u2122\u00ae]", "", str(s or "").lower()))
+
+
+def suggest_steam(title, limit=4):
+    """Steam store box art (the 600x900 library picture, else the header) for the store's best matches."""
+    q = urllib.parse.urlencode({"term": title, "l": "english", "cc": "US"})
+    try:
+        items = json.loads(_get(f"https://store.steampowered.com/api/storesearch/?{q}", 2_000_000)).get("items", [])
+    except Exception:                                   # noqa: BLE001  offline or Steam down: no suggestions
+        return []
+    apps = [x for x in items if x.get("type") == "app" and str(x.get("id", "")).isdigit()]
+    apps.sort(key=lambda x: _key(x.get("name")) != _key(title))          # the exact name first
+    out = []
+    for x in apps[:limit]:
+        for f in ("library_600x900.jpg", "header.jpg"):
+            url = f"https://shared.steamstatic.com/store_item_assets/steam/apps/{x['id']}/{f}"
+            try:
+                preview = _data_uri(_get(url, 3_000_000))
+            except Exception:                           # noqa: BLE001  no such picture for this app
+                continue
+            if preview:
+                out.append({"id": url, "label": f"{x.get('name', '')} (Steam)", "preview": preview,
+                            "page": f"https://store.steampowered.com/app/{x['id']}/", "source": "steam"})
+                break
+    return out
+
+
+def suggest_gog(title, limit=4):
+    """GOG store box art (its upright cover) for the store's best matches."""
+    q = urllib.parse.urlencode({"query": "like:" + title, "limit": 8, "productType": "in:game,pack"})
+    try:
+        prods = json.loads(_get(f"https://catalog.gog.com/v1/catalog?{q}", 3_000_000)).get("products", [])
+    except Exception:                                   # noqa: BLE001
+        return []
+    prods.sort(key=lambda p: not _key(p.get("title")).startswith(_key(title)))
+    out = []
+    for p in prods[:limit]:
+        url = str(p.get("coverVertical") or "")
+        if _store(url) != "gog":
+            continue
+        try:
+            preview = _data_uri(_get(url, 3_000_000))
+        except Exception:                               # noqa: BLE001
+            continue
+        if preview:
+            out.append({"id": url, "label": f"{p.get('title', '')} (GOG)", "preview": preview,
+                        "page": f"https://www.gog.com/en/game/{urllib.parse.quote(str(p.get('slug') or ''))}",
+                        "source": "gog"})
+    return out
+
+
+def web_search_url(title, kind="games"):
+    """A picture search in the browser, for when no suggestion fits: the owner copies a picture there and pastes
+    it (or its link) back in the app."""
+    words = f"{search_title(title)} {'box art' if kind == 'games' else 'movie poster'}"
+    return "https://www.bing.com/images/search?" + urllib.parse.urlencode({"q": words})
+
+
+def _public_host(host):
+    """Only pictures on the internet: never this PC or the home network (a link must not reach the router)."""
+    if not host or host.lower() in ("localhost",) or host.lower().endswith((".local", ".lan", ".home", ".internal")):
+        return False
+    try:
+        addrs = {ipaddress.ip_address(host)}
+    except ValueError:
+        try:
+            addrs = {ipaddress.ip_address(a[4][0].split("%")[0]) for a in socket.getaddrinfo(host, 443)}
+        except (OSError, ValueError):
+            return False
+    return all(a.is_global for a in addrs)
+
+
+def choose_link(library, kind, pkg, url):
+    """Save a picture from a link the owner pasted (https, on the internet, a JPG, PNG or WebP picture)."""
+    url = str(url or "").strip()
+    u = urllib.parse.urlparse(url)
+    if u.scheme != "https" or not _public_host(u.hostname):
+        raise RuntimeError("Paste an https:// link to a picture on the internet.")
+    try:
+        data = _get(url)
+    except RuntimeError:
+        raise
+    except Exception as e:                              # noqa: BLE001  shown to the owner
+        raise RuntimeError(f"Could not download that picture: {e}") from None
+    return save(library, kind, pkg, data, {"source": "link", "url": url[:500]})
+
+
+def save_pasted(library, kind, pkg, data_uri):
+    """Save a picture pasted from the clipboard (sent by the page as a data: link)."""
+    m = re.fullmatch(r"data:image/(?:jpeg|png|webp);base64,([A-Za-z0-9+/=\s]+)", str(data_uri or ""))
+    if not m:
+        raise RuntimeError("That isn't a JPG, PNG or WebP picture.")
+    try:
+        data = base64.b64decode(m.group(1), validate=False)
+    except ValueError:
+        raise RuntimeError("That isn't a JPG, PNG or WebP picture.") from None
+    return save(library, kind, pkg, data, {"source": "pasted"})
+
+
 _TAGS = re.compile(r"\s*(\([^)]*\)|\[[^\]]*\])")
 _DISC = re.compile(r"(?i)\s*\b(disc|disk|cd|dvd)\s*0*\d+\b.*$")
 
@@ -183,7 +300,12 @@ def suggest_online(title, kind="games", limit=6):
                         "size": [pg["original"].get("width"), pg["original"].get("height")]})
         if len(out) >= 4:
             break
-    return out[:limit]
+    out = out[:limit]
+    if kind == "games":
+        out += suggest_steam(title) + suggest_gog(title)
+    want = _key(title)
+    out.sort(key=lambda x: _key(re.sub(r" \((Steam|GOG)\)$", "", x["label"])) != want)   # exact names first
+    return out
 
 
 def _caa_ok(url):
@@ -218,8 +340,11 @@ def choose_online(library, kind, pkg, url, page=""):
     page sends."""
     if _caa_ok(url):
         return save(library, kind, pkg, _get(url), {"source": "coverartarchive", "url": url, "page": page})
+    store = _store(url)
+    if store:
+        return save(library, kind, pkg, _get(url), {"source": store, "url": url.split("?")[0], "page": page})
     if not _wiki_file_ok(url):
-        raise RuntimeError("Only Wikipedia and Cover Art Archive suggestions can be picked here.")
+        raise RuntimeError("Only Wikipedia, Steam, GOG and Cover Art Archive suggestions can be picked here.")
     return save(library, kind, pkg, _get(url), {"source": "wikipedia", "url": url.split("?")[0], "page": page})
 
 

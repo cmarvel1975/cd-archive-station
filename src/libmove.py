@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import hostos
 import shutil
 
 COPIES = ("original", "fixed", "patched", "files")
@@ -252,7 +253,7 @@ def rename_game(lib, src, dst, title):
             src_p, dst_p = os.path.join(td, x), os.path.join(dd, x)
             if os.path.isdir(src_p) and os.path.isdir(dst_p):
                 shutil.copytree(src_p, dst_p, dirs_exist_ok=True)
-                shutil.rmtree(src_p)
+                hostos.rmtree(src_p)
             else:
                 os.replace(src_p, dst_p)
         os.rmdir(td)
