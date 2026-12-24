@@ -387,6 +387,9 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
 .artbox{display:grid;grid-template-columns:120px 1fr;gap:16px;align-items:start;margin:14px 0 4px}
 .artbox .now{width:120px;height:160px;border-radius:12px;border:1px dashed var(--line2);display:grid;place-items:center;overflow:hidden;color:var(--muted);font-size:12.5px;text-align:center}
 .artbox .now img{width:100%;height:100%;object-fit:cover}
+.artlink{margin-top:16px}
+.artlink .btn{white-space:nowrap;flex:none}
+.artlink > div{align-items:center}
 .artacts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .artsug{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px;margin-top:12px}
 .artsug button{all:unset;cursor:pointer;border:1px solid var(--line2);border-radius:12px;overflow:hidden;background:var(--panel2);display:flex;flex-direction:column}
@@ -1874,15 +1877,20 @@ $('#howbox').addEventListener('toggle', e => { try { localStorage.setItem('howOp
 /* library */
 let LIB = [];
 /* cover art */
+let ART_PASTE = null;
+document.addEventListener('paste', e => { if (ART_PASTE) ART_PASTE(e); });
 const artUrl = (kind, pkg, v) => `/api/art?kind=${kind}&package=${encodeURIComponent(pkg)}&t=${encodeURIComponent(T)}&v=${v || 0}`;
 function artPanel(el, kind, pkg, title, stamp) {
   el.innerHTML = `<h3 style="margin:22px 0 4px">Cover picture</h3><div class="artbox"><div class="now">${stamp ? `<img alt="Cover of ${esc(title)}" src="${artUrl(kind, pkg, stamp)}">` : 'No cover yet'}</div>
     <div><div class="artacts">
       <button class="btn" data-a="suggest" data-src="online"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>${kind === 'games' ? 'Find box art' : 'Find the cover online'}</button>
       ${kind === 'movies' ? `      <button class="btn" data-a="suggest" data-src="frames"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Pick a frame</button>` : ''}
+      <button class="btn" data-a="web" title="Search the internet for pictures in your browser" aria-label="Search the internet for pictures in your browser"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>Search the web</button>
       <button class="iconbtn" data-a="pick" title="Use a picture from this PC" aria-label="Use a picture from this PC"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg></button>
       ${stamp ? `<button class="iconbtn" data-a="remove" title="Remove the cover" aria-label="Remove the cover"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg></button>` : ''}</div>
-      <div class="muted" style="font-size:12.5px;margin-top:8px;line-height:1.45">${kind === 'games' ? 'Suggestions come from Wikipedia.' : 'Find the cover online looks on Wikipedia (for released films); Pick a frame offers stills from your own video.'} Nothing is saved until you click one. The picture is kept in <b>artwork</b> in your library, never inside the disc copies.</div>
+      <div class="artlink"><label class="f" for="art-link-${esc(pkg)}">Or paste a picture link, or press Ctrl+V with a copied picture</label>
+        <div style="display:flex;gap:8px"><input class="in" id="art-link-${esc(pkg)}" maxlength="2000" placeholder="https://… .jpg"><button class="btn" data-a="link">Use it</button></div></div>
+      <div class="muted" style="font-size:12.5px;margin-top:8px;line-height:1.45">${kind === 'games' ? 'Find box art looks on Wikipedia, Steam and GOG. Search the web opens a picture search in your browser: right-click a picture there, Copy image, and press Ctrl+V here.' : 'Find the cover online looks on Wikipedia (for released films); Search the web opens a picture search in your browser; Pick a frame offers stills from your own video.'} Nothing is saved until you click one. The picture is kept in <b>artwork</b> in your library, never inside the disc copies.</div>
       <div class="artmsg muted" style="font-size:13px;margin-top:8px"></div></div></div><div class="artsug"></div>`;
   const msg = el.querySelector('.artmsg'), sug = el.querySelector('.artsug');
   const done = async a => { toast(a ? 'Cover saved' : 'Cover removed'); if (kind === 'games') { await loadLibrary(); const q = LIB.find(x => x.package === pkg); artPanel(el, kind, pkg, title, q && q.art); } else { loadMovies(); artPanel(el, kind, pkg, title, a && a.mtime); } };
@@ -1891,10 +1899,13 @@ function artPanel(el, kind, pkg, title, stamp) {
     try {
       if (a === 'pick') { const r = (await api('/api/art', {op:'pick', kind, package:pkg})).result; if (!r.cancelled) done(r.art); }
       if (a === 'remove') { if (!confirm('Remove the cover picture?')) return; await api('/api/art', {op:'remove', kind, package:pkg}); done(null); }
+      if (a === 'web') { await api('/api/art', {op:'websearch', kind, package:pkg, title}); msg.textContent = 'Opened in your browser. Copy a picture there and press Ctrl+V here, or paste its link above.'; }
+      if (a === 'link') { const u = el.querySelector('.artlink input').value.trim(); if (!u) { msg.textContent = 'Paste a picture link first.'; return; }
+        msg.textContent = 'Downloading the picture…'; done((await api('/api/art', {op:'link', kind, package:pkg, url:u})).result.art); }
       if (a === 'suggest') {
-        const online = b.dataset.src !== 'frames'; msg.textContent = online ? 'Looking on Wikipedia…' : 'Taking pictures from the movie…'; sug.innerHTML = '';
+        const online = b.dataset.src !== 'frames'; msg.textContent = online ? (kind === 'games' ? 'Looking on Wikipedia, Steam and GOG…' : 'Looking on Wikipedia…') : 'Taking pictures from the movie…'; sug.innerHTML = '';
         const items = (await api('/api/art', {op:'suggest', kind, package:pkg, title, source: online ? 'online' : 'frames'})).result.items;
-        msg.textContent = items.length ? 'Click the right one to use it.' : (online ? 'Nothing found online. Try Pick a frame, or use a picture from this PC.' : 'No pictures could be taken from this movie.');
+        msg.textContent = items.length ? 'Click the right one to use it.' : (online ? 'Nothing found there. Press Search the web to look everywhere, or use a picture from this PC.' : 'No pictures could be taken from this movie.');
         sug.innerHTML = items.map((x, i) => `<button data-i="${i}" title="${esc(x.label)}"><img alt="${esc(x.label)}" src="${x.preview}"><span>${esc(x.label)}</span></button>`).join('');
         sug.querySelectorAll('button').forEach(c => c.onclick = async () => {
           const x = items[+c.dataset.i]; msg.textContent = 'Saving…';
@@ -1903,6 +1914,16 @@ function artPanel(el, kind, pkg, title, stamp) {
       }
     } catch (e) { msg.textContent = e.message; }
   });
+  ART_PASTE = async e => {                               // a picture copied in the browser, pasted anywhere on the page
+    if (!el.isConnected || !el.offsetParent) return;
+    const it = [...(e.clipboardData || {}).items || []].find(x => /^image\/(png|jpeg|webp)$/.test(x.type));
+    if (!it) { const t = (e.clipboardData.getData('text') || '').trim(); if (/^https:\/\//.test(t) && e.target.tagName !== 'INPUT') { el.querySelector('.artlink input').value = t; } return; }
+    e.preventDefault(); const f = it.getAsFile(); if (!f) return;
+    if (f.size > 25 * 1024 * 1024) { msg.textContent = 'That picture is over 25 MB.'; return; }
+    msg.textContent = 'Saving the pasted picture…';
+    const data = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(f); });
+    try { done((await api('/api/art', {op:'paste', kind, package:pkg, data})).result.art); } catch (x) { msg.textContent = x.message; }
+  };
 }
 function artDialog(kind, pkg, title) {
   closeDrawer();

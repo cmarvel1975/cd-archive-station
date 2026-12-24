@@ -17,6 +17,7 @@ A scan never fails or changes a read: any problem is reported as "not scanned" w
 """
 import os
 import re
+import hostos
 import shutil
 import subprocess
 import tempfile
@@ -123,4 +124,4 @@ def scan(iso, exe, progress=None, run=subprocess.run):
     except Exception as e:                       # noqa: BLE001  a scan never breaks a read
         return {"scanned": False, "note": f"copy-protection scan not run: {e}"}
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        hostos.rmtree(work, ignore_errors=True)

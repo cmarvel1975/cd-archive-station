@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import hostos
 import shutil
 import subprocess
 import urllib.parse
@@ -284,7 +285,7 @@ def lookup(root, pkg, title, check=None, say=lambda m: None, fetch_max=AUTO_FETC
                 f["refused"] = why
                 say(f"Refused {f['name']}: {why}")
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        hostos.rmtree(work, ignore_errors=True)
     st.update(found=found, looked_up=_now(), title=title)
     return _save(root, pkg, st)
 
@@ -306,7 +307,7 @@ def fetch(root, pkg, url, check=None):
         entry, why = _store(root, pkg, st, path, check, source=f["source"], url=url, name=f["name"],
                             version=f.get("version", ""), system=f.get("system", "windows"))
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        hostos.rmtree(work, ignore_errors=True)
     if why:
         f["refused"] = why
         _save(root, pkg, st)
@@ -338,7 +339,7 @@ def remove_file(root, pkg, fid):
                 os.remove(os.path.join(game_dir(root, pkg), "files", f["file"]))
             except OSError:
                 pass
-            shutil.rmtree(os.path.join(game_dir(root, pkg), "files", f["id"] + "_x"), ignore_errors=True)
+            hostos.rmtree(os.path.join(game_dir(root, pkg), "files", f["id"] + "_x"), ignore_errors=True)
             st["files"].remove(f)
     return _save(root, pkg, st)
 

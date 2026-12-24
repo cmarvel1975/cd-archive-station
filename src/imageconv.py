@@ -14,6 +14,7 @@ write_bincue(layout, out_dir, base) does the copying.
 """
 import os
 import re
+import hostos
 import shutil
 import struct
 import subprocess
@@ -690,7 +691,7 @@ def write_bincue(layout, out_dir, base, progress=None, batch=1024):
             layout.tracks, layout.notes = inner_layout.tracks, inner_layout.notes
             return res
         finally:
-            shutil.rmtree(work, ignore_errors=True)
+            hostos.rmtree(work, ignore_errors=True)
     work = None
     try:
         for t in layout.tracks:                                   # compressed audio tracks: decode first
@@ -748,4 +749,4 @@ def write_bincue(layout, out_dir, base, progress=None, batch=1024):
         return {"cue": cue_name, "bins": names, "tracks": [(n, t.mode) for n, t in zip(names, layout.tracks)]}
     finally:
         if work:
-            shutil.rmtree(work, ignore_errors=True)
+            hostos.rmtree(work, ignore_errors=True)

@@ -39,7 +39,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.22.0"
+APP_VERSION = "0.22.1"
 
 
 def library_root(c):
@@ -2280,7 +2280,7 @@ def _restore_data_tracks(work, keep):
         return []
     for fn in keep["data"] + [keep["cue"]]:
         shutil.copy2(os.path.join(keep["dir"], fn), os.path.join(work, fn))
-    shutil.rmtree(keep["dir"], ignore_errors=True)
+    hostos.rmtree(keep["dir"], ignore_errors=True)
     return keep["data"]
 
 

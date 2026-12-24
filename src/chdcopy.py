@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import hostos
 import shutil
 import subprocess
 import tempfile
@@ -91,7 +92,7 @@ def make(ddir, base, chdman, progress=print):
         got = sha1_of(cue_files(os.path.join(work, "x.cue"))) if rc == 0 and os.path.isfile(
             os.path.join(work, "x.cue")) else None
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        hostos.rmtree(work, ignore_errors=True)
     if got != want:
         _rm(tmp)
         why = f"chdman extractcd failed: {msg[-300:]}" if got is None else "the unpacked data differs from the master"

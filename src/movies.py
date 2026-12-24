@@ -22,7 +22,9 @@ import hashlib
 import json
 import os
 import re
+import hostos
 import shutil
+import stat
 import subprocess
 import time
 
@@ -341,6 +343,7 @@ def copy_file(src, dst, progress=None, log=print, recovery_log=None, open_src=_o
     os.replace(dst + ".part", dst)
     try:
         shutil.copystat(src, dst)
+        os.chmod(dst, stat.S_IREAD | stat.S_IWRITE)       # not the disc's read-only mark: it would block deleting it
     except OSError:
         pass
     actual = _size(dst)
@@ -668,7 +671,7 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         if not _interrupted(dest):
             raise RuntimeError(f"{title} disc {disc} has a saved original from a try that did not finish. Use \"Make the movie "
                                "again\" on it in the list (no disc needed), or pick another disc number.")
-        shutil.rmtree(waiting)                   # a copy cut off half way is no archive: the disc is read again
+        hostos.rmtree(waiting)                   # a copy cut off half way is no archive: the disc is read again
     items = [i for i in scan_result["items"] if i["id"] in set(item_ids)] or scan_result["items"]
     os.makedirs(dest, exist_ok=True)
     logf = open(os.path.join(dest, base + ".log"), "a", encoding="utf-8")
@@ -731,7 +734,7 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
             if original_complete:
                 _keep_original(dest, str(e), L)
             else:
-                shutil.rmtree(dest, ignore_errors=True)  # incomplete original copy is not a valid archive
+                hostos.rmtree(dest, ignore_errors=True)  # incomplete original copy is not a valid archive
                 try:
                     os.rmdir(os.path.dirname(dest))
                 except OSError:
@@ -775,7 +778,7 @@ def _interrupted(dest):
 def _keep_original(dest, error, L):
     """After a failed movie: the original copy is the archive of record and stays. Only the half made movie and
     temporary files go, and the reason is kept for the next try."""
-    shutil.rmtree(os.path.join(dest, "movie"), ignore_errors=True)
+    hostos.rmtree(os.path.join(dest, "movie"), ignore_errors=True)
     for dp, _, fs in os.walk(os.path.join(dest, "original")):
         for name in fs:
             if name.endswith(".mpg.tmp"):
@@ -998,13 +1001,13 @@ def delete(movies_root, package, disc=None):
     if not discs:
         raise ValueError("That movie is not in the Movie Library.")
     if disc is None:
-        shutil.rmtree(pd)
+        hostos.rmtree(pd)
         return True
     name = f"Disc_{int(disc):02d}"
     if name not in discs:
         raise ValueError(f"Disc {int(disc)} is not in the Movie Library.")
-    shutil.rmtree(os.path.join(pd, name))
+    hostos.rmtree(os.path.join(pd, name))
     if not any(re.fullmatch(r"Disc_\d+", n) for n in os.listdir(pd)):
-        shutil.rmtree(pd)
+        hostos.rmtree(pd)
         return True
     return False

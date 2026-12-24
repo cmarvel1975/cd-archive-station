@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import hostos
 import shutil
 
 RECORD = "book.json"
@@ -203,7 +204,7 @@ def add(root, folder, files, meta, into=""):
             json.dump(rec, fo, indent=1)
         os.replace(stage, dest)
     except Exception:
-        shutil.rmtree(stage, ignore_errors=True)
+        hostos.rmtree(stage, ignore_errors=True)
         raise
     package = f"{shelf}/{pkg}" if shelf else pkg
     return {"package": package, "title": rec["title"], "dest": dest, "files": kept}
@@ -260,4 +261,4 @@ def book_file(root, package, name):
 def delete(root, package):
     if not _valid(package) or not _record(os.path.join(root, package)):
         raise ValueError("That book is not in the Book Library.")
-    shutil.rmtree(os.path.join(root, package))
+    hostos.rmtree(os.path.join(root, package))
