@@ -127,7 +127,7 @@ class HealthBarTests(unittest.TestCase):
         self.assertRegex(menu, r'<summary class="iconbtn" title="[^"]+" aria-label="[^"]+">')
 
     def test_library_header_uses_icon_buttons(self):
-        for i in ("imp-pick", "lib-export", "health-go"):
+        for i in ("imp-pick", "lib-export", "health-go", "bk-newfolder"):
             b = re.search(r'<button class="([^"]*)" id="%s"[^>]*>' % i, HTML)
             self.assertIn("iconbtn", b.group(1), i)
 
