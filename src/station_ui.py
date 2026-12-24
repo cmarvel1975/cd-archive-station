@@ -2558,6 +2558,11 @@ def movie_op(d):
         elif hostos.LINUX and src.startswith("/dev/"):        # the DVD drive: scan where it is mounted
             src = hostos.disc_root(src) or src
         r = movies.scan(src)
+        if r.get("kind") == "dvd":              # a copy-protected movie is refused here, before any choices are made
+            try:
+                movies.check_not_encrypted([f for i in r["items"] for f in i.get("files", [])])
+            except movies.Encrypted as e:
+                return False, str(e)
         MOVIE_SCANS.clear()
         MOVIE_SCANS[r["source"]] = r
         label = "" if re.fullmatch(r"[A-Za-z]:\\?", r.get("label") or "") else (r.get("label") or "").replace("_", " ")

@@ -4,6 +4,7 @@
 
 ### Fixed
 - **Create movie MP4 no longer does nothing.** The Disc box now fills itself in (1 for a new movie, the next free number for a movie's other discs) and follows the title when you change it. The button always answers: it shows "Starting…", and if the movie can't start, the reason appears in a box under the button instead of the button staying silent. If the scan was lost, it tells you to press Scan the disc again.
+- **A copy-protected movie DVD is spotted in a second.** Pee-wee's Big Adventure is a CSS-protected disc: Windows refused most of its video ("the sector is encrypted"), but a few plain spots let the old 3-spot check pass, and the copy crawled along saving blanks. Scan the disc now samples 16 spots per video file and listens for Windows' copy-protection answer, and says plainly that the app can't make an MP4 from a protected disc (it doesn't remove copy protection). Tested on the real disc: refused in 1.4 seconds.
 - The Encoding device and Quality boxes in the movie form no longer cut their text off.
 
 ## [0.22.1] - 2026-12-24
