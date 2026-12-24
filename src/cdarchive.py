@@ -3060,6 +3060,9 @@ def cmd_eject(a):
 
 
 def main():
+    import activation
+    import tools
+    tools.MIRROR = (activation.portal(_cfg), None)   # helpers from the staff portal's copy first (public ones here)
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="c", required=True)
     sp.add_parser("status")

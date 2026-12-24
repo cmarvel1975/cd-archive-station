@@ -4652,6 +4652,8 @@ def main():
         pass
     global SERVER, REQUIRE_ACTIVATION
     REQUIRE_ACTIVATION = True                            # an installed copy works only once this PC is activated
+    import tools as _tools
+    _tools.MIRROR = (activation.portal(cfg()), lambda: get_secret(activation.TOKEN_NAME))   # helpers: portal first
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
     SERVER = srv
     port = srv.server_address[1]

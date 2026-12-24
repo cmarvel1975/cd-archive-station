@@ -28,6 +28,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -102,14 +103,40 @@ PAR2_REPO = "animetosho/par2cmdline-turbo"
 PROGRESS = None          # optional hook (bytes_so_far, total_or_0): the app shows a progress bar with it
 
 
+# (portal address, function giving this PC's activation token or None). Set by the app at start: every helper
+# download then comes from the staff portal's pinned copy first (portal/mirror.json); the outside site is the
+# fallback when the portal has no copy or can't be reached. Each file is still checked as before.
+MIRROR = None
+
 RETRY_WAIT_S = 5         # pause before trying a download again (grows: 5 s, then 10 s)
 TRIES = 3
 
 
+def _from_portal(url, timeout):
+    """Our staff portal's pinned copy of url, or None (no portal set, no copy, not allowed, or unreachable)."""
+    if not MIRROR or not str(url).startswith("https://"):
+        return None
+    base, token = MIRROR
+    h = dict(UA)
+    try:
+        t = token() if callable(token) else token
+    except Exception:                                   # no keyring etc.: public copies still work
+        t = None
+    if t:
+        h["Authorization"] = "Bearer " + t
+    try:
+        return _get_once(base.rstrip("/") + "/api/v1/mirror?url=" + urllib.parse.quote(url, safe=""), timeout, h)
+    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError):
+        return None
+
+
 def _get(url, timeout=120):
     """Download into memory, reporting progress through PROGRESS for anything bigger than a page.
-    A dropped or stalled connection (or a 5xx from the server) is tried again, up to TRIES times in all;
-    a missing file (404 etc.) is not."""
+    The staff portal's pinned copy is asked first (MIRROR). A dropped or stalled connection (or a 5xx from the
+    server) is tried again, up to TRIES times in all; a missing file (404 etc.) is not."""
+    data = _from_portal(url, timeout)
+    if data is not None:
+        return data
     for attempt in range(1, TRIES + 1):
         try:
             return _get_once(url, timeout)
@@ -122,8 +149,8 @@ def _get(url, timeout=120):
         time.sleep(RETRY_WAIT_S * attempt)
 
 
-def _get_once(url, timeout):
-    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
+def _get_once(url, timeout, headers=None):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers or UA), timeout=timeout) as r:
         total = int(r.headers.get("Content-Length") or 0)
         out, got, last = bytearray(), 0, 0.0
         while True:
