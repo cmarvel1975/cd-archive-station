@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.25.1] - 2026-12-24
+
+### Fixed
+- **The new icon shows everywhere after the update.** Windows keeps a cache of icons, so the desktop shortcut, Start menu and taskbar went on showing the old rainbow disc after updating to 0.25.0. Now, the first time a new version starts, the app tells Windows to draw its icons again.
+- The app window's own icon (in its title bar and on the taskbar) is now the gold-arc logo too. It was still the old picture.
+
 ## [0.25.0] - 2026-12-24
 
 ### Changed
