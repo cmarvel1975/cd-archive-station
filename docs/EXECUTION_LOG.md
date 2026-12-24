@@ -148,3 +148,8 @@ says so.
   servers sent the same last piece; fixed so only the first counts.
 - **Tests:** `tests/test_multiget.py` checks each piece is done once. **Verified** on a real archive.org
   download: 4 connections over 3 servers.
+
+## T-2026-12-24-11 Staff portal forms said "Forbidden" (owner, 22:48 UTC)
+- Cause: pages sent Referrer-Policy no-referrer, so Chrome sent "Origin: null" on form POSTs and the same-origin check refused them (nginx log: POST /invite/... 403).
+- Fix: Referrer-Policy same-origin (the Origin check still refuses null and other sites). Test test_browsers_send_their_origin_on_our_forms failed before, passes after; portal + activation tests 26 passed.
+- Deployed to the portal server 22:5x UTC (server.py sha256 b7e02a6d..., previous copy server.py.prev2). Verified through Cloudflare from the Fedora PC: invite accepted (303), sign-in (303), portal page shows My activation keys. Throwaway check account switched off, audit kept.

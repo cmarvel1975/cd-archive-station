@@ -86,6 +86,16 @@ class PortalTests(unittest.TestCase):
         r, _ = self.req("GET", "/invite/" + "x" * 32)
         self.assertEqual(r.status, 410)
 
+    def test_browsers_send_their_origin_on_our_forms(self):
+        # 12-24 owner got "Forbidden" on the invite form: with Referrer-Policy
+        # no-referrer, Chrome sends "Origin: null" on a form POST, which the
+        # same-origin check rightly refuses. same-origin keeps the real Origin.
+        r, _ = self.req("GET", "/login")
+        self.assertEqual(r.getheader("Referrer-Policy"), "same-origin")
+        sid, csrf = self.account()
+        r, _ = self.req("POST", "/portal/new-key", {"csrf": csrf}, {"Origin": "null"}, cookie=sid)
+        self.assertEqual(r.status, 403)
+
     def test_invite_works_once_and_passwords_are_hashed(self):
         code = self.S.invite("staff@example.com")
         form = {"name": "Bo", "password": "a long enough pass", "password2": "a long enough pass"}
