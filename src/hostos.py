@@ -410,8 +410,12 @@ def linux_window_command(url, which=shutil.which):
     for name in CHROMIUM_FAMILY:
         exe = which(name)
         if exe:
+            # --disable-gpu: the window draws in software. With the GPU busy (a miner, a game) Chromium's GPU
+            # drawing went black or half-drawn on an RTX 3060, worst when maximized or resized (owner 12-24).
+            # This only affects this window's own profile, never the person's normal browser.
             return [exe, f"--app={url}", f"--user-data-dir={window_profile_dir(exe)}", "--window-size=1280,800",
-                    "--no-first-run", "--no-default-browser-check", "--class=CDArchiveStation"]
+                    "--no-first-run", "--no-default-browser-check", "--class=CDArchiveStation",
+                    "--disable-gpu", "--disable-gpu-compositing"]
     ff = which("firefox")
     if ff:
         return [ff, "--new-window", url]

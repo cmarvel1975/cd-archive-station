@@ -34,6 +34,17 @@ says so.
   axe-core 0 violations. **Deployed:** portal running on the portal server, reachable from the proxy; port-80
   vhost staged. **Blocked:** DNS record (owner, Cloudflare), then certificate.
 
+## T-2026-12-24-10 · Linux window black under GPU mining (0.25.5)
+
+- **Report (owner, 22:30 UTC, Fedora PC):** while GPU mining, parts of the window went black or transparent and
+  elements overlapped or were cut off, worst maximized or resized (screenshot: top two thirds black).
+- **Cause (checked on the PC):** the window is Google Chrome in app mode, drawing on the GPU; the GTX 1080 Ti had
+  10.6 of 11.2 GB of video memory in use by the miner. Chrome then can't get memory for its drawing tiles.
+- **Decision:** the app's own window (its own profile) starts with `--disable-gpu --disable-gpu-compositing`;
+  the person's normal browser is untouched. Windows (Edge) unchanged: no report there.
+- **Tests:** `WindowTests.test_app_window_draws_without_the_gpu`. To verify: the owner maximizes and resizes the
+  window on the Fedora PC while mining after installing 0.25.5.
+
 ## T-2026-12-24-08 · Strict script policy for the app page (0.25.4)
 
 - **Branch:** `claude/overnight-2`
