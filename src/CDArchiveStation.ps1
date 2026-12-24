@@ -137,7 +137,7 @@ function New-Btn($parent, $text, $x, $y, $w, $h, $color, $primary = $false) {
 
 # --- form -----------------------------------------------------------------------
 $form = New-Object Windows.Forms.Form
-$AppVersion = '0.23.3'
+$AppVersion = '0.24.0'
 $form.Text = "CD Archive Station  v$AppVersion"; $form.Size = New-Object Drawing.Size(1400, 900); $form.MinimumSize = New-Object Drawing.Size(1400, 900)
 $form.StartPosition = 'CenterScreen'; $form.BackColor = $T.Bg; $form.ForeColor = $T.Text; $form.Font = $F.Base
 $icoPath = Join-Path $AppDir 'cdarchive.ico'; if (Test-Path $icoPath) { $form.Icon = New-Object Drawing.Icon $icoPath }

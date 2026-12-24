@@ -215,6 +215,43 @@ class DownloadTests(unittest.TestCase):
         self.assertGreater(peak[0], 1)
         self.assertGreaterEqual(len(set(hosts)), 2)
 
+    def test_each_song_connection_shows_on_the_board_with_its_server(self):
+        import dlconns
+        files, data = [], {}
+        for n in range(6):
+            b = os.urandom(2000 + n)
+            data[f"song{n}.mp3"] = b
+            files.append({"name": f"song{n}.mp3", "size": len(b), "sha1": hashlib.sha1(b).hexdigest()})
+        meta = {"workable_servers": ["ia800700.us.archive.org", "ia600700.us.archive.org"], "dir": "/27/items/Some_Item"}
+        board = dlconns.Board()
+        with patch.object(iaget, "_open", side_effect=lambda req, timeout=None: FakeResponse(data[req.full_url.rsplit("/", 1)[1]])), \
+                patch.object(iaget, "_get_json", return_value=meta):
+            iaget.download("Some_Item", {"name": "x", "files": files}, str(self.dir), parallel=3, limit=0, board=board)
+        snap = board.snapshot()
+        self.assertEqual(sorted(r["file"] for r in snap["conns"]), sorted(data))
+        self.assertTrue(all(r["state"] == "done" and r["got"] == r["size"] for r in snap["conns"]))
+        self.assertTrue({r["server"] for r in snap["conns"]} <= {"ia800700.us.archive.org", "ia600700.us.archive.org", "archive.org"})
+        self.assertGreaterEqual(len({r["server"] for r in snap["conns"]}), 2)
+
+    def test_a_dropped_song_connection_shows_as_lost_then_tried_again(self):
+        import dlconns
+        board, calls = dlconns.Board(), []
+
+        def op(req, timeout=None):
+            calls.append(req.full_url)
+            if len(calls) == 1:
+                raise TimeoutError("timed out")
+            return FakeResponse(b"y" * 50)
+        with patch.object(iaget, "_open", side_effect=op), patch.object(iaget, "_get_json", return_value={}), \
+                patch.object(iaget, "_sleep", lambda *a: None):
+            iaget.download("Some_Item", {"name": "x", "files": [{"name": "a.mp3", "size": 50, "sha1": ""}]},
+                           str(self.dir), limit=0, board=board)
+        states = [r["state"] for r in board.snapshot()["conns"]]
+        self.assertEqual(states, ["failed", "done"])
+        texts = [e["text"] for e in board.snapshot()["log"]]
+        self.assertTrue(any(t.startswith("Lost") and "timed out" in t for t in texts))
+        self.assertTrue(any("again in 5 seconds" in t for t in texts))
+
     def test_one_file_failing_stops_the_others_and_keeps_what_came(self):
         import urllib.error
         files = [{"name": f"s{n}.mp3", "size": 100, "sha1": ""} for n in range(6)]

@@ -26,6 +26,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import dlconns
 import multiget
 
 UA = {"User-Agent": "CDArchiveStation (disc search; +https://github.com/cmarvel1975/cd-archive-station)"}
@@ -447,7 +448,7 @@ def _safe_name(name, depth=4):
 
 
 def download(identifier, disc, dest_dir, progress=None, cancelled=None, limit=MAX_DISC, verified=None, on_file=None,
-             on_retry=None, parallel=1):
+             on_retry=None, parallel=1, board=None):
     """Download one disc (from item()) into dest_dir. Returns the path of its ISO or CUE. Files already there with
     the right SHA-1 are kept; a .part file carries on where it stopped. parallel > 1 fetches that many small files
     at once (a collection of thousands of songs), spread over the servers archive.org lists for the item; a file
@@ -466,6 +467,7 @@ def download(identifier, disc, dest_dir, progress=None, cancelled=None, limit=MA
     if need > free - (256 << 20):
         raise RuntimeError(f"Not enough free space: the download needs {need / 2 ** 30:.1f} GB and the library drive "
                            f"has {free / 2 ** 30:.1f} GB free (the image needs as much again when it goes into the library).")
+    board = board or dlconns.NOBOARD
     lock = threading.RLock()
     st = {"done": 0, "meta": None, "flying": {}, "failed": None}
 
@@ -513,7 +515,7 @@ def download(identifier, disc, dest_dir, progress=None, cancelled=None, limit=MA
             try:
                 multiget.fetch(mirror_urls(meta(), identifier, f["name"]), out, size, want, headers=UA, opener=_open,
                                progress=(lambda a, b, base=base: progress(base + a, total)) if progress else None,
-                               cancelled=cancelled)
+                               cancelled=cancelled, board=board, name=f["name"])
                 return finished(f, size)
             except multiget.NoRanges:
                 for p in (out + ".part", out + ".part.json"):          # no server sends pieces: one stream
@@ -521,13 +523,18 @@ def download(identifier, disc, dest_dir, progress=None, cancelled=None, limit=MA
                         os.remove(p)
         part = out + ".part"
         for attempt in range(len(RETRY_WAITS) + 1):     # a dropped or silent connection: wait, then carry on
+            cid = None
             try:
                 start = os.path.getsize(part) if os.path.isfile(part) else 0
                 if size and start > size:
                     os.remove(part)
                     start = 0
                 headers = dict(UA, **({"Range": f"bytes={start}-"} if start else {}))
-                with _open(urllib.request.Request(urls_of(f["name"], attempt, slot), headers=headers), timeout=120) as r:
+                url = urls_of(f["name"], attempt, slot)
+                cid = board.open(url, f["name"], size)
+                board.got(cid, start)
+                with _open(urllib.request.Request(url, headers=headers), timeout=120) as r:
+                    board.connected(cid, getattr(r, "geturl", lambda: None)())
                     if start and getattr(r, "status", 200) != 206:       # the server sent the whole file: start again
                         start = 0
                     with open(part, "ab" if start else "wb") as fo:
@@ -542,19 +549,23 @@ def download(identifier, disc, dest_dir, progress=None, cancelled=None, limit=MA
                             got += len(b)
                             if size and got > size:
                                 raise RuntimeError(f"{f['name']} came in bigger than archive.org says it is.")
+                            board.got(cid, got)
                             with lock:
                                 st["flying"][f["name"]] = got
                                 tell()
                 if not size or os.path.getsize(part) == size:
+                    board.close(cid, "done")
                     break
                 raise ConnectionError(f"stopped at {os.path.getsize(part) >> 20} of {size >> 20} MB")
             except Exception as e:                       # noqa: BLE001  sorted by _passing below
+                board.close(cid, "dropped" if stop() else "failed", e)
                 if stop() or not _passing(e):
                     raise
                 if attempt == len(RETRY_WAITS):
                     raise RuntimeError(f"archive.org did not answer for {f['name']} after {attempt + 1} tries ({e}). "
                                        "Press Download again to carry on where it stopped.") from e
                 wait = RETRY_WAITS[attempt]
+                board.note(f"Trying {f['name']} again in {wait} seconds (try {attempt + 2} of {len(RETRY_WAITS) + 1})")
                 if on_retry:
                     on_retry(f["name"], attempt + 1, wait)
                 _sleep(wait, stop)
