@@ -736,10 +736,12 @@ class Portal(BaseHTTPRequestHandler):
             if a:
                 S.run("update activations set revoked=? where id=?", now(), a["id"])
             return self.js(200, {"ok": True})
-        if path in ("/api/v1/publish", "/api/v1/release"):
+        if path in ("/api/v1/publish", "/api/v1/release", "/api/v1/publish-check"):
             if not self.upload_token or not hmac.compare_digest(self.bearer().encode(), self.upload_token.encode()):
                 return self.js(401, {"ok": False, "message": "bad upload token"})
             q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).items()}
+            if path == "/api/v1/publish-check":
+                return self.js(200, {"ok": True})
             try:
                 if path == "/api/v1/publish":
                     n = int(self.headers.get("Content-Length") or -1)
