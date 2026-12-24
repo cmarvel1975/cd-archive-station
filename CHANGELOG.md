@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.22.1] - 2026-12-24
+
+### Fixed
+- **Find image finds box art for downloaded games again.** A game added from a download kept tags from its file name, such as "Dungeon Keeper (ISO)", and the Wikipedia search found nothing for that. Tags in brackets ((ISO), (USA), [!]) and Disc 1 / CD 2 are now taken off before searching, so Dungeon Keeper shows its box art.
+
 ## [0.22.0] - 2026-12-23
 
 ### Added

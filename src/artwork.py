@@ -137,10 +137,22 @@ def _wiki_file_ok(url):
     return u.scheme == "https" and u.hostname == "upload.wikimedia.org"
 
 
+_TAGS = re.compile(r"\s*(\([^)]*\)|\[[^\]]*\])")
+_DISC = re.compile(r"(?i)\s*\b(disc|disk|cd|dvd)\s*0*\d+\b.*$")
+
+
+def search_title(title):
+    """The title to search for: without the tags a file name or disc label adds, such as (ISO), (USA), [!] or
+    Disc 1. ("Dungeon Keeper (ISO)" found no Wikipedia article; "Dungeon Keeper" finds its box art.)"""
+    t = re.sub(r"[_\s]+", " ", str(title or "")).strip()
+    clean = _DISC.sub("", _TAGS.sub("", t)).strip(" -:")
+    return clean or t
+
+
 def suggest_online(title, kind="games", limit=6):
     """Wikipedia articles matching the title, with their lead image (box art for most games, the
     poster or DVD cover for most films)."""
-    title = re.sub(r"[_\s]+", " ", str(title or "")).strip()[:100]
+    title = search_title(title)[:100]
     if not title:
         return []
     out, seen = [], set()

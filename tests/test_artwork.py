@@ -56,3 +56,30 @@ class ArtworkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CoverSearchTitleTests(unittest.TestCase):
+    """0.22.1: Find image found nothing for "Dungeon Keeper (ISO)": the "(ISO)" from the downloaded file's name went
+    into the Wikipedia search. Tags like (ISO), (USA), [!], Disc 1 are taken off before searching."""
+
+    def test_tags_are_taken_off(self):
+        self.assertEqual(artwork.search_title("Dungeon Keeper (ISO)"), "Dungeon Keeper")
+        self.assertEqual(artwork.search_title("Half-Life (USA) [!] Disc 1"), "Half-Life")
+        self.assertEqual(artwork.search_title("Mafia_Disc_02"), "Mafia")
+        self.assertEqual(artwork.search_title("Quake II (BIN/CUE)"), "Quake II")
+        self.assertEqual(artwork.search_title("Civilization: Call to Power"), "Civilization: Call to Power")
+
+    def test_a_title_that_is_only_tags_is_kept(self):
+        self.assertEqual(artwork.search_title("(ISO)"), "(ISO)")
+
+    def test_the_search_uses_the_clean_title(self):
+        asked = []
+
+        def fake_get(url, limit=0, timeout=30):
+            asked.append(url)
+            return b'{"query": {"pages": {}}}'
+        with patch.object(artwork, "_get", side_effect=fake_get):
+            artwork.suggest_online("Dungeon Keeper (ISO)")
+        self.assertTrue(asked)
+        self.assertTrue(all("ISO" not in u for u in asked), asked)
+        self.assertIn("Dungeon+Keeper", asked[0])
