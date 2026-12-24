@@ -110,6 +110,8 @@ def fetch(urls, out, size, sha1="", connections=None, chunk=None, progress=None,
     class Superseded(Exception):
         pass
 
+    finished = set()                     # pieces whose board row already says done
+
     def one(i, s):
         a, b = pieces[i]
         cid = board.open(s["url"], name, b - a + 1, piece=f"{i + 1} of {len(pieces)}")
@@ -124,7 +126,10 @@ def fetch(urls, out, size, sha1="", connections=None, chunk=None, progress=None,
         except Exception as e:                           # noqa: BLE001  shown, then handled by the worker
             board.close(cid, "failed", e)
             raise
-        board.close(cid, "done")
+        with lock:                                       # two copies of a last piece can both finish: only the first counts
+            first = i not in finished
+            finished.add(i)
+        board.close(cid, "done") if first else board.close(cid, "dropped", "another server sent this piece first")
         return got, dt
 
     def one_piece(i, s, a, b, cid):

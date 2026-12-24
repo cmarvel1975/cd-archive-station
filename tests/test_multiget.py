@@ -97,7 +97,8 @@ class MultiGetTests(unittest.TestCase):
         self.get(s, board=board, name="game.iso")
         rows = board.snapshot()["conns"]
         done = [r for r in rows if r["state"] == "done"]
-        self.assertEqual(len(done), 10)                      # 10 pieces of 1 MB
+        self.assertEqual(len(done), 10)                      # 10 pieces of 1 MB, each done once
+        self.assertEqual(len({r["piece"] for r in done}), 10)
         self.assertTrue(all(r["piece"].endswith(" of 10") and r["file"] == "game.iso" for r in rows))
         self.assertEqual({r["server"] for r in done}, {"ia2.us.archive.org", "dn3.ca.archive.org"})
         failed = [r for r in rows if r["state"] == "failed"]
