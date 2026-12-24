@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.23.2"
+APP_VERSION = "0.23.3"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -2134,6 +2134,9 @@ def _ia_check_collection(folder, files, check=None, scan=None):
     return sorted(set(verdicts)) + [f"{av}: clean (every folder, {len(files):,} files)"]
 
 
+IA_PARALLEL = 4            # songs of a collection fetched at once (archive.org serves one file slowly)
+
+
 def ia_collection(it, col, title, check=None, scan=None):
     """Download every file of an archive.org music collection (such as Artist/Album/... folders), in its own
     folders, virus check it and put it in the Audio Library as one folder named after it."""
@@ -2152,7 +2155,8 @@ def ia_collection(it, col, title, check=None, scan=None):
     done = [len(verified & {f["name"] for f in col["files"]})]
 
     def said():
-        IA_STATE.update(message=f"Downloading {title}: file {min(done[0] + 1, n):,} of {n:,} ({gb:.1f} GB in all)")
+        IA_STATE.update(message=f"Downloading {title}: {done[0]:,} of {n:,} files done ({gb:.1f} GB in all, "
+                                f"{IA_PARALLEL} at a time)")
 
     def on_file(name):
         if name not in verified:
@@ -2166,7 +2170,7 @@ def ia_collection(it, col, title, check=None, scan=None):
     os.makedirs(folder, exist_ok=True)
     iaget.download(it["id"], col, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b),
                    cancelled=IA_STOP.is_set, on_retry=_ia_retry_note,
-                   limit=0, verified=verified, on_file=on_file)
+                   limit=0, verified=verified, on_file=on_file, parallel=IA_PARALLEL)
     verdicts = _ia_check_collection(folder, col["files"], check, scan)
     r = audiolib.add_collection(audio_root(), folder, {
         "title": title, "artist": col.get("artist") or it.get("author", ""), "item": it["id"], "source": it["url"],

@@ -169,7 +169,8 @@ class DownloadTests(unittest.TestCase):
         import urllib.error
         waits, tries = [], []
         err = urllib.error.URLError(TimeoutError(10060, "A connection attempt failed"))
-        with patch.object(iaget, "_open", side_effect=self.flaky(2, err)), patch.object(iaget, "_sleep", side_effect=lambda w, c=None: waits.append(w)):
+        with patch.object(iaget, "_open", side_effect=self.flaky(2, err)), patch.object(iaget, "_sleep", side_effect=lambda w, c=None: waits.append(w)), \
+                patch.object(iaget, "_get_json", return_value={}):
             p = iaget.download("Some_Item", self.disc, str(self.dir), on_retry=lambda *a: tries.append(a))
         self.assertEqual(Path(p).read_bytes(), self.data)
         self.assertEqual(len(waits), 2)
@@ -183,6 +184,48 @@ class DownloadTests(unittest.TestCase):
                 iaget.download("Some_Item", self.disc, str(self.dir))
         self.assertIn("archive.org did not answer", str(e.exception))
         self.assertIn("Press Download again", str(e.exception))
+
+    def test_many_small_files_come_several_at_a_time_from_every_server(self):
+        files, data = [], {}
+        for n in range(12):
+            b = os.urandom(3000 + n)
+            data[f"song{n}.mp3"] = b
+            files.append({"name": f"song{n}.mp3", "size": len(b), "sha1": hashlib.sha1(b).hexdigest()})
+        import threading
+        import time as _t
+        live, peak, hosts, lock = [0], [0], [], threading.Lock()
+
+        def op(req, timeout=None):
+            with lock:
+                live[0] += 1
+                peak[0] = max(peak[0], live[0])
+                hosts.append(req.full_url.split("/")[2])
+            _t.sleep(0.02)
+            with lock:
+                live[0] -= 1
+            return FakeResponse(data[req.full_url.rsplit("/", 1)[1]])
+        meta = {"workable_servers": ["ia800700.us.archive.org", "ia600700.us.archive.org"], "dir": "/27/items/Some_Item"}
+        got = []
+        with patch.object(iaget, "_open", side_effect=op), patch.object(iaget, "_get_json", return_value=meta):
+            iaget.download("Some_Item", {"name": "x", "files": files}, str(self.dir), parallel=4, limit=0,
+                           on_file=got.append)
+        for f in files:
+            self.assertEqual((self.dir / f["name"]).read_bytes(), data[f["name"]])
+        self.assertEqual(sorted(got), sorted(f["name"] for f in files))
+        self.assertGreater(peak[0], 1)
+        self.assertGreaterEqual(len(set(hosts)), 2)
+
+    def test_one_file_failing_stops_the_others_and_keeps_what_came(self):
+        import urllib.error
+        files = [{"name": f"s{n}.mp3", "size": 100, "sha1": ""} for n in range(6)]
+
+        def op(req, timeout=None):
+            if req.full_url.endswith("s3.mp3"):
+                raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+            return FakeResponse(b"x" * 100)
+        with patch.object(iaget, "_open", side_effect=op), patch.object(iaget, "_get_json", return_value={}):
+            with self.assertRaises(urllib.error.HTTPError):
+                iaget.download("Some_Item", {"name": "x", "files": files}, str(self.dir), parallel=3, limit=0)
 
     def test_a_missing_file_is_not_tried_again(self):
         import urllib.error

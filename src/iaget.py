@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import http.client
 import time
 import urllib.error
@@ -446,9 +447,11 @@ def _safe_name(name, depth=4):
 
 
 def download(identifier, disc, dest_dir, progress=None, cancelled=None, limit=MAX_DISC, verified=None, on_file=None,
-             on_retry=None):
+             on_retry=None, parallel=1):
     """Download one disc (from item()) into dest_dir. Returns the path of its ISO or CUE. Files already there with
-    the right SHA-1 are kept; a .part file carries on where it stopped."""
+    the right SHA-1 are kept; a .part file carries on where it stopped. parallel > 1 fetches that many small files
+    at once (a collection of thousands of songs), spread over the servers archive.org lists for the item; a file
+    that fails is tried again on the next server."""
     _check_id(identifier)
     files = [dict(f, parts=f.get("out_parts") or _safe_name(f["name"])) for f in disc["files"]]
     total = sum(int(f.get("size") or 0) for f in files)
@@ -463,41 +466,55 @@ def download(identifier, disc, dest_dir, progress=None, cancelled=None, limit=MA
     if need > free - (256 << 20):
         raise RuntimeError(f"Not enough free space: the download needs {need / 2 ** 30:.1f} GB and the library drive "
                            f"has {free / 2 ** 30:.1f} GB free (the image needs as much again when it goes into the library).")
-    done = 0
-    meta = None
-    for f in files:
+    lock = threading.RLock()
+    st = {"done": 0, "meta": None, "flying": {}, "failed": None}
+
+    def meta():
+        with lock:
+            if st["meta"] is None:
+                try:
+                    st["meta"] = _get_json(f"https://archive.org/metadata/{urllib.parse.quote(identifier)}")
+                except Exception:                        # noqa: BLE001  archive.org/download/ alone still works
+                    st["meta"] = {}
+            return st["meta"]
+
+    def tell():
+        if progress:
+            progress(st["done"] + sum(st["flying"].values()), total)
+
+    def finished(f, size, checked=True):
+        with lock:
+            st["flying"].pop(f["name"], None)
+            st["done"] += size
+            tell()
+            if checked and on_file:
+                on_file(f["name"])
+
+    def stop():
+        return bool(st["failed"]) or bool(cancelled and cancelled())
+
+    def urls_of(name, attempt, slot):
+        first = f"https://archive.org/download/{urllib.parse.quote(identifier)}/{urllib.parse.quote(name)}"
+        if attempt == 0 and parallel <= 1:
+            return first
+        every = [u for u in mirror_urls(meta(), identifier, name) if u != first] + [first]
+        return every[(slot + attempt) % len(every)]
+
+    def one(f, slot=0):
         out = f["out"]
         os.makedirs(os.path.dirname(out), exist_ok=True)
         size, want = int(f.get("size") or 0), (f.get("sha1") or "").lower()
         if verified is not None and f["name"] in verified and os.path.isfile(out) and os.path.getsize(out) == size:
-            done += size                                # checked on an earlier try: no need to read it again
-            if progress:
-                progress(done, total)
-            continue
+            return finished(f, size, checked=False)     # checked on an earlier try: no need to read it again
         if os.path.isfile(out) and os.path.getsize(out) == size and (not want or _sha1(out) == want):
-            done += size
-            if progress:
-                progress(done, total)
-            if on_file:
-                on_file(f["name"])
-            continue
+            return finished(f, size)
         if size >= multiget.SPLIT_AT:                   # big: parallel pieces from every server that has it
-            if meta is None:
-                try:
-                    meta = _get_json(f"https://archive.org/metadata/{urllib.parse.quote(identifier)}")
-                except Exception:                        # noqa: BLE001  archive.org/download/ alone still works
-                    meta = {}
-            base = done
+            base = st["done"]
             try:
-                multiget.fetch(mirror_urls(meta, identifier, f["name"]), out, size, want, headers=UA, opener=_open,
+                multiget.fetch(mirror_urls(meta(), identifier, f["name"]), out, size, want, headers=UA, opener=_open,
                                progress=(lambda a, b, base=base: progress(base + a, total)) if progress else None,
                                cancelled=cancelled)
-                done += size
-                if progress:
-                    progress(done, total)
-                if on_file:
-                    on_file(f["name"])
-                continue
+                return finished(f, size)
             except multiget.NoRanges:
                 for p in (out + ".part", out + ".part.json"):          # no server sends pieces: one stream
                     if os.path.isfile(p):
@@ -509,15 +526,14 @@ def download(identifier, disc, dest_dir, progress=None, cancelled=None, limit=MA
                 if size and start > size:
                     os.remove(part)
                     start = 0
-                url = f"https://archive.org/download/{urllib.parse.quote(identifier)}/{urllib.parse.quote(f['name'])}"
                 headers = dict(UA, **({"Range": f"bytes={start}-"} if start else {}))
-                with _open(urllib.request.Request(url, headers=headers), timeout=120) as r:
+                with _open(urllib.request.Request(urls_of(f["name"], attempt, slot), headers=headers), timeout=120) as r:
                     if start and getattr(r, "status", 200) != 206:       # the server sent the whole file: start again
                         start = 0
                     with open(part, "ab" if start else "wb") as fo:
                         got = start
                         while True:
-                            if cancelled and cancelled():
+                            if stop():
                                 raise RuntimeError("Download stopped. Press Download again to carry on where it stopped.")
                             b = r.read(BLOCK)
                             if not b:
@@ -526,13 +542,14 @@ def download(identifier, disc, dest_dir, progress=None, cancelled=None, limit=MA
                             got += len(b)
                             if size and got > size:
                                 raise RuntimeError(f"{f['name']} came in bigger than archive.org says it is.")
-                            if progress:
-                                progress(done + got, total)
+                            with lock:
+                                st["flying"][f["name"]] = got
+                                tell()
                 if not size or os.path.getsize(part) == size:
                     break
                 raise ConnectionError(f"stopped at {os.path.getsize(part) >> 20} of {size >> 20} MB")
             except Exception as e:                       # noqa: BLE001  sorted by _passing below
-                if (cancelled and cancelled()) or not _passing(e):
+                if stop() or not _passing(e):
                     raise
                 if attempt == len(RETRY_WAITS):
                     raise RuntimeError(f"archive.org did not answer for {f['name']} after {attempt + 1} tries ({e}). "
@@ -540,7 +557,7 @@ def download(identifier, disc, dest_dir, progress=None, cancelled=None, limit=MA
                 wait = RETRY_WAITS[attempt]
                 if on_retry:
                     on_retry(f["name"], attempt + 1, wait)
-                _sleep(wait, cancelled)
+                _sleep(wait, stop)
         if size and os.path.getsize(part) != size:
             raise RuntimeError(f"{f['name']} stopped at {os.path.getsize(part) >> 20} of {size >> 20} MB. "
                                "Press Download again to carry on.")
@@ -548,9 +565,23 @@ def download(identifier, disc, dest_dir, progress=None, cancelled=None, limit=MA
             os.remove(part)
             raise RuntimeError(f"{f['name']} does not match the SHA-1 archive.org lists for it, so it was deleted.")
         os.replace(part, out)
-        done += size
-        if progress:
-            progress(done, total)
-        if on_file:
-            on_file(f["name"])
+        finished(f, size)
+
+    small = [f for f in files if int(f.get("size") or 0) < multiget.SPLIT_AT]
+    if parallel > 1 and len(small) > 1:
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(max_workers=parallel, thread_name_prefix="ia-get") as pool:
+            jobs = [pool.submit(one, f, i) for i, f in enumerate(small)]
+            for fut in concurrent.futures.as_completed(jobs):
+                e = fut.exception()
+                if e is not None and not st["failed"]:
+                    st["failed"] = e                     # the other files stop where they are (kept as .part)
+        if st["failed"]:
+            raise st["failed"]
+        for f in files:
+            if f not in small:
+                one(f)
+    else:
+        for f in files:
+            one(f)
     return files[0]["out"]
