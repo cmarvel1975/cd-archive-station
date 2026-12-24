@@ -15,13 +15,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import hostos  # noqa: E402
 import discset  # noqa: E402
+import dlconns  # noqa: E402
 
 STATE = hostos.STATE                                        # = HERE on Windows; ~/.config/... for a Linux install
 CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.23.3"
+APP_VERSION = "0.24.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -1203,7 +1204,7 @@ def state():
                                                "virustotal_key_set": has_secret(c, "virustotal_key"),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
             "update": dict(UPDATE), "update_auto": {k: AUTO_UPDATE.get(k) for k in ("checked", "latest", "newer", "name", "url", "notes")},
-            "tools": dict(TOOLS_STATE), "wine": dict(WINE.state), "import": dict(IMPORT_STATE), "movie": dict(MOVIE_STATE), "ia": dict(IA_STATE), "dlq": {"jobs": dlq().list(), "counts": dlq().counts()}, "book": dict(BOOK_STATE),
+            "tools": dict(TOOLS_STATE), "wine": dict(WINE.state), "import": dict(IMPORT_STATE), "movie": dict(MOVIE_STATE), "ia": dict(IA_STATE), "dlq": {"jobs": dlq().list(), "counts": dlq().counts()}, "conns": dlconns.BOARD.snapshot(), "book": dict(BOOK_STATE),
             "helpers": helpers_banner(c), "game_set": current_set(c),
             "drive": DRIVE.state, "job": {**JOB.info, "running": JOB.running(), "log": list(JOB.log)[-150:]},
             "progress": read_progress(), "map": read_map() if JOB.running() else None, "disk": disk,
@@ -1807,6 +1808,8 @@ def _dl_run(j, check=None):
     """Run one queued download: the file list comes fresh from archive.org, then the same steps as before."""
     import iaget
     IA_STOP.clear()
+    dlconns.BOARD.clear()
+    dlconns.BOARD.note(f"Starting {j['title']}")
     IA_STATE.update(stage="working", message="Asking archive.org for the file list", got=0, total=j.get("size", 0),
                     title=j["title"], id=j["item"], qid=j["qid"], package="", library="", status="", unit="")
     try:
@@ -1955,7 +1958,7 @@ def ia_file(identifier, disc, title, number, check=None):
     if not inside_roots(folder):
         raise ValueError("that download would land outside your library")
     IA_STATE.update(message=f"Downloading {disc['name']} from archive.org", got=0, total=disc.get("size", 0))
-    image = iaget.download(identifier, disc, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b),
+    image = iaget.download(identifier, disc, folder, board=dlconns.BOARD, progress=lambda a, b: IA_STATE.update(got=a, total=b),
                            cancelled=IA_STOP.is_set, on_retry=_ia_retry_note)
     verdicts = _ia_check_all(folder, disc["files"], check)
     IA_STATE.update(message="Adding it to your library", got=0, total=0)
@@ -2051,7 +2054,7 @@ def ia_book(it, book, title, check=None, into=""):
     if not inside_roots(folder):
         raise ValueError("that download would land outside your library")
     IA_STATE.update(message=f"Downloading {book['name']} from archive.org", got=0, total=book["size"])
-    iaget.download(it["id"], book, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b),
+    iaget.download(it["id"], book, folder, board=dlconns.BOARD, progress=lambda a, b: IA_STATE.update(got=a, total=b),
                    cancelled=IA_STOP.is_set, on_retry=_ia_retry_note)
     verdicts = _ia_check_all(folder, book["files"], check)
     if it.get("cover"):
@@ -2081,7 +2084,7 @@ def ia_album(it, album, title, check=None):
     n = len(album["files"])
     IA_STATE.update(message=f"Downloading {n} song{'s' if n != 1 else ''} of {title} from archive.org", got=0,
                     total=album["size"])
-    iaget.download(it["id"], album, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b),
+    iaget.download(it["id"], album, folder, board=dlconns.BOARD, progress=lambda a, b: IA_STATE.update(got=a, total=b),
                    cancelled=IA_STOP.is_set, on_retry=_ia_retry_note)
     verdicts = _ia_check_all(folder, album["files"], check)
     if it.get("cover"):
@@ -2168,7 +2171,7 @@ def ia_collection(it, col, title, check=None, scan=None):
     said()
     IA_STATE.update(got=0, total=col["size"])
     os.makedirs(folder, exist_ok=True)
-    iaget.download(it["id"], col, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b),
+    iaget.download(it["id"], col, folder, board=dlconns.BOARD, progress=lambda a, b: IA_STATE.update(got=a, total=b),
                    cancelled=IA_STOP.is_set, on_retry=_ia_retry_note,
                    limit=0, verified=verified, on_file=on_file, parallel=IA_PARALLEL)
     verdicts = _ia_check_collection(folder, col["files"], check, scan)
@@ -2195,7 +2198,7 @@ def ia_video(it, video, title, number, check=None):
     if not inside_roots(folder) or not inside_roots(dest):
         raise ValueError("that download would land outside your library")
     IA_STATE.update(message=f"Downloading {video['name']} from archive.org", got=0, total=video["size"])
-    path = iaget.download(it["id"], video, folder, progress=lambda a, b: IA_STATE.update(got=a, total=b),
+    path = iaget.download(it["id"], video, folder, board=dlconns.BOARD, progress=lambda a, b: IA_STATE.update(got=a, total=b),
                           cancelled=IA_STOP.is_set, on_retry=_ia_retry_note)
     verdicts = _ia_check_all(folder, video["files"], check)
     base = f"{package}_Disc_{number:02d}"

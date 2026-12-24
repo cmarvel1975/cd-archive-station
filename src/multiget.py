@@ -20,6 +20,8 @@ import threading
 import time
 import urllib.request
 
+import dlconns
+
 CHUNK = 16 << 20
 CONNECTIONS = 8                      # measured 12-23 on the Fedora PC: 1 stream 5.9, 4 at once 13.8, 8 at once 22.4 MB/s
 PER_SERVER = 4                       # never more than this many at once to one server
@@ -49,10 +51,11 @@ def _sha1(path):
 
 
 def fetch(urls, out, size, sha1="", connections=None, chunk=None, progress=None, cancelled=None,
-          opener=None, headers=None, timeout=120):
+          opener=None, headers=None, timeout=120, board=None, name=""):
     """Download out (size bytes) from urls (the same file on each server) in pieces. Returns {"sources": {url:
     bytes}, "seconds"}. Raises NoRanges when no server sends pieces, RuntimeError("... stopped ...") on cancel."""
     opener = opener or _open
+    board, name = board or dlconns.NOBOARD, name or os.path.basename(out)
     connections, chunk = connections or CONNECTIONS, chunk or CHUNK
     size = int(size)
     if size <= 0 or not urls:
@@ -109,9 +112,26 @@ def fetch(urls, out, size, sha1="", connections=None, chunk=None, progress=None,
 
     def one(i, s):
         a, b = pieces[i]
+        cid = board.open(s["url"], name, b - a + 1, piece=f"{i + 1} of {len(pieces)}")
+        try:
+            got, dt = one_piece(i, s, a, b, cid)
+        except Superseded:
+            board.close(cid, "dropped", "another server sent this piece first")
+            raise
+        except Stopped:
+            board.close(cid, "dropped", "stopped")
+            raise
+        except Exception as e:                           # noqa: BLE001  shown, then handled by the worker
+            board.close(cid, "failed", e)
+            raise
+        board.close(cid, "done")
+        return got, dt
+
+    def one_piece(i, s, a, b, cid):
         req = urllib.request.Request(s["url"], headers=dict(headers or {}, Range=f"bytes={a}-{b}"))
         t = time.monotonic()
         with opener(req, timeout=timeout) as r:
+            board.connected(cid, getattr(r, "geturl", lambda: None)())
             st = getattr(r, "status", None) or r.getcode()
             cr = (r.headers.get("Content-Range") or "") if r.headers else ""
             if st != 206:
@@ -131,6 +151,7 @@ def fetch(urls, out, size, sha1="", connections=None, chunk=None, progress=None,
                         break
                     fo.write(buf)
                     got += len(buf)
+                    board.got(cid, got)
                     with lock:
                         state["flight"][(i, s["n"])] = got
                         report()

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.24.0] - 2026-12-24
+
+### Added
+- **See every download connection live.** The Downloads page has a new Connections panel, like classic download managers: one row per connection with the archive.org server it is on, the file (and which piece of it, for big files), whether it is connecting, downloading, waiting for data, done, dropped or lost, its speed and a progress bar. The total speed and number of open connections show at the top. Next to it, a Connection log lists every connect, finish, drop and retry with the time.
+- Big files (64 MB and up) already came in 16 MB pieces over up to 8 connections from every server that has them; now you can watch it happen. A piece that another server sent first shows as Dropped, and a server that fails shows as Lost with the reason.
+
 ## [0.23.3] - 2026-12-24
 
 ### Changed

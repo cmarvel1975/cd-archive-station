@@ -99,6 +99,25 @@ button,input,select,textarea{font:inherit;color:inherit}
 .navbadge.info{background:var(--accent);color:#fff}
 .dlrow{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
 .dlrow:last-child{border-bottom:0}
+.cnhead{display:grid;grid-template-columns:104px minmax(130px,200px) minmax(0,1fr) 92px 150px;gap:12px;padding:0 0 8px;font-size:12px;color:var(--muted);font-weight:700;letter-spacing:.03em;text-transform:uppercase;border-bottom:1px solid var(--line)}
+.cnrow{display:grid;grid-template-columns:104px minmax(130px,200px) minmax(0,1fr) 92px 150px;gap:12px;align-items:center;height:40px;border-bottom:1px solid var(--line);font-size:13.5px}
+.cnrow > *{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cnst{display:inline-flex;align-items:center;gap:7px;font-weight:700}
+.cnst::before{content:"";width:9px;height:9px;border-radius:50%;background:currentColor;flex:none}
+.cn-connecting{color:var(--warn)} .cn-downloading{color:var(--ok)} .cn-stalled{color:var(--warn)}
+.cn-done{color:var(--muted)} .cn-dropped{color:var(--muted)} .cn-failed{color:var(--bad)}
+.cn-connecting::before{animation:cnblink 1s infinite}
+@keyframes cnblink{50%{opacity:.25}}
+.cnbar{display:flex;align-items:center;gap:8px}
+.cnbar .mvbar{flex:1;margin:0}
+.cnbar span{width:38px;text-align:right;font-size:12px;color:var(--muted)}
+.cnspeed{text-align:right;font-variant-numeric:tabular-nums}
+#dl-conns{min-height:200px}
+#dl-log{height:220px;overflow:auto;font:12.5px/1.6 ui-monospace,Consolas,monospace;color:var(--text2);padding:4px 2px}
+#dl-log div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#dl-log .t{color:var(--muted);margin-right:8px}
+#dl-log .lost{color:var(--bad)} #dl-log .retry{color:var(--warn)}
+@media (max-width:1100px){.cnhead,.cnrow{grid-template-columns:104px 150px minmax(0,1fr) 84px}.cnhead > :last-child,.cnrow > :last-child{display:none}}
 .dlrow .acts{display:flex;gap:6px;align-items:center}
 .dlrow .acts .iconbtn{width:34px;height:34px;border-radius:10px}
 .ia-filters{display:flex;gap:18px;flex-wrap:wrap;margin:10px 0 2px;font-size:13.5px}
@@ -713,6 +732,14 @@ body:not(.lx) .lx-only{display:none!important}
               <li><span>2</span><div>Each file is checked against the SHA-1 archive.org lists and for viruses before it goes into the Disc, Book or Movie Library.</div></li>
               <li><span>3</span><div>Downloads keep going while a disc reads. Discs from friends are on Friends' Libraries.</div></li></ul></div>
         </div>
+      </div>
+      <div class="stack" style="margin-top:18px">
+        <div class="card glass"><h2>Connections <span class="sub" id="dl-csum">none open</span></h2>
+          <div class="cnhead" aria-hidden="true"><span>State</span><span>Server</span><span>File</span><span style="text-align:right">Speed</span><span>Progress</span></div>
+          <div id="dl-conns" role="table" aria-label="Open download connections"><div class="muted" id="dl-cnone" style="padding:14px 0">No connections are open. When a download runs, every connection to an archive.org server shows here: connecting, downloading, done, or dropped.</div></div>
+          <p class="muted" style="font-size:12.5px;margin:10px 0 0">Big files (64 MB and up) come in 16 MB pieces over up to 8 connections at once, from every archive.org server that has them. Songs and other small files come whole, several at a time.</p></div>
+        <div class="card glass"><h2>Connection log</h2>
+          <div id="dl-log" role="log" aria-live="off" aria-label="Connection log"><div class="muted">Nothing yet.</div></div></div>
       </div>
     </section>
 
@@ -1332,6 +1359,40 @@ function drawQueue(q, m) {
     try { const r = await iarchOp({op, qid:b.dataset.qid, by:b.dataset.dlact === 'up' ? -1 : 1}); drawQueue(r, IA.last); } catch (e) { toast(e.message); } });
   document.querySelectorAll('[data-dlopen]').forEach(b => b.onclick = () => document.querySelector(`.nav[data-view=${LIBVIEW[b.dataset.dlopen]}]`).click());
 }
+/* downloads page: live connections, one row per connection (updated in place, rows keep their order) */
+const CN = {rows:new Map(), logSig:'', follow:true};
+$('#dl-log').onscroll = e => { const lg = e.target; CN.follow = lg.scrollHeight - lg.scrollTop - lg.clientHeight < 24; };
+const CNSTATE = {connecting:'Connecting', downloading:'Downloading', stalled:'Waiting', done:'Done', dropped:'Dropped', failed:'Lost'};
+function drawConns(c) {
+  c = c || {conns:[], log:[], running:0, speed:0};
+  $('#dl-csum').textContent = c.running ? `${c.running} open · ${fmtB(c.speed)}/s` : 'none open';
+  const box = $('#dl-conns'), seen = new Set();
+  $('#dl-cnone').style.display = c.conns.length ? 'none' : '';
+  for (const r of c.conns) {
+    seen.add(r.id);
+    let el = CN.rows.get(r.id);
+    if (!el) {
+      el = document.createElement('div'); el.className = 'cnrow'; el.setAttribute('role', 'row');
+      el.innerHTML = '<span class="cnst" role="cell"></span><span role="cell"></span><span role="cell"></span><span class="cnspeed" role="cell"></span><span class="cnbar" role="cell"><span class="mvbar"><i></i></span><span></span></span>';
+      box.appendChild(el); CN.rows.set(r.id, el);
+    }
+    const [st, sv, fl, sp, br] = el.children, pct = r.size ? Math.min(100, Math.round(100 * r.got / r.size)) : 0;
+    st.className = 'cnst cn-' + r.state; st.textContent = CNSTATE[r.state] || r.state;
+    st.title = r.note ? `${CNSTATE[r.state] || r.state}: ${r.note}` : r.state === 'stalled' ? 'Connected, waiting for data from the server' : (CNSTATE[r.state] || r.state);
+    sv.textContent = r.server; sv.title = r.server;
+    fl.textContent = r.file + (r.piece ? ` · piece ${r.piece}` : ''); fl.title = fl.textContent + (r.size ? ` (${fmtB(r.size)})` : '');
+    sp.textContent = r.state === 'downloading' && r.speed ? `${fmtB(r.speed)}/s` : '';
+    br.querySelector('i').style.width = (r.state === 'done' ? 100 : pct) + '%';
+    br.lastChild.textContent = (r.state === 'done' ? 100 : pct) + '%';
+  }
+  for (const [id, el] of CN.rows) if (!seen.has(id)) { el.remove(); CN.rows.delete(id); }
+  const last = c.log.length ? c.log[c.log.length - 1] : null, sig = last ? last.t + last.text + c.log.length : '';
+  if (sig === CN.logSig) return; CN.logSig = sig;
+  const lg = $('#dl-log');
+  lg.innerHTML = c.log.length ? c.log.map(e => `<div class="${/^Lost/.test(e.text) ? 'lost' : /^Trying/.test(e.text) ? 'retry' : ''}" title="${esc(e.text)}"><span class="t">${new Date(e.t * 1000).toLocaleTimeString()}</span>${esc(e.text)}</div>`).join('')
+    : '<div class="muted">Nothing yet.</div>';
+  if (CN.follow) requestAnimationFrame(() => { lg.scrollTop = lg.scrollHeight; });   // follows the newest line unless you scrolled up
+}
 $('#mv-stop').onclick = () => api('/api/movies', {op:'stop'}).then(r => toast(r.message || 'Stopping…')).catch(e => toast(e.message));
 $('#dl-stop').onclick = () => iarchOp({op:'cancel'}).catch(e => toast(e.message));
 $('#dl-clear').onclick = async () => { try { drawQueue(await iarchOp({op:'qclear'}), IA.last); } catch (e) { toast(e.message); } };
@@ -1890,7 +1951,7 @@ function render(s) {
     $('#hb-sub').textContent = busy || (HB.asked && tsx.message) ? tsx.message : 'Old games need these to mount and run. Official downloads, signature-checked; Windows asks for permission once.';
   } else if (HB.asked && tsx.stage === 'done') { HB.asked = false; toast('Game helpers installed'); }
   drawMovie(s.movie);
-  IA.last = s.ia; drawIA(s.ia); drawQueue(s.dlq, s.ia); drawTasks(s); drawBook(s.book);
+  IA.last = s.ia; drawIA(s.ia); drawQueue(s.dlq, s.ia); drawConns(s.conns); drawTasks(s); drawBook(s.book);
   const im = s.import || {};
   setBar('#imp-bar', IMP.watch ? im : null);
   if (IMP.watch && im.stage) {

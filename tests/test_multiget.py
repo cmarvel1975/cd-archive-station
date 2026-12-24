@@ -90,6 +90,20 @@ class MultiGetTests(unittest.TestCase):
         self.assertEqual(Path(self.out).read_bytes(), DATA)
         self.assertEqual(r["sources"][URLS[0]], 0)
 
+    def test_every_piece_and_server_shows_on_the_connections_board(self):
+        import dlconns
+        board = dlconns.Board()
+        s = Servers({"ia1.us.archive.org": "down", "ia2.us.archive.org": "ok", "dn3.ca.archive.org": "ok"})
+        self.get(s, board=board, name="game.iso")
+        rows = board.snapshot()["conns"]
+        done = [r for r in rows if r["state"] == "done"]
+        self.assertEqual(len(done), 10)                      # 10 pieces of 1 MB
+        self.assertTrue(all(r["piece"].endswith(" of 10") and r["file"] == "game.iso" for r in rows))
+        self.assertEqual({r["server"] for r in done}, {"ia2.us.archive.org", "dn3.ca.archive.org"})
+        failed = [r for r in rows if r["state"] == "failed"]
+        self.assertTrue(failed and all(r["server"] == "ia1.us.archive.org" and "reset" in r["note"] for r in failed))
+        self.assertTrue(any("Lost ia1.us.archive.org" in e["text"] for e in board.snapshot()["log"]))
+
     def test_short_or_wrong_pieces_are_never_written_as_good(self):
         s = Servers({"ia1.us.archive.org": "short", "ia2.us.archive.org": "wrongrange", "dn3.ca.archive.org": "ok"})
         self.get(s)
