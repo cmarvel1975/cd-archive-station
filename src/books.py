@@ -1,4 +1,6 @@
-"""Book library: books downloaded from archive.org (PDF and EPUB), one folder each in <library>/books.
+"""Book library: books downloaded from archive.org (PDF and EPUB), one folder each in <library>/books,
+or in a folder of books inside it (<library>/books/<Folder>/<Book>/, such as BattleTech) so books on one topic stay together.
+A book's package is "<Book>" or "<Folder>/<Book>".
 
 <library>/books/<Book>/ holds the book's files as archive.org named them and book.json (title, author, year,
 subjects, language, where it came from, and each file's format, size and SHA-256). A PDF is read in the app
@@ -44,25 +46,113 @@ def _is_pdf(path):
         return False
 
 
+_NAME = r"[A-Za-z0-9_]{1,70}"
+_FOLDER = r"[A-Za-z0-9_]{1,40}"
+
+
 def _valid(package):
-    return bool(package) and re.fullmatch(r"[A-Za-z0-9_]{1,70}", package) is not None
+    return isinstance(package, str) and re.fullmatch(rf"(?:{_FOLDER}/)?{_NAME}", package) is not None
 
 
-def library(root):
-    """[{package, title, author, year, subjects, language, source, description, files, read, size, added}]."""
-    out = []
+def folder_name(text):
+    """A folder name from what the owner typed (the search words by default): "battletech" -> "Battletech",
+    "game manual" -> "Game_Manual". Nothing usable gives "" (no folder)."""
+    words = re.findall(r"[A-Za-z0-9]+", text or "")
+    out = ""
+    for w in words:
+        w = w[0].upper() + w[1:]
+        if len(out) + len(w) + (1 if out else 0) > 40:
+            break
+        out = f"{out}_{w}" if out else w
+    return out
+
+
+def _folder_dir(root, folder):
+    """Where a folder's books go. A book already named like the folder (with its own book.json) keeps its name:
+    the folder becomes <name>_Books, so a book and a folder never share a directory."""
+    if not folder:
+        return root, ""
+    if not re.fullmatch(_FOLDER, folder):
+        raise ValueError("That folder name can't be used.")
+    if _record(os.path.join(root, folder)):
+        folder = (folder[:34] + "_Books")
+    return os.path.join(root, folder), folder
+
+
+def _book_dirs(root):
+    """(package, folder, path) of every book: at the top of root, and one level down in its folders."""
     try:
         names = sorted(os.listdir(root), key=str.lower)
     except OSError:
-        return out
-    for pkg in names:
-        d = os.path.join(root, pkg)
-        rec = _record(d) if _valid(pkg) else None
+        return
+    for name in names:
+        d = os.path.join(root, name)
+        if not os.path.isdir(d) or name.endswith(".adding"):
+            continue
+        if _record(d):
+            if re.fullmatch(_NAME, name):
+                yield name, "", d
+            continue
+        if not re.fullmatch(_FOLDER, name):
+            continue
+        try:
+            inner = sorted(os.listdir(d), key=str.lower)
+        except OSError:
+            continue
+        for sub in inner:
+            if re.fullmatch(_NAME, sub) and _record(os.path.join(d, sub)):
+                yield f"{name}/{sub}", name, os.path.join(d, sub)
+
+
+def folders(root):
+    """Every folder of books, the empty ones the owner made too (a folder is a directory with no book.json)."""
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return []
+    return sorted((n for n in names if re.fullmatch(_FOLDER, n) and os.path.isdir(os.path.join(root, n))
+                   and not os.path.exists(os.path.join(root, n, RECORD))), key=str.lower)
+
+
+def make_folder(root, text):
+    """Make a new, empty folder of books from what the owner typed. Returns its name."""
+    name = folder_name(text)
+    if not name:
+        raise ValueError("Type a folder name with letters or numbers.")
+    if _record(os.path.join(root, name)):
+        raise ValueError(f"A book is already called {name}. Pick another folder name.")
+    os.makedirs(os.path.join(root, name), exist_ok=True)
+    return name
+
+
+def remove_folder(root, name):
+    """Remove an empty folder of books (a folder with books in it is never removed)."""
+    if name not in folders(root):
+        raise ValueError("That folder is not in the Book Library.")
+    try:
+        os.rmdir(os.path.join(root, name))
+    except OSError:
+        raise ValueError("Only an empty folder can be removed. Move or delete its books first.") from None
+
+
+def _free_name(parent, base):
+    pkg, n = base, 1
+    while os.path.exists(os.path.join(parent, pkg)) or os.path.exists(os.path.join(parent, pkg + ".adding")):
+        n += 1
+        pkg = f"{base}_{n}"
+    return pkg
+
+
+def library(root):
+    """[{package, folder, title, author, year, subjects, language, source, description, files, read, size, added}]."""
+    out = []
+    for pkg, folder, d in _book_dirs(root):
+        rec = _record(d)
         if not rec:
             continue
         files = [f for f in rec.get("files", []) if os.path.isfile(os.path.join(d, f.get("file", "")))]
         read = next((f["file"] for f in files if f.get("format") == "PDF" and _is_pdf(os.path.join(d, f["file"]))), None)
-        out.append({"package": pkg, "title": rec.get("title") or pkg.replace("_", " "), "author": rec.get("author", ""),
+        out.append({"package": pkg, "folder": folder, "title": rec.get("title") or pkg.split("/")[-1].replace("_", " "), "author": rec.get("author", ""),
                     "year": rec.get("year", ""), "subjects": rec.get("subjects", []), "language": rec.get("language", ""),
                     "source": rec.get("source", ""), "description": rec.get("description", ""), "license": rec.get("license", ""),
                     "files": [{"file": f["file"], "format": f.get("format", ""), "size": f.get("size", 0),
@@ -81,18 +171,17 @@ def find(root, item, book):
     return None
 
 
-def add(root, folder, files, meta):
-    """Move a downloaded book (files: [{name (inside folder, "/" separated), format}]) into root/<Book>/ and write
-    book.json. The same archive.org book twice is refused; another book with the same title gets "_2"."""
+def add(root, folder, files, meta, into=""):
+    """Move a downloaded book (files: [{name (inside folder, "/" separated), format}]) into root/<Book>/, or
+    root/<Into>/<Book>/ when a folder of books is named, and write book.json.
+    The same archive.org book twice is refused, in any folder; another book with the same title gets "_2"."""
+    shelf = into or ""
     have = find(root, meta.get("item"), meta.get("book"))
     if have:
         raise ValueError(f"{have['title']} is already in your Book Library.")
-    base = safe_package(meta.get("title"))
-    pkg, n = base, 1
-    while os.path.exists(os.path.join(root, pkg)):
-        n += 1
-        pkg = f"{base}_{n}"
-    dest = os.path.join(root, pkg)
+    parent, shelf = _folder_dir(root, shelf)
+    pkg = _free_name(parent, safe_package(meta.get("title")))
+    dest = os.path.join(parent, pkg)
     stage = dest + ".adding"
     os.makedirs(stage, exist_ok=True)
     kept = []
@@ -116,7 +205,22 @@ def add(root, folder, files, meta):
     except Exception:
         shutil.rmtree(stage, ignore_errors=True)
         raise
-    return {"package": pkg, "title": rec["title"], "dest": dest, "files": kept}
+    package = f"{shelf}/{pkg}" if shelf else pkg
+    return {"package": package, "title": rec["title"], "dest": dest, "files": kept}
+
+
+def move(root, package, folder):
+    """Move a book into another folder of books ("" = no folder). Returns its new package."""
+    if not _valid(package) or not _record(os.path.join(root, package)):
+        raise ValueError("That book is not in the Book Library.")
+    parent, folder = _folder_dir(root, folder)
+    name = package.split("/")[-1]
+    if (package.split("/")[0] if "/" in package else "") == folder:
+        return package
+    os.makedirs(parent, exist_ok=True)
+    new = _free_name(parent, name)
+    os.replace(os.path.join(root, package), os.path.join(parent, new))
+    return f"{folder}/{new}" if folder else new
 
 
 def add_made(root, package, path, fmt, made_from):

@@ -65,7 +65,8 @@ class Queue:
             e = {"qid": uuid.uuid4().hex[:12], "item": item, "kind": kind, "name": name,
                  "title": str(job.get("title") or name)[:80], "number": int(job.get("number") or 1),
                  "size": int(job.get("size") or 0), "state": "waiting", "message": "Waiting its turn",
-                 "added": time.strftime("%Y-%m-%d %H:%M"), "ended": "", "package": "", "library": ""}
+                 "added": time.strftime("%Y-%m-%d %H:%M"), "ended": "", "package": "", "library": "",
+                 "folder": str(job.get("folder") or "")[:40]}
             self.jobs.append(e)
             self._save()
             return dict(e)

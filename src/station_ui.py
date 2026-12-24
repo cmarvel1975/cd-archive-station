@@ -21,7 +21,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.21.3"
+APP_VERSION = "0.22.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -1800,7 +1800,7 @@ def _dl_run(j, check=None):
             have = books.find(books_root(), it["id"], f["path"])
             if have:
                 raise RuntimeError(f"{have['title']} is already in your Book Library.")
-            r = ia_book(it, f, j["title"], check)
+            r = ia_book(it, f, j["title"], check, into=j.get("folder") or "")
             lib, msg = "books", f"{r['title']} is in your Book Library. Open Book Library to read it."
         elif kind == "video":
             r = ia_video(it, f, j["title"], j["number"], check)
@@ -1966,8 +1966,9 @@ def _ia_cleanup(folder):
         pass
 
 
-def ia_book(it, book, title, check=None):
-    """Download one book of an archive.org item (its PDF and EPUB), virus check it and file it in the Book Library."""
+def ia_book(it, book, title, check=None, into=""):
+    """Download one book of an archive.org item (its PDF and EPUB), virus check it and file it in the Book Library
+    (in its folder of books "into", when one was picked)."""
     import books
     import iaget
     folder = ia_folder(it["id"], book["path"])
@@ -1986,7 +1987,8 @@ def ia_book(it, book, title, check=None):
                   {"title": title, "author": it.get("author", ""), "year": it.get("year", ""),
                    "subjects": it.get("subjects", []), "language": it.get("language", ""),
                    "source": it["url"], "item": it["id"], "book": book["path"], "license": it.get("license", ""),
-                   "description": it.get("description", ""), "virus_check": verdicts[0] if verdicts else ""})
+                   "description": it.get("description", ""), "virus_check": verdicts[0] if verdicts else ""},
+                  into=into)
     _ia_cleanup(folder)
     return r
 
@@ -2107,6 +2109,7 @@ def ia_op(d):
         if len(picks) > IA_GETALL_MAX:
             return False, f"This item has {len(picks)} files to download. Open it and pick the ones you want."
         many_books = len(it["books"]) > 1
+        shelf = books.folder_name(str(d.get("folder") or ""))
         added = 0
         for kind, i, x in picks:
             title = it["title"][:80]
@@ -2115,7 +2118,8 @@ def ia_op(d):
             number = x.get("disc") or (i + 1) if kind != "book" else 1
             try:
                 dlq().add({"item": it["id"], "kind": kind, "name": x["name"], "title": title,
-                           "number": max(1, min(99, int(number))), "size": x.get("size", 0)})
+                           "number": max(1, min(99, int(number))), "size": x.get("size", 0),
+                           "folder": shelf if kind == "book" else ""})
                 added += 1
             except ValueError:
                 pass
@@ -2138,8 +2142,12 @@ def ia_op(d):
         except (TypeError, ValueError):
             number = 1
         try:
+            shelf = ""
+            if kind == "book":
+                import books
+                shelf = books.folder_name(str(d.get("folder") or ""))
             dlq().add({"item": it["id"], "kind": kind, "name": disc["name"], "title": title, "number": number,
-                       "size": disc.get("size", 0)})
+                       "size": disc.get("size", 0), "folder": shelf})
         except ValueError as e:
             return False, str(e)
         ahead = dlq().counts()
@@ -2198,8 +2206,36 @@ def book_op(d):
         threading.Thread(target=book_pdf, args=(pkg, epub, title), daemon=True).start()
         return True, "started"
     if op == "list":
-        return True, {"books": books.library(books_root()), "root": books_root()}
+        fl = books.folders(books_root())
+        chosen = cfg().get("book_folder") or ""
+        return True, {"books": books.library(books_root()), "root": books_root(), "folders": fl,
+                      "folder": chosen if chosen in fl else ""}
+    if op in ("newfolder", "setfolder", "rmfolder"):     # the folder drop-down: new downloads go to the chosen folder
+        name = str(d.get("name") or "")
+        try:
+            if op == "newfolder":
+                name = books.make_folder(books_root(), name)
+            elif op == "rmfolder":
+                books.remove_folder(books_root(), name)
+            elif name and name not in books.folders(books_root()):
+                return False, "That folder is not in the Book Library."
+        except ValueError as e:
+            return False, str(e)
+        c = cfg()
+        keep = "" if op == "rmfolder" and c.get("book_folder") == name else (c.get("book_folder") or "")
+        c["book_folder"] = name if op != "rmfolder" else keep
+        save_cfg(c)
+        msg = {"newfolder": f"Folder {name.replace('_', ' ')} made. New books go into it.",
+               "rmfolder": f"Folder {name.replace('_', ' ')} removed.",
+               "setfolder": f"New books go into {name.replace('_', ' ')}." if name else "New books go into the Book Library itself."}[op]
+        return True, {"message": msg, "folder": c["book_folder"], "folders": books.folders(books_root())}
     pkg = str(d.get("package", ""))
+    if op == "move":
+        try:
+            new = books.move(books_root(), pkg, books.folder_name(str(d.get("folder") or "")))
+        except (ValueError, OSError) as e:
+            return False, str(e) if isinstance(e, ValueError) else f"Could not move the book: {e}"
+        return True, {"message": "Moved.", "package": new}
     if op == "open":                                     # the PC's own reader (EPUB, or any of the book's files)
         p = books.book_file(books_root(), pkg, str(d.get("file", "")))
         if not p:
@@ -2624,6 +2660,7 @@ def _files_complete(txt):
 def share_catalogue(hidden=None):
     """Only finished work is offered to guests: a game must be closed ("Close game") and each disc
     shown must be VERIFIED, REPAIRED or PROTECTED (every file proven); movies only once every MP4 in movie.json exists.
+    A disc whose music was saved as FLAC also offers that ("music"); every book in the Book Library is offered ("book").
     hidden (a list) collects what was left out and why, for the owner's Share My Library page."""
     import artwork
     out = []
@@ -2655,6 +2692,11 @@ def share_catalogue(hidden=None):
                 if v.get("size", 0) <= 0:
                     continue
                 copies[c], sizes[c] = v["dir"], v["size"]
+            md = os.path.join(library_root(), "music", p["package"], f"Disc_{n:02d}")
+            if copies and os.path.isfile(os.path.join(md, "music.json")):    # the disc's music saved as FLAC
+                msize = _folder_size(md)
+                if msize > 0:
+                    copies["music"], sizes["music"] = md, msize
             if copies:
                 discs.append({"disc": n, "status": status, "verdict": info.get("verdict"),
                               "redump": row.get("redump"), "copies": copies, "sizes": sizes})
@@ -2688,7 +2730,30 @@ def share_catalogue(hidden=None):
         if discs:
             out.append({"package": "movies/" + p["package"], "title": p["title"],
                         "kind": "movie", "discs": discs, "art": artwork.find(library_root(), "movies", p["package"])})
+    import books
+    for b in books.library(books_root()):
+        d = os.path.join(books_root(), b["package"])
+        if not b["files"] or b["size"] <= 0:
+            if hidden is not None:
+                hidden.append({"title": b["title"], "why": "the book has no files"})
+            continue
+        fmts = sorted({f["format"] for f in b["files"] if f.get("format")})
+        out.append({"package": "books/" + b["package"], "title": b["title"], "kind": "book",
+                    "discs": [{"disc": 1, "status": "COMPLETED", "verdict": " + ".join(fmts) or "Book",
+                               "redump": None, "copies": {"book": d}, "sizes": {"book": _folder_size(d)}}],
+                    "art": os.path.join(d, "cover.jpg") if b.get("cover") else None})
     return out
+
+
+def _folder_size(d):
+    n = 0
+    for dp, _, fs in os.walk(d):
+        for f in fs:
+            try:
+                n += os.path.getsize(os.path.join(dp, f))
+            except OSError:
+                pass
+    return n
 
 
 def _share():
@@ -2703,6 +2768,18 @@ def _share():
         SHARE.station = {"name": station_name(c), "version": APP_VERSION}
         SHARE.beacon_server = board_server(c)
     return SHARE
+
+
+def resume_sharing():
+    """At app start: share again when sharing was on when the app last closed. Its settings (upload slots,
+    direct transfers, the link notice board, the station name) and its invites are already kept."""
+    if not cfg().get("sharing_on"):
+        return False
+    S = _share()
+    S.start()
+    _direct_start(S)
+    S.log("you", "sharing was on when the app closed; started it again")
+    return True
 
 
 def board_server(c):
@@ -2833,18 +2910,29 @@ def station_name(c=None):
 SHARE = None
 
 
+def _remember_sharing(on):
+    """Start and Stop sharing are kept in the settings, so the app comes back sharing (or not) after a restart,
+    an in-app update or a sign-out. Only the owner's Start and Stop change it: a tunnel that drops stays wanted."""
+    c = cfg()
+    if bool(c.get("sharing_on")) != on:
+        c["sharing_on"] = on
+        save_cfg(c)
+
+
 def share_op(d):
     S = _share()
     op = d.get("op")
     if op == "start":
         S.start()
         _direct_start(S)
+        _remember_sharing(True)
         return True, "starting"
     if op == "stop":
         S.stop()
         if S.direct:
             S.direct.stop()
             S.direct = None
+        _remember_sharing(False)
         return True, "stopped"
     if op == "invite":
         scope = d.get("scope")
@@ -2886,8 +2974,12 @@ def network_file(t, folder):
     if not network.valid_package(pkg) or t["copy"] not in network.COPY_NAMES:   # a friend's name never becomes a path
         raise ValueError("that download has a name this library can't use; not filed")
     src = f"{t['friend_name']}'s library"
+    if t["copy"] == "book" or pkg.startswith("books/"):
+        return _file_book(t, folder, src)
     if t.get("kind") == "movie" or pkg.startswith("movies/"):
         dest = os.path.join(library_root(), "downloads", importer.safe_package(t["title"]), f"Disc_{disc:02d}")
+    elif t["copy"] == "music":
+        dest = os.path.join(library_root(), "music", pkg, f"Disc_{disc:02d}")
     elif t["copy"] == "original":
         image = imageconv.pick_image(folder)
         if not image:
@@ -2913,10 +3005,49 @@ def network_file(t, folder):
     return {"status": "DONE", "dest": dest, "message": "in your library"}
 
 
+def _file_book(t, folder, src):
+    """A friend's book goes into the Book Library as its own folder (book.json came with it)."""
+    import books
+    rec = os.path.join(folder, books.RECORD)
+    if not os.path.isfile(rec):
+        raise ValueError("the download holds no book (book.json is missing)")
+    root = books_root()
+    parts = str(t.get("package") or "").split("/")
+    into = books.folder_name(parts[1]) if len(parts) == 3 else ""       # books/<Folder>/<Book>: keep the friend's folder
+    base = books.safe_package(t["title"])
+    try:
+        with open(rec, encoding="utf-8") as f:
+            meta = json.load(f)
+        have = books.find(root, meta.get("item"), meta.get("book")) if meta.get("item") else None
+    except (OSError, ValueError):
+        meta, have = {}, None
+    if have:
+        raise ValueError(f"{have['title']} is already in your Book Library")
+    parent, into = books._folder_dir(root, into)
+    name = books._free_name(parent, base)
+    dest = os.path.join(parent, name)
+    if not inside_roots(dest):
+        raise ValueError("that download would land outside your library; not filed")
+    os.makedirs(parent, exist_ok=True)
+    shutil.move(folder, dest)
+    try:                                            # say where it came from, on top of where the friend got it
+        meta["source"] = f"{src}" + (f" ({meta['source']})" if meta.get("source") else "")
+        tmp = os.path.join(dest, books.RECORD + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(meta, f, indent=1)
+        os.replace(tmp, os.path.join(dest, books.RECORD))
+    except (OSError, TypeError):
+        pass
+    return {"status": "DONE", "dest": dest, "message": "in your Book Library"}
+
+
 def have_local(package, disc, copy):
     """Is this disc copy already in my library (so a download would only end in 'already there')?"""
-    if package.startswith("movies/") or copy == "movie":
+    if package.startswith("movies/") or copy == "movie" or package.startswith("books/") or copy == "book":
         return False
+    if copy == "music":
+        d = os.path.join(library_root(), "music", package, f"Disc_{int(disc):02d}")
+        return os.path.isfile(os.path.join(d, "music.json"))
     d = os.path.join(copy_root(copy if copy in COPIES else "original"), package, f"Disc_{int(disc):02d}")
     return os.path.isdir(d) and bool(os.listdir(d))
 
@@ -4062,6 +4193,10 @@ def main():
         pass
     if os.path.exists(os.path.join(STATE, "network.json")):
         threading.Thread(target=_network, daemon=True).start()
+    try:
+        resume_sharing()                                 # sharing that was on before a restart comes back on
+    except Exception:                                    # noqa: BLE001  never stop the app from starting
+        pass
     tray_started = start_tray() if not no_window else False
     if not no_window and not tray_started:
         def reaper():

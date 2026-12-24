@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.22.0] - 2026-12-23
+
+### Added
+- **Book folders.** The Book Library has a New folder button and opens on your folders (BattleTech, Rule Books, and so on): click one to browse its books, and the back arrow returns to all folders. A drop-down on the Book Library and on Internet Archive Search (Save books into) picks the folder new book downloads go into; the choice is kept. Each book has a Move to another folder button, a search of your books looks in every folder, and an empty folder can be removed. On disk a folder is a real folder: books/<Folder>/<Book>. A friend's shared book lands in a folder of the same name.
+- **Share books and music with friends.** Every book in the Book Library is now offered on Share My Library and in a friend's Friends' Libraries search (📚), the same as games and movies. A friend's download goes straight into their Book Library, with the PDF/EPUB, the cover and book.json, and says whose library it came from. The same book twice is refused. A disc whose music was saved as FLAC also offers that copy ("Music (FLAC)"), which lands in the friend's music folder for the same disc.
+
+### Changed
+- **Friends' Libraries search shows one row per game.** A game with several discs (Mafia, Battlefield 1942) was a row per disc, so it looked like several games. Now it is one row with how many discs, the total size and its weakest proof, and one download button queues every disc not already in Transfers. The ▸ arrow opens the discs, each with its own download button. The count under the table says "12 titles (18 discs) from 1 friend".
+
+- **Settings in clear groups.** The Settings page puts its choices in four cards side by side: Library and drive, Reading discs, After a read, and The app, with one Save settings button under them. The drive report card, the virus check key and updates sit below in the same grid. On a narrow window the cards stack. Two long labels are shorter so their boxes line up.
+
+### Fixed
+- **Sharing stays on after the app restarts.** Pressing Start sharing is now remembered, so the app comes back sharing after it is closed and opened again, after an in-app update or after the PC restarts, until you press Stop sharing. A tunnel that drops (no internet for a while) doesn't forget it. The sharing settings (upload slots, direct transfers, the link notice board, the station name) and the invites were already kept.
+
 ## [0.21.3] - 2026-12-23
 
 ### Changed
