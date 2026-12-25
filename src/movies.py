@@ -758,8 +758,9 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
                 css_detected = True
                 L("CSS-protected DVD detected; continuing with the read-only preservation copy first.")
                 L(str(exc))
-        ff = tools.ffmpeg(log=lambda m: status(m, 0))
-        # 1. the original: the whole disc as it is, or the picked files
+        # 1. the original: the whole disc as it is, or the picked files. Do not require
+        # FFmpeg or libdvdcss before this preservation master has been completed.
+        # The encoder is initialized only after the original and optional CSS input are durable.
         src_root = scan_result["source"] if os.path.isdir(scan_result["source"]) else os.path.dirname(scan_result["source"])
         if scan_result["whole_disc"]:
             files = []
@@ -839,6 +840,7 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
             pending["css_input_hashes"] = css_hashes
             L(f"CSS decryption: {len(css_hashes)} VOB input file(s) decrypted with {os.path.basename(lib_path)}")
         _write_pending(dest, pending)
+        ff = tools.ffmpeg(log=lambda m: status(m, 0))
         meta = _make_movie(ff, dest, pending, L, status, app_version)
         return meta
     except Exception as e:
