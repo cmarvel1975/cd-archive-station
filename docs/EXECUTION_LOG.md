@@ -171,3 +171,9 @@ says so.
 - Portal: /downloads, /api/v1/mirror, `server.py mirror --list`, publish_portal.py --product. Tests: test_portal_downloads (5, failed first), portal suite 20 passed. Chromium 1440/390: no sideways scroll, axe 0, no console errors. Deployed at 0552f57 (hashes match), mirror sync running on the portal server.
 - App: tools._get portal-first (tools.MIRROR, set in station_ui and cdarchive main); both Windows installers Get-FromPortal for Python + redumper (signature/digest checks kept). Tests: test_helpers_from_portal (7, failed first); 79 helper/installer tests pass; both installer scripts parse with 0 errors on DigiDesktop; DigiDesktop fetched the portal's redumper release JSON through Cloudflare.
 - Also 0.25.3 published to the portal from gameserver-1 (proves the release step's upload path through Cloudflare).
+
+## T-2026-12-25-01 Shared Audio Library was invisible to friends (owner, 00:19 UTC) — in 0.26.1
+- Cause: share_catalogue only offered discs, movies and books; the receiving side (network.COPY_NAMES, valid_package, network_file) had no place for Audio Library items either.
+- Fix: albums (audio/<Artist>/<Album>) and collections (audio/<Collection>) offered as copy "audio"; friend side accepts audio names (each part = audiolib.clean), files them into its Audio Library (record required, never overwrites), have_local knows them; audio downloads may be up to 512 GB (RAP US ~76 GB; discs stay 10 GB). Friends search shows Album / Collection / Music.
+- Tests: test_share_audio_library (6, failed first); share/network suites 56 passed. Chromium Friends search 1440/390: rows read "Album | Music", "Collection | Music", no sideways scroll, no page errors.
+- Also staff portal: IP-only one-time sign-up (open-signup); Shbour signed up from it and was made admin at the owner's request (audit kept).

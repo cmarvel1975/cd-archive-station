@@ -2994,7 +2994,9 @@ def movie_op(d):
 
 
 # ---------------------------------------------------------------- library sharing (share.py)
-SHAREABLE = ("VERIFIED", "REPAIRED", "PROTECTED", "FILES_VERIFIED")
+# Every read disc is offered to an authorized friend (owner, 12-25: "see each other's libraries"); its status goes
+# with it, so the friend sees Verified, Added (not in redump.org) or Saved with errors, and can tick Verified only.
+SHAREABLE = ("VERIFIED", "REPAIRED", "PROTECTED", "FILES_VERIFIED", "IMPORTED", "COMPLETED_WITH_ERRORS", "ERRORS")
 
 
 def _files_complete(txt):
@@ -3004,9 +3006,10 @@ def _files_complete(txt):
 
 
 def share_catalogue(hidden=None):
-    """Only finished work is offered to guests: a game must be closed ("Close game") and each disc
-    shown must be VERIFIED, REPAIRED or PROTECTED (every file proven); movies only once every MP4 in movie.json exists.
-    A disc whose music was saved as FLAC also offers that ("music"); every book in the Book Library is offered ("book").
+    """Finished work is offered to guests: a game must be closed ("Close game") and each disc shown must be read
+    (any status in SHAREABLE, shown to the friend); movies only once every MP4 in movie.json exists.
+    A disc whose music was saved as FLAC also offers that ("music"); every book in the Book Library is offered ("book");
+    every album and collection in the Audio Library is offered whole ("audio").
     hidden (a list) collects what was left out and why, for the owner's Share My Library page."""
     import artwork
     out = []
@@ -3088,6 +3091,29 @@ def share_catalogue(hidden=None):
                     "discs": [{"disc": 1, "status": "COMPLETED", "verdict": " + ".join(fmts) or "Book",
                                "redump": None, "copies": {"book": d}, "sizes": {"book": _folder_size(d)}}],
                     "art": os.path.join(d, "cover.jpg") if b.get("cover") else None})
+    import audiolib
+    aroot = audio_root()
+    for a in audiolib.library(aroot):
+        for al in a["albums"]:
+            d = audiolib.album_dir(aroot, al["package"])
+            if not d or not al["tracks"]:
+                continue
+            n = len(al["tracks"])
+            out.append({"package": "audio/" + al["package"], "title": f"{a['artist']} – {al['title']}", "kind": "album",
+                        "discs": [{"disc": 1, "status": "COMPLETED", "verdict": f"{n} song{'s' if n != 1 else ''}",
+                                   "redump": None, "copies": {"audio": d}, "sizes": {"audio": al["size"]}}],
+                        "art": os.path.join(d, "cover.jpg") if al.get("cover") else None})
+    for c in audiolib.collections(aroot):
+        d = audiolib.collection_dir(aroot, c["package"])
+        if not d or c["size"] <= 0:
+            if hidden is not None and d:
+                hidden.append({"title": c["title"], "why": "the collection has no songs yet"})
+            continue
+        n = c["songs"] or c["files"]
+        out.append({"package": "audio/" + c["package"], "title": c["title"], "kind": "collection",
+                    "discs": [{"disc": 1, "status": "COMPLETED", "verdict": f"{n} song{'s' if n != 1 else ''}",
+                               "redump": None, "copies": {"audio": d}, "sizes": {"audio": c["size"]}}],
+                    "art": None})
     return out
 
 
@@ -3289,6 +3315,12 @@ def share_op(d):
         else:
             scope = "all"
         return True, S.create_invite(d.get("name", ""), d.get("days", 7), scope)
+    if op == "editinvite":
+        return S.edit_invite(str(d.get("id", "")), name=d.get("name"), scope=d.get("scope"),
+                             days=d.get("days"), auto=d.get("auto"))
+    if op == "newcode":
+        r = S.new_code(str(d.get("id", "")))
+        return (r is not None), (r or "This invite was revoked or removed.")
     if op == "revoke":
         return S.revoke(str(d.get("id", ""))), "revoked"
     if op == "clear":
@@ -3322,6 +3354,8 @@ def network_file(t, folder):
     src = f"{t['friend_name']}'s library"
     if t["copy"] == "book" or pkg.startswith("books/"):
         return _file_book(t, folder, src)
+    if t["copy"] == "audio" or pkg.startswith("audio/"):
+        return _file_audio(t, folder, src)
     if t.get("kind") == "movie" or pkg.startswith("movies/"):
         dest = os.path.join(library_root(), "downloads", importer.safe_package(t["title"]), f"Disc_{disc:02d}")
     elif t["copy"] == "music":
@@ -3349,6 +3383,42 @@ def network_file(t, folder):
         os.rmdir(dest)
     shutil.move(folder, dest)
     return {"status": "DONE", "dest": dest, "message": "in your library"}
+
+
+def _audio_dest(package):
+    """Where a friend's Audio Library item goes here: audio/<Artist>/<Album> or audio/<Collection>."""
+    return os.path.join(audio_root(), *package[len("audio/"):].split("/"))
+
+
+def _file_audio(t, folder, src):
+    """A friend's album or collection goes into the Audio Library under the same names (its record came with it)."""
+    import audiolib
+    pkg = t["package"]
+    album = pkg.count("/") == 2
+    rec = os.path.join(folder, audiolib.RECORD if album else audiolib.COLLECTION)
+    if not os.path.isfile(rec):
+        raise ValueError(f"the download holds no {'album' if album else 'collection'} "
+                         f"({os.path.basename(rec)} is missing)")
+    dest = _audio_dest(pkg)
+    if not inside_roots(dest):
+        raise ValueError("that download would land outside your library; not filed")
+    if os.path.isdir(dest) and os.listdir(dest):
+        raise ValueError(f"{t['title']} is already in your Audio Library")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if os.path.isdir(dest):
+        os.rmdir(dest)
+    shutil.move(folder, dest)
+    try:                                            # say where it came from, on top of where the friend got it
+        with open(os.path.join(dest, os.path.basename(rec)), encoding="utf-8") as f:
+            meta = json.load(f)
+        meta["source"] = src + (f" ({meta['source']})" if meta.get("source") else "")
+        tmp = os.path.join(dest, os.path.basename(rec) + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(meta, f, indent=1)
+        os.replace(tmp, os.path.join(dest, os.path.basename(rec)))
+    except (OSError, ValueError, TypeError):
+        pass
+    return {"status": "DONE", "dest": dest, "message": "in your Audio Library"}
 
 
 def _file_book(t, folder, src):
@@ -3391,6 +3461,10 @@ def have_local(package, disc, copy):
     """Is this disc copy already in my library (so a download would only end in 'already there')?"""
     if package.startswith("movies/") or copy == "movie" or package.startswith("books/") or copy == "book":
         return False
+    if copy == "audio" or package.startswith("audio/"):
+        import audiolib
+        d = _audio_dest(package)
+        return any(os.path.isfile(os.path.join(d, n)) for n in (audiolib.RECORD, audiolib.COLLECTION))
     if copy == "music":
         d = os.path.join(library_root(), "music", package, f"Disc_{int(disc):02d}")
         return os.path.isfile(os.path.join(d, "music.json"))
@@ -3436,7 +3510,7 @@ def network_view():
             ups.append({"id": r["id"], "who": r["who"], "title": r["title"], "disc": r["disc"], "copy": r["copy"],
                         "total": total, "sent": sent, "speed": r.get("speed", 0), "queue": r.get("queue", 0),
                         "uploading": bool(r.get("uploading"))})
-        v["share"] = {"status": o["status"], "slots": SHARE.slots, "invites": [i for i in o["invites"] if not i["revoked"] and i["expires"] > time.time()]}
+        v["share"] = {"status": o["status"], "slots": SHARE.slots, "invites": [i for i in o["invites"] if not i["revoked"] and not __import__("share").expired(i)]}
     else:
         v["share"] = {"status": "off", "slots": cfg().get("upload_slots", 3), "invites": []}
     v["uploads"] = ups

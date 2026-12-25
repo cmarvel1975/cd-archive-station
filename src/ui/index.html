@@ -440,6 +440,7 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
 .navbadge{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--bad);color:#fff;font-size:12px;font-weight:700;display:grid;place-items:center}
 .sharelink{font:14px var(--mono);padding:10px 12px;border-radius:12px;border:1px solid var(--line2);background:color-mix(in srgb,var(--bg) 55%,transparent);word-break:break-all}
 .codebox{font:700 26px/1.2 var(--mono);letter-spacing:.12em;padding:14px;border-radius:14px;text-align:center;background:var(--ok-bg);color:var(--ok);border:1px dashed color-mix(in srgb,var(--ok) 50%,transparent)}
+.invedit{padding:12px;margin:4px 0 10px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--accent) 5%,transparent)}
 .req{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
 .rprog{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:12.5px;height:18px;font-variant-numeric:tabular-nums}
 .rprog .bar{flex:0 0 160px;height:6px;border-radius:6px;background:var(--todo);overflow:hidden}
@@ -557,7 +558,16 @@ body:not(.lx) .lx-only{display:none!important}
 .nacts{display:flex;gap:6px;justify-content:flex-end}
 .nfold{width:22px;height:22px;margin-right:4px;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer;font-size:13px;vertical-align:middle}.nfold:hover{color:var(--text);background:color-mix(in srgb,var(--accent) 12%,transparent)}
 .nfold-sp{display:inline-block;width:26px}
+.ncrumbs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:-4px 0 10px;font-size:14px;min-height:28px}
+.ncrumbs button{border:0;background:transparent;color:var(--accent);cursor:pointer;padding:3px 6px;border-radius:6px;font:inherit}.ncrumbs button:hover{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.ncrumbs b{padding:3px 6px}.ncrumbs .sep{color:var(--muted)}
+.nfolder td:first-child{font-weight:600}.nfolder .fic{display:inline-block;width:18px;margin-right:8px;color:var(--brand,var(--accent));vertical-align:-3px}
+.nfolder .fname{border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:0;text-align:left;max-width:calc(100% - 60px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}.nfolder .fname:hover{text-decoration:underline}
 .ntbl tr.nsubrow td{height:36px;font-size:13px;color:var(--muted)}
+/* phone: the results keep Title, Disc, Friend and the button; copy, size and status move under the title */
+@media (max-width:820px){#n-res col:nth-child(1){width:auto!important}#n-res col:nth-child(2){width:68px!important}#n-res col:nth-child(3),#n-res col:nth-child(4),#n-res col:nth-child(5){width:0!important}#n-res col:nth-child(6){width:76px!important}#n-res col:nth-child(7){width:52px!important}
+  #n-res th:nth-child(3),#n-res th:nth-child(4),#n-res th:nth-child(5),#n-res td:nth-child(3),#n-res td:nth-child(4),#n-res td:nth-child(5){padding:0;font-size:0;border:0}#n-res td:nth-child(5) .badge{display:none}
+  #n-res td,#n-res th{padding-left:6px;padding-right:6px}.nfolder .fname{max-width:calc(100% - 30px)}#n-res .nfold-sp{width:4px}#n-res .nfold{margin-right:0}}
 .nacts .iconbtn{width:32px;height:32px;border-radius:9px}
 .segbar{display:flex;gap:1px;height:10px;border-radius:4px;overflow:hidden;background:var(--line)}
 .segbar i{flex:1;background:color-mix(in srgb,var(--muted) 25%,transparent)}
@@ -956,7 +966,7 @@ body:not(.lx) .lx-only{display:none!important}
           <div class="card glass"><h2>Invite someone</h2>
             <div class="fone"><label class="f" for="sh-name">Their name</label><input class="in" id="sh-name" placeholder="e.g. Mike" maxlength="60"></div>
             <div class="frow" style="grid-template-columns:1fr 1fr"><div><label class="f" for="sh-days">Code works for</label>
-              <select class="in" id="sh-days"><option value="1">1 day</option><option value="3">3 days</option><option value="7" selected>7 days</option><option value="30">30 days</option></select></div>
+              <select class="in" id="sh-days"><option value="1">1 day</option><option value="3">3 days</option><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option><option value="0" selected>Never expires</option></select></div>
               <div><label class="f" for="sh-scope">They can see</label><select class="in" id="sh-scope"><option value="all">The whole library</option><option value="pick">Only titles I pick</option></select></div></div>
             <div class="gamepick" id="sh-games" style="display:none"></div>
             <div id="sh-hidden" class="muted" style="font-size:13px;line-height:1.5;margin-top:12px"></div>
@@ -980,11 +990,13 @@ body:not(.lx) .lx-only{display:none!important}
       <div class="top"><div><h1>Friends' Libraries</h1><p>Your friends' libraries: search them, browse them, and download discs straight from their PC.</p></div>
         <div class="ntabs" role="tablist"><button class="ntab on" data-ntab="search" role="tab">Search</button><button class="ntab" data-ntab="friends" role="tab">Friends <span class="cnt" id="n-fcnt">0</span></button><button class="ntab" data-ntab="transfers" role="tab">Transfers <span class="cnt" id="n-tcnt">0</span></button></div></div>
       <div class="npane on" id="n-search"><div class="card glass">
-        <div class="nbar"><input class="in" id="n-q" placeholder="Search every friend's library…" style="flex:1 1 280px;width:auto">
+        <div class="nbar"><input class="in" id="n-q" placeholder="Search here, or leave empty to browse folders…" style="flex:1 1 280px;width:auto">
+          <select class="in" id="n-kind" style="width:190px" aria-label="What to show"><option value="">Everything</option><option value="games">Games &amp; discs</option><option value="movies">Movies &amp; videos</option><option value="books">Books &amp; documents</option><option value="music">Music</option><option value="other">Other files</option></select>
           <select class="in" id="n-friend" style="width:200px" aria-label="Whose library"><option value="">All friends</option></select>
           <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:13.5px;white-space:nowrap"><input type="checkbox" id="n-ver"> Verified only</label>
           <button class="btn primary" id="n-go">Search</button></div>
-        <div class="nwrap"><table class="ntbl" id="n-res"><colgroup><col style="width:36%"><col style="width:8%"><col style="width:11%"><col style="width:11%"><col style="width:16%"><col style="width:18%"><col style="width:118px"></colgroup>
+        <nav class="ncrumbs" id="n-crumbs" aria-label="Folder"></nav>
+        <div class="nwrap"><table class="ntbl" id="n-res"><colgroup><col style="width:33%"><col style="width:11%"><col style="width:11%"><col style="width:11%"><col style="width:16%"><col style="width:18%"><col style="width:118px"></colgroup>
           <thead><tr><th data-sort="title">Title</th><th data-sort="disc">Disc</th><th data-sort="copy">Copy</th><th data-sort="size">Size</th><th data-sort="status">Status</th><th data-sort="friend_name">Friend</th><th><span class="vh">Actions</span></th></tr></thead><tbody></tbody></table>
           <div class="nempty" id="n-resempty">Add a friend on the Friends tab, then search here. Double-click a row to download it.</div></div>
         <div class="nfoot"><span id="n-rescount"></span><span>Double-click a result, or press its download button.</span></div></div></div>
@@ -1060,10 +1072,9 @@ body:not(.lx) .lx-only{display:none!important}
       </div>
       <div class="card glass"><h2>The app</h2>
         <div class="fone" style="margin-bottom:14px"><label class="f" for="c-updh" title="The app looks for a new version when it opens and then every this many hours while it stays open. It never installs without your click. 0 = only when you press Check for updates">Check for updates every (hours, 0 = off)</label><input class="in" id="c-updh" type="number" min="0" max="168"></div>
-        <label class="check" style="margin-bottom:0" title="When the app itself crashes during a task, it files the problem as a GitHub issue (or adds to the one already open for it), at most once a day per problem. Off until you switch it on. Needs a GitHub token in Settings that may write issues on the app's repository; the issue is filed under that token's GitHub account and is public. User and PC names, folders, links, addresses and keys are removed first. Without a token, the Disc Reader page offers a Report button that opens the issue page for you to submit."><input type="checkbox" id="c-autoreport"> Send crash reports to the developers on their own</label>
       </div>
       </div>
-      <div class="setsave"><button class="btn primary" id="c-save">Save settings</button><span class="muted" style="font-size:13px">Saves the four cards above. The keys and the token below save with their own buttons.</span></div>
+      <div class="setsave"><button class="btn primary" id="c-save">Save settings</button><span class="muted" style="font-size:13px">Saves the four cards above. The key below saves with its own button.</span></div>
       <div class="setgrid" style="margin-top:16px">
       <div class="card glass">
         <h2>Your drive's report card <span class="sub" id="dc-name"></span></h2>
@@ -1082,15 +1093,12 @@ body:not(.lx) .lx-only{display:none!important}
         <div class="fone" id="u-act"><span class="f" style="display:block;font-size:12.5px;color:var(--muted);margin:0 0 5px;font-weight:650;text-transform:uppercase;letter-spacing:.06em">Activation</span>
           <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span id="u-actstate" style="flex:1 1 220px;font-size:14px">…</span>
           <button class="btn" id="u-actcheck">Check now</button><button class="btn danger" id="u-actout">Sign this PC out</button></div></div>
-        <div class="fone"><label class="f" for="c-tok">GitHub token (optional, to send bug reports) <span class="muted" id="u-tokstate" style="font-weight:400"></span></label>
-          <div style="display:flex;gap:10px"><input class="in" id="c-tok" type="password" autocomplete="off" spellcheck="false" placeholder="Read-only token with Issues: write (github_pat_…)" style="flex:1">
-          <button class="btn" id="c-toksave">Save token</button><button class="btn danger" id="c-tokdel">Remove</button></div></div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
           <button class="btn primary" id="u-check">Check for updates</button>
           <button class="btn primary" id="u-install" style="display:none">Install update</button>
           <span class="muted" id="u-msg" style="font-size:14px"></span><div class="pbar" id="u-bar" style="visibility:hidden;flex:1 1 160px;max-width:320px;margin-top:0" aria-hidden="true"><i></i></div></div>
         <div id="u-notes" class="muted" style="font-size:13px;margin-top:10px;max-height:120px;overflow:auto;white-space:pre-wrap;display:none"></div>
-        <p class="muted" style="font-size:13px;margin-top:12px">Updates come only from the GeneticRX staff portal (<b id="u-portal">software.geneticrx.online</b>), and only to an activated PC. The activation and a GitHub token, if you add one, are stored on this computer only (<span data-lx="in your desktop keyring">encrypted for your Windows account</span>).</p>
+        <p class="muted" style="font-size:13px;margin-top:12px">Updates come only from the GeneticRX staff portal (<b id="u-portal">software.geneticrx.online</b>), and only to an activated PC. The activation is stored on this computer only (<span data-lx="in your desktop keyring">encrypted for your Windows account</span>).</p>
       </div>
       </div>
     </section>
@@ -2784,8 +2792,8 @@ const NET = {v: null, res: [], sort: 'title', dir: 1, timer: 0, searched: false}
 const NSTATE = {queued:'Queued', requesting:'Asking', waiting:'Waiting for OK', queued_there:'In their queue', downloading:'Downloading',
   connecting:'Connecting', checking:'Checking', filing:'Adding to library', paused:'Paused', stopped:'Stopped', done:'Done', error:'Problem', denied:'Refused', expired:'Expired'};
 const NVIA = {lan:'direct · home network', ipv6:'direct · IPv6', internet:'direct · router port', tailscale:'direct · Tailscale', link:'via Cloudflare link'};
-const NCOPY = {original:'Disc image', fixed:'Repaired image', patched:'Patched', files:'Files', movie:'Movie', music:'Music (FLAC)', book:'Book'};
-const nBadge = st => { const m = {VERIFIED:['b-ok','Verified','Every sector proven'], FILES_VERIFIED:['b-ok','Files verified','Every file proven'], PROTECTED:['b-ok','Protected','Verified; copy-protected disc'], REPAIRED:['b-warn','Repaired','Verified after repair'], COMPLETED:['b-info','Ready','']}[st] || ['b-info', esc(st || '–'), ''];
+const NCOPY = {original:'Disc image', fixed:'Repaired image', patched:'Patched', files:'Files', movie:'Movie', music:'Music (FLAC)', book:'Book', audio:'Music'};
+const nBadge = st => { const m = {VERIFIED:['b-ok','Verified','Every sector proven'], FILES_VERIFIED:['b-ok','Files verified','Every file proven'], PROTECTED:['b-ok','Protected','Verified; copy-protected disc'], REPAIRED:['b-warn','Repaired','Verified after repair'], COMPLETED:['b-info','Ready',''], IMPORTED:['b-info','Added','Checked, but not in redump.org'], COMPLETED_WITH_ERRORS:['b-warn','Has errors','Saved with read errors'], ERRORS:['b-warn','Has errors','Saved with read errors']}[st] || ['b-info', esc(st || '–'), ''];
   return `<span class="badge ${m[0]}" title="${m[2]}">${m[1]}</span>`; };
 const fmtSpeed = b => b ? fmtB(b) + '/s' : '–';
 const nAgo = t => { if (!t) return 'never'; const s = Date.now() / 1000 - t; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
@@ -2863,7 +2871,7 @@ function drawNet() {
   const bd = $('#netbadge'); bd.style.display = live ? '' : 'none'; bd.textContent = live || '';
 }
 async function netSearch() {
-  NET.searched = true;
+  NET.searched = true; NET.q = $('#n-q').value.trim();
   try {
     NET.res = (await api('/api/network', {op:'search', q:$('#n-q').value, friend:$('#n-friend').value, verified:$('#n-ver').checked})).result.results;
   } catch (e) { toast(e.message); return; }
@@ -2876,7 +2884,7 @@ function netGroups() {
   NET.res.forEach((r, i) => {
     const key = `${r.friend}|${r.package}|${r.copy}`;
     let g = by.get(key);
-    if (!g) by.set(key, g = {key, title: r.title, kind: r.kind, friend: r.friend, friend_name: r.friend_name, online: r.online, ping: r.ping,
+    if (!g) by.set(key, g = {key, title: r.title, kind: r.kind, package: r.package, friend: r.friend, friend_name: r.friend_name, online: r.online, ping: r.ping,
                              copy: r.copy, discs: [], size: 0, status: ''});
     g.discs.push(Object.assign({ri: i}, r)); g.size += +r.size || 0;
   });
@@ -2890,25 +2898,62 @@ function netGroups() {
   }
   return [...by.values()];
 }
-function nDiscs(n, kind) { return kind === 'book' ? 'Book' : n === 1 ? '1 disc' : `${n} discs`; }
+const NKIND = {book:'Book', album:'Album', collection:'Collection'};
+// Browse like a file browser: the roots are the kinds of thing (Games, Movies, Books, Music, Other), then the
+// friend's own folders (book folders, Artist for albums). Typing words searches inside the folder you are in.
+const NCAT = {game:'games', disc:'games', movie:'movies', video:'movies', book:'books', album:'music', collection:'music', music:'music'};
+const NCATNAME = {games:'Games & discs', movies:'Movies & videos', books:'Books & documents', music:'Music', other:'Other files'};
+const NCATORDER = ['games', 'movies', 'books', 'music', 'other'];
+function nPath(g) {                       // ['books', 'BattleTech'] for package books/BattleTech/<book>
+  const parts = String(g.package || '').split('/');
+  if (['movies', 'books', 'audio'].includes(parts[0])) parts.shift();
+  return [NCAT[g.kind] || 'other', ...parts.slice(0, -1).map(x => x.replace(/_/g, ' '))];
+}
+const nUnder = (p, base) => base.every((x, i) => p[i] === x);
+function drawCrumbs(nItems, nFolders) {
+  const P = NET.path || [], q = NET.q || '';
+  const links = [`<button data-crumb="0">All libraries</button>`].concat(P.map((x, i) => `<span class="sep" aria-hidden="true">›</span>` + (i === P.length - 1 && !q ? `<b aria-current="page">${esc(i ? x : NCATNAME[x] || x)}</b>` : `<button data-crumb="${i + 1}">${esc(i ? x : NCATNAME[x] || x)}</button>`)));
+  if (q) links.push(`<span class="sep" aria-hidden="true">›</span><b>Search: “${esc(q)}”</b> <button data-crumb="clear" title="Clear the search and browse folders" aria-label="Clear the search">✕ Clear</button>`);
+  $('#n-crumbs').innerHTML = links.join('');
+}
+$('#n-crumbs').addEventListener('click', e => { const b = e.target.closest('[data-crumb]'); if (!b) return;
+  if (b.dataset.crumb === 'clear') { $('#n-q').value = ''; return netSearch(); }
+  NET.path = (NET.path || []).slice(0, +b.dataset.crumb); $('#n-kind').value = NET.path[0] || ''; drawResults(); });
+$('#n-kind').onchange = () => { NET.path = $('#n-kind').value ? [$('#n-kind').value] : []; drawResults(); };
+function nDiscs(n, kind) { return NKIND[kind] || (n === 1 ? '1 disc' : `${n} discs`); }
 function drawResults() {
   const k = NET.sort, d = NET.dir;
-  const groups = netGroups().sort((a, b) => (typeof a[k] === 'number' ? a[k] - b[k] : String(a[k] || '').localeCompare(String(b[k] || ''), undefined, {numeric:true})) * d);
+  const all = netGroups().sort((a, b) => (typeof a[k] === 'number' ? a[k] - b[k] : String(a[k] || '').localeCompare(String(b[k] || ''), undefined, {numeric:true})) * d);
   NET.open = NET.open || new Set();
+  const P = NET.path = NET.path || [], browse = !NET.q;
+  all.forEach(g => g.path = nPath(g));
+  const inside = all.filter(g => nUnder(g.path, P));
+  const groups = browse ? inside.filter(g => g.path.length === P.length) : inside;
+  const fmap = new Map();
+  if (browse) inside.forEach(g => { if (g.path.length <= P.length) return; const n = g.path[P.length];
+    const f = fmap.get(n) || {name: n, titles: 0, size: 0, friends: new Set(), online: false}; f.titles++; f.size += g.size; f.friends.add(g.friend_name); f.online = f.online || g.online; fmap.set(n, f); });
+  const folders = [...fmap.values()].sort((a, b) => P.length ? a.name.localeCompare(b.name, undefined, {numeric:true}) : NCATORDER.indexOf(a.name) - NCATORDER.indexOf(b.name));
+  drawCrumbs(groups.length, folders.length);
+  const FIC = '<svg class="fic" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>';
+  const frows = folders.map(f => { const label = P.length ? f.name : NCATNAME[f.name] || f.name;
+    return `<tr class="hit nfolder" data-np="${esc(f.name)}"><td title="${esc(label)}"><span class="nfold-sp"></span>${FIC}<button class="fname" data-np="${esc(f.name)}">${esc(label)}</button></td>
+    <td>${f.titles} title${f.titles === 1 ? '' : 's'}</td><td></td><td>${fmtB(f.size)}</td><td></td><td title="${esc([...f.friends].join(', '))}">${f.friends.size === 1 ? esc([...f.friends][0]) : f.friends.size + ' friends'}</td>
+    <td><div class="nacts">${nbtn('browse', 'Open ' + esc(label), `data-np="${esc(f.name)}"`)}</div></td></tr>`; }).join('');
   const nf = new Set(NET.res.map(r => r.friend)).size, nd = NET.res.length;
-  $('#n-rescount').textContent = nd ? `${groups.length} title${groups.length === 1 ? '' : 's'}` + (nd !== groups.length ? ` (${nd} discs)` : '') + ` from ${nf} friend${nf === 1 ? '' : 's'}` : '';
-  $('#n-resempty').style.display = groups.length ? 'none' : '';
-  $('#n-resempty').textContent = NET.v && NET.v.friends.length ? (NET.searched ? 'Nothing matches. Try fewer words.' : 'Type what you are looking for.') : 'Add a friend on the Friends tab, then search here. Double-click a row to download it.';
+  const nIn = groups.reduce((n, g) => n + g.discs.length, 0);
+  $('#n-rescount').textContent = nd ? [folders.length ? `${folders.length} folder${folders.length === 1 ? '' : 's'}` : '', groups.length ? `${groups.length} title${groups.length === 1 ? '' : 's'}` + (nIn !== groups.length ? ` (${nIn} discs)` : '') : ''].filter(Boolean).join(', ') + ` from ${nf} friend${nf === 1 ? '' : 's'}` : '';
+  $('#n-resempty').style.display = groups.length || folders.length ? 'none' : '';
+  $('#n-resempty').textContent = NET.v && NET.v.friends.length ? (!NET.searched ? 'Loading your friends\' libraries…' : NET.q ? 'Nothing here matches. Try fewer words, or go up a folder.' : nd ? 'This folder is empty.' : 'Your friends haven\'t shared anything yet, or they are offline.') : 'Add a friend on the Friends tab, then search here. Double-click a row to download it.';
   document.querySelectorAll('#n-res th[data-sort]').forEach(th => th.textContent = th.textContent.replace(/ [▲▼]$/, '') + (th.dataset.sort === k ? (d > 0 ? ' ▲' : ' ▼') : ''));
   const icon = kind => kind === 'movie' ? '' : kind === 'book' ? '' : '';
-  $('#n-res tbody').innerHTML = groups.map(g => {
+  $('#n-res tbody').innerHTML = frows + groups.map(g => {
     const many = g.discs.length > 1, open = many && NET.open.has(g.key);
     const state = g.todo.length ? '' : (NSTATE[g.discs[0].have] || g.discs[0].have);
     const act = g.todo.length ? nbtn('download', many ? (g.todo.length === g.discs.length ? `Download all ${g.discs.length} discs` : `Download the other ${g.todo.length} disc${g.todo.length === 1 ? '' : 's'}`) : 'Download this', `data-gk="${esc(g.key)}"`)
                               : `<span class="badge b-info" title="Already in your Transfers">${esc(state)}</span>`;
     const other = g.statuses.length > 1 ? ` title="${esc(g.statuses.map(x => String(x).replace(/_/g, ' ').toLowerCase()).join(', '))}"` : '';
     const head = `<tr class="hit ngroup" data-gk="${esc(g.key)}"><td title="${esc(g.title)}">${many ? `<button class="nfold" data-fold aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} the discs">${open ? '▾' : '▸'}</button>` : '<span class="nfold-sp"></span>'}<span class="ndot ${g.online ? 'on' : ''}"></span>${icon(g.kind)}${esc(g.title)}</td>
-    <td>${esc(many ? nDiscs(g.disc) : (g.kind === 'book' ? 'Book' : 'Disc ' + g.discs[0].disc))}</td><td>${NCOPY[g.copy] || esc(g.copy)}</td><td>${fmtB(g.size)}</td><td${other}>${nBadge(g.status)}</td>
+    <td>${esc(many ? nDiscs(g.disc) : (NKIND[g.kind] || 'Disc ' + g.discs[0].disc))}</td><td>${NCOPY[g.copy] || esc(g.copy)}</td><td>${fmtB(g.size)}</td><td${other}>${nBadge(g.status)}</td>
     <td title="${esc(g.friend_name)}">${esc(g.friend_name)}<div class="nsub">${g.online && g.ping != null ? esc(String(g.ping)) + ' ms' : 'offline'}</div></td>
     <td><div class="nacts">${act}</div></td></tr>`;
     if (!open) return head;
@@ -2939,6 +2984,8 @@ document.querySelectorAll('#n-res th[data-sort]').forEach(th => th.onclick = () 
 $('#n-res').ondblclick = e => { if (e.target.closest('button')) return; const tr = e.target.closest('tr[data-ri], tr[data-gk]'); if (!tr) return;
   if (tr.dataset.ri != null) return netDownload(+tr.dataset.ri);
   netDownloadGroup(tr.dataset.gk); };
+$('#n-res').addEventListener('click', e => { const o = e.target.closest('[data-np]');
+  if (o) { e.stopPropagation(); NET.path = [...(NET.path || []), o.dataset.np]; $('#n-kind').value = NET.path[0]; return drawResults(); } });
 $('#n-res').addEventListener('click', e => { const f = e.target.closest('[data-fold]'); if (!f) return; e.stopPropagation();
   const k = f.closest('tr').dataset.gk; NET.open = NET.open || new Set(); NET.open.has(k) ? NET.open.delete(k) : NET.open.add(k); drawResults(); });
 $('#v-net').addEventListener('click', async e => {
@@ -2990,18 +3037,62 @@ async function loadShare() {
         : r.status === 'approved' && (r.until || 0) < Date.now() / 1000 ? '<span class="badge b-info">expired</span>' : `<span class="badge ${r.status === 'approved' ? 'b-ok' : r.status === 'denied' || r.status === 'revoked' ? 'b-bad' : 'b-info'}">${esc(r.status)}</span>`}</div></div>`).join('') : 'No requests yet.';
   document.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => shareOp({op:b.dataset.dec, id:b.dataset.id}));
   const now = Date.now() / 1000;
-  $('#sh-invites').innerHTML = SH.invites.length ? SH.invites.map(i => {
-    const live = !i.revoked && i.expires > now;
-    return `<div class="req"><div><b>${esc(i.name)}</b> <span class="muted" style="font-size:12.5px">· ${i.scope === 'all' ? 'whole library' : (i.scope || []).length + ' game(s)'} · ${i.revoked ? 'revoked' : live ? 'until ' + when(i.expires) : 'expired'}${i.last_seen ? ' · last seen ' + ago(i.last_seen) : ' · not used yet'}</span></div>
-      <div>${live ? `<button class="btn danger" data-rev="${esc(i.id)}">Revoke</button>` : ''}</div></div>`; }).join('') : 'None yet.';
-  document.querySelectorAll('[data-rev]').forEach(b => b.onclick = () => { if (confirm('Revoke this invite? They are signed out at once and their approved downloads stop.')) shareOp({op:'revoke', id:b.dataset.rev}); });
+  if (!SHEDIT || !SH.invites.some(i => i.id === SHEDIT)) { SHEDIT = ''; drawInvites(); }   // an open editor is not redrawn under the owner's hands
   $('#sh-act').innerHTML = SH.activity.length ? SH.activity.map(a => `<div style="padding:3px 0"><span class="muted">${when(a.t)}</span> · <b>${esc(a.who)}</b> ${esc(a.what)}</div>`).join('') : 'Nothing yet.';
   $('#sh-reqs').nextElementSibling.style.display = SH.requests.length ? '' : 'none';
   $('#sh-act').nextElementSibling.style.display = SH.activity.length ? '' : 'none';
   $('#sh-invites').nextElementSibling.style.display = SH.invites.length ? '' : 'none';
-  $('#sh-hidden').innerHTML = (SH.hidden || []).length ? '<b>Not shared yet</b> (guests only see finished work):' + SH.hidden.map(h => `<div>· ${esc(h.title)}: ${esc(h.why)}</div>`).join('') : '';
+  $('#sh-hidden').innerHTML = (SH.hidden || []).length ? '<b>Not shared yet</b>:' + SH.hidden.map(h => `<div>· ${esc(h.title)}: ${esc(h.why)}</div>`).join('') : '';
   if (!$('#sh-games').dataset.filled) { $('#sh-games').innerHTML = SH.games.map(g => `<label class="check" style="font-size:14px;padding:3px 0"><input type="checkbox" value="${esc(g.package)}"> ${esc(g.title)}</label>`).join('') || '<span class="muted">Nothing in the library yet.</span>'; $('#sh-games').dataset.filled = 1; }
 }
+function drawInvites() {
+  const now = Date.now() / 1000;
+  $('#sh-invites').innerHTML = SH.invites.length ? SH.invites.map(i => {
+    const live = !i.revoked && (i.expires == null || i.expires > now);
+    const ends = i.revoked ? 'revoked' : !live ? 'expired' : i.expires == null ? 'never expires' : 'until ' + when(i.expires);
+    return `<div class="req" data-inv="${esc(i.id)}"><div><b>${esc(i.name)}</b>${i.auto ? ' <span class="badge b-ok" title="Their downloads start without asking you">Trusted</span>' : ''} <span class="muted" style="font-size:12.5px">· ${i.scope === 'all' ? 'whole library' : (i.scope || []).length + ' title(s)'} · ${ends}${i.last_seen ? ' · last seen ' + ago(i.last_seen) : ' · not used yet'}</span></div>
+      <div class="nacts">${i.revoked ? '' : sbtn('edit', 'Change name, access or how long it works', i.id) + sbtn('refresh', 'Give them a new code (the old one stops working)', i.id) + sbtn('stop', 'Revoke: sign them out and stop their access', i.id)}</div></div>`; }).join('') : 'None yet.';
+}
+// Invite rows: edit (name, access, how long, trusted), new code, revoke. The editor opens inside the row.
+var SHEDIT = '';
+const sbtn = (act, label, id) => `<button class="iconbtn" data-iact="${act}" data-id="${esc(id)}" title="${label}" aria-label="${label}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NICO[act]}</svg></button>`;
+function inviteEditor(i) {
+  const picked = new Set(i.scope === 'all' ? [] : i.scope || []);
+  const days = $('#sh-days').innerHTML.replace(/ selected(="")?/g, '');
+  return `<div class="invedit" data-inv="${esc(i.id)}"><div class="frow" style="grid-template-columns:1fr 1fr">
+      <div><label class="f" for="ie-name">Name</label><input class="in" id="ie-name" maxlength="60" value="${esc(i.name)}"></div>
+      <div><label class="f" for="ie-days">Code works</label><select class="in" id="ie-days"><option value="">As now (${i.expires == null ? 'never expires' : i.expires > Date.now() / 1000 ? 'until ' + when(i.expires) : 'expired'})</option>${days.replace(/>(\d+ days?|1 year)</g, '>$1 from now<')}</select></div></div>
+    <div class="frow" style="grid-template-columns:1fr 1fr"><div><label class="f" for="ie-scope">They can see</label><select class="in" id="ie-scope"><option value="all"${i.scope === 'all' ? ' selected' : ''}>The whole library</option><option value="pick"${i.scope === 'all' ? '' : ' selected'}>Only titles I pick</option></select></div>
+      <label class="check" style="align-self:end;padding-bottom:10px"><input type="checkbox" id="ie-auto"${i.auto ? ' checked' : ''}> Trusted: downloads start without asking me</label></div>
+    <div class="gamepick" id="ie-games" style="${i.scope === 'all' ? 'display:none' : ''}">${SH.games.map(g => `<label class="check" style="font-size:14px;padding:3px 0"><input type="checkbox" value="${esc(g.package)}"${picked.has(g.package) ? ' checked' : ''}> ${esc(g.title)}</label>`).join('') || '<span class="muted">Nothing shared yet.</span>'}</div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button class="btn" data-iact="cancel">Cancel</button><button class="btn primary" data-iact="save" data-id="${esc(i.id)}">Save changes</button></div></div>`;
+}
+$('#sh-invites').addEventListener('change', e => { if (e.target.id === 'ie-scope') $('#ie-games').style.display = e.target.value === 'pick' ? '' : 'none'; });
+$('#sh-invites').addEventListener('click', async e => {
+  const b = e.target.closest('[data-iact]'); if (!b) return;
+  const act = b.dataset.iact, inv = (SH.invites || []).find(x => x.id === b.dataset.id);
+  if (act === 'cancel') { SHEDIT = ''; return drawInvites(); }
+  if (act === 'edit' && inv) { drawInvites(); SHEDIT = inv.id; const row = document.querySelector(`#sh-invites .req[data-inv="${CSS.escape(inv.id)}"]`); row.insertAdjacentHTML('afterend', inviteEditor(inv)); $('#ie-name').focus(); return; }
+  if (act === 'save') {
+    const body = {op:'editinvite', id:b.dataset.id, name:$('#ie-name').value.trim(), auto:$('#ie-auto').checked,
+                  scope:$('#ie-scope').value === 'pick' ? [...document.querySelectorAll('#ie-games input:checked')].map(x => x.value) : 'all'};
+    if (!body.name) return toast('Enter their name.');
+    if ($('#ie-days').value !== '') body.days = +$('#ie-days').value;
+    b.disabled = true; b.textContent = 'Saving…';
+    try { await api('/api/share', body); toast('Saved'); SHEDIT = ''; await loadShare(); } catch (err) { toast(err.message); b.disabled = false; b.textContent = 'Save changes'; }
+    return;
+  }
+  if (act === 'refresh' && inv) {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; toast(`Press again to give ${inv.name} a new code. Their old code stops working.`); setTimeout(() => { b.dataset.sure = ''; }, 5000); return; }
+    const r = await shareOp({op:'newcode', id:inv.id});
+    if (r && r.result) { SHNEW = r.result; $('#sh-new').style.display = ''; $('#sh-code').textContent = r.result.code; $('#sh-newname').textContent = r.result.name; $('#sh-new').scrollIntoView({block:'nearest'}); }
+    return;
+  }
+  if (act === 'stop' && inv) {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; toast(`Press again to revoke ${inv.name}. They are signed out at once and their approved downloads stop.`); setTimeout(() => { b.dataset.sure = ''; }, 5000); return; }
+    SHEDIT = ''; await shareOp({op:'revoke', id:inv.id}); toast(`${inv.name} no longer has access`);
+  }
+});
 const CLEARS = {requests:'Remove denied, withdrawn and expired requests from this list?', activity:'Clear the activity list? logs\\sharing.log keeps the full record.',
   invites:'Remove revoked and expired invites (and their requests) from this list?', old:'Remove every revoked or expired invite and every denied, withdrawn or expired request?'};
 document.querySelectorAll('[data-clear]').forEach(b => b.onclick = async () => { if (!confirm(CLEARS[b.dataset.clear])) return; const r = await shareOp({op:'clear', what:b.dataset.clear}); if (r) toast(r.message || 'Cleared'); });
@@ -3019,7 +3110,7 @@ const copyText = async t => { try { await navigator.clipboard.writeText(t); toas
 $('#sh-copylink').onclick = () => copyText(SH && SH.url || '');
 $('#sh-copymsg').onclick = () => {
   if (!SHNEW) return; const url = SH && SH.url;
-  copyText(`Here's my CD library: ${url || '(link coming: I will send it when sharing is on)'}\nYour code: ${SHNEW.code}\nThe code works until ${when(SHNEW.expires)}. Open the link, type the code, and request what you want; I approve each download.`);
+  copyText(`Here's my CD library: ${url || '(link coming: I will send it when sharing is on)'}\nYour code: ${SHNEW.code}\n${SHNEW.expires == null ? 'The code does not expire.' : 'The code works until ' + when(SHNEW.expires) + '.'} Open the link, type the code, and request what you want; I approve each download.`);
 };
 
 /* logs */
@@ -3050,7 +3141,7 @@ $('#scrim').onclick = () => { closePop(); closeDrawer(); closeFpop(); }; addEven
 /* settings */
 function fillSettings() {
   if (!S) return; const c = S.config;
-  $('#c-lib').value = c.library_root; $('#c-mode').value = c.read_mode; $('#c-plan').value = c.read_plan; $('#c-min').value = c.reread_minutes; $('#c-eject').checked = !!c.eject_after; $('#c-prot').checked = c.protection_scan !== false; $('#c-autorep').checked = c.auto_repair !== false; $('#c-autoreport').checked = c.auto_report === true; $('#c-chd').checked = !!c.chd_copy; $('#c-rec').value = c.recovery_percent ?? 5; $('#c-updh').value = c.update_check_hours ?? 6;
+  $('#c-lib').value = c.library_root; $('#c-mode').value = c.read_mode; $('#c-plan').value = c.read_plan; $('#c-min').value = c.reread_minutes; $('#c-eject').checked = !!c.eject_after; $('#c-prot').checked = c.protection_scan !== false; $('#c-autorep').checked = c.auto_repair !== false; $('#c-chd').checked = !!c.chd_copy; $('#c-rec').value = c.recovery_percent ?? 5; $('#c-updh').value = c.update_check_hours ?? 6;
   const ds = new Set([...(S.drive.drives || []), c.drive]);
   const virt = new Set(S.drive.virtual || []);
   $('#c-drive').innerHTML = [...ds].map(d => `<option value="${esc(d)}" ${d === c.drive ? 'selected' : ''}>${esc(d)}${virt.has(d) ? ' (virtual drive, for mounted images)' : ''}</option>`).join('');
@@ -3085,8 +3176,6 @@ function fillUpdates() {
   $('#u-actstate').textContent = a.active
     ? 'Activated' + (a.name ? ' for ' + a.name : '') + (a.key ? ' with key ' + a.key : '') + (a.offline ? ' · can\'t reach the portal: works ' + a.days_left + ' more days without it' : a.last_ok ? ' · last checked ' + new Date(a.last_ok * 1000).toLocaleString() : '')
     : (a.message || 'Not activated');
-  $('#u-tokstate').textContent = c.github_token_set ? '· a token is saved' : '· none saved';
-  $('#c-tokdel').style.display = c.github_token_set ? '' : 'none';
   fillVt();
 }
 function fillVt() {
@@ -3098,11 +3187,6 @@ $('#c-vtsave').onclick = async () => {
   try { await api('/api/vtkey', {key: v}); $('#c-vt').value = ''; toast('Key saved'); S = await api('/api/state'); fillVt(); } catch (e) { toast(e.message); }
 };
 $('#c-vtdel').onclick = async () => { try { await api('/api/vtkey', {key: ''}); toast('Key removed'); S = await api('/api/state'); fillVt(); } catch (e) { toast(e.message); } };
-$('#c-toksave').onclick = async () => {
-  const v = $('#c-tok').value.trim(); if (!v) { toast('Paste the token first'); return; }
-  try { await api('/api/token', {github_token: v}); $('#c-tok').value = ''; toast('Token saved'); S = await api('/api/state'); fillUpdates(); } catch (e) { toast(e.message); }
-};
-$('#c-tokdel').onclick = async () => { try { await api('/api/token', {github_token: ''}); toast('Token removed'); S = await api('/api/state'); fillUpdates(); } catch (e) { toast(e.message); } };
 $('#u-actcheck').onclick = async () => {
   const b = $('#u-actcheck'); b.disabled = true;
   try { const r = await api('/api/activation', {op: 'check'}); toast(r.active ? 'Activation is good' : (r.message || 'Not activated')); if (!r.active) { location.reload(); return; } S = await api('/api/state'); fillUpdates(); }
@@ -3162,7 +3246,7 @@ function renderUpdate(u) {
   if (u.stage === 'installing' && !updClosing) { updClosing = true; toast(u.message); setTimeout(() => window.close(), 3500); }
   if (u.stage === 'error') $('#u-install').style.display = '';
 }
-$('#c-save').onclick = async () => { try { await api('/api/config', {library_root:$('#c-lib').value, drive:$('#c-drive').value, read_mode:$('#c-mode').value, read_plan:$('#c-plan').value, reread_minutes:$('#c-min').value, eject_after:$('#c-eject').checked, protection_scan:$('#c-prot').checked, auto_repair:$('#c-autorep').checked, auto_report:$('#c-autoreport').checked, chd_copy:$('#c-chd').checked, recovery_percent:$('#c-rec').value, update_check_hours:$('#c-updh').value}); toast('Settings saved'); } catch (e) { toast(e.message); } };
+$('#c-save').onclick = async () => { try { await api('/api/config', {library_root:$('#c-lib').value, drive:$('#c-drive').value, read_mode:$('#c-mode').value, read_plan:$('#c-plan').value, reread_minutes:$('#c-min').value, eject_after:$('#c-eject').checked, protection_scan:$('#c-prot').checked, auto_repair:$('#c-autorep').checked, chd_copy:$('#c-chd').checked, recovery_percent:$('#c-rec').value, update_check_hours:$('#c-updh').value}); toast('Settings saved'); } catch (e) { toast(e.message); } };
 
 fit(); poll();
 if (location.hash) { const b = document.querySelector(`.nav[data-view="${location.hash.slice(1)}"]`); if (b) setTimeout(() => b.click(), 300); }
