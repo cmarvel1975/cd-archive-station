@@ -23,7 +23,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.27.2"
+APP_VERSION = "0.27.1"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -423,7 +423,7 @@ class DriveWatch(threading.Thread):
             time.sleep(2)
 
 
-DONE_TITLES = {"image": "Disc read", "mountcheck": "Check against the disc", "refine": "Second try at damaged sectors", "protarea": "Protection area finished", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
+DONE_TITLES = {"image": "Disc read", "mountcheck": "Check against the disc", "refine": "Second try at damaged sectors", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
                "extract": "File copy", "musiccheck": "Music track check", "music": "Music saved as FLAC", "health": "Library health check",
                "vault": "Vault", "recovery": "Recovery files", "chd": "Compact copies", "prove": "Re-check of saved discs"}
 
@@ -584,7 +584,7 @@ class Job:
         found = job_diagnosis(self.info.get("meta"), lines)
         r = bugreport.build(action, APP_VERSION, lines, note=diagnosis_note(found), meta=self.info.get("meta"),
                             app_log=app_log_tail())
-        disc_task = action in ("image", "refine", "repair", "protarea")       # the disc's diagnosis speaks for these only
+        disc_task = action in ("image", "refine", "repair")       # the disc's diagnosis speaks for these only
         worth = crash or (any(f["report"] for f in found) or not found if disc_task
                           else action not in ("identify", "eject", "finish"))
         self.info["report"] = {"crash": crash, "fingerprint": r["fingerprint"], "title": r["title"],
@@ -936,13 +936,6 @@ def run_action(d):
         if c.get("eject_after", True):
             args.append("--eject")
         return JOB.start("refine", args, meta)
-    if a == "protarea":
-        if not (pkg and disc.isdigit()):
-            return False, "Choose a disc first."
-        args = ["refine", "--area", "--package", pkg, "--disc", disc, "--budget", "240"]
-        if cfg().get("eject_after", True):
-            args.append("--eject")
-        return JOB.start("protarea", args, meta)
     if a == "health":
         return JOB.start("health", ["health"] + (["--quick"] if d.get("quick") else []) + (["--repair"] if d.get("repair") else []),
                          {"title": "Library"})
@@ -2923,6 +2916,26 @@ def _next_disc(title):
 def movie_op(d):
     import movies
     op = d.get("op")
+    if op == "css_settings":
+        c = cfg()
+        return True, {"enabled": bool(c.get("movie_css_enabled", False)),
+                      "library_path": c.get("movie_css_library_path", ""),
+                      "method": c.get("movie_css_method", os.environ.get("DVDCSS_METHOD", "key")),
+                      "cache": c.get("movie_css_cache", os.environ.get("DVDCSS_CACHE", "")),
+                      "verbose": int(c.get("movie_css_verbose", os.environ.get("DVDCSS_VERBOSE", 0)) or 0)}
+    if op == "save_css_settings":
+        enabled = bool(d.get("enabled", False))
+        method = str(d.get("method") or "key")
+        if method not in ("key", "disc", "title"):
+            return False, "Choose the libdvdcss key, disc, or title method."
+        c = cfg()
+        c.update(movie_css_enabled=enabled,
+                 movie_css_library_path=str(d.get("library_path") or "").strip(),
+                 movie_css_method=method,
+                 movie_css_cache=str(d.get("cache") or "").strip(),
+                 movie_css_verbose=1 if d.get("verbose") else 0)
+        save_cfg(c)
+        return True, {"enabled": enabled, "library_path": c["movie_css_library_path"], "method": method}
     if op == "delete":
         if movie_busy():
             return False, "A movie is being made right now. Delete when it has finished."
@@ -2961,11 +2974,6 @@ def movie_op(d):
         elif hostos.LINUX and src.startswith("/dev/"):        # the DVD drive: scan where it is mounted
             src = hostos.disc_root(src) or src
         r = movies.scan(src)
-        if r.get("kind") == "dvd":              # a copy-protected movie is refused here, before any choices are made
-            try:
-                movies.check_not_encrypted([f for i in r["items"] for f in i.get("files", [])])
-            except movies.Encrypted as e:
-                return False, str(e)
         MOVIE_SCANS.clear()
         MOVIE_SCANS[r["source"]] = r
         label = "" if re.fullmatch(r"[A-Za-z]:\\?", r.get("label") or "") else (r.get("label") or "").replace("_", " ")
@@ -2997,6 +3005,18 @@ def movie_op(d):
             split_mb = 0
         if split_mb not in (0, 680, 1024, 2048, 4300):
             return False, "Choose one of the supported split sizes."
+        c = cfg()
+        css_enabled = bool(d.get("css_enabled", c.get("movie_css_enabled", False)))
+        css_library_path = str(d.get("css_library_path", c.get("movie_css_library_path", "")) or "").strip()
+        css_method = str(d.get("css_method", c.get("movie_css_method", os.environ.get("DVDCSS_METHOD", "key"))) or "key")
+        if css_method not in ("key", "disc", "title"):
+            return False, "Choose the libdvdcss key, disc, or title method."
+        css_cache = str(d.get("css_cache", c.get("movie_css_cache", "")) or "").strip() or None
+        css_verbose = 1 if d.get("css_verbose", c.get("movie_css_verbose", os.environ.get("DVDCSS_VERBOSE", 0))) else 0
+        c.update(movie_css_enabled=css_enabled, movie_css_library_path=css_library_path,
+                 movie_css_method=css_method, movie_css_cache=css_cache or "",
+                 movie_css_verbose=css_verbose)
+        save_cfg(c)
         MOVIE_STATE.update(stage="working", message="Starting…", fraction=0, title=title, source=r["source"])
         MOVIE_STOP.clear()
 
@@ -3007,7 +3027,9 @@ def movie_op(d):
                                      log=lambda m: None,
                                      status=lambda m, f: MOVIE_STATE.update(message=m, fraction=f),
                                      app_version=APP_VERSION, encoder=encoder, split_mb=split_mb, codec=codec,
-                                     stop=MOVIE_STOP.is_set)
+                                     stop=MOVIE_STOP.is_set, css_enabled=css_enabled,
+                                     css_library_path=css_library_path or None, css_method=css_method,
+                                     css_cache=css_cache, css_verbose=css_verbose)
                 n = len(meta["movies"])
                 MOVIE_STATE.update(stage="done", fraction=1, package=meta["package"],
                                    message=f"{meta['title']} disc {meta['disc']} saved: {n} movie{'s' if n != 1 else ''}"
@@ -3042,16 +3064,25 @@ def movie_op(d):
         encoder = d.get("encoder") if d.get("encoder") in ("auto", "gpu", "cpu") else None
         codec = d.get("codec") if d.get("codec") in movies.CODECS else None
         title = next((u["title"] for u in movies.unfinished(movies_root()) if u["package"] == pkg and u["disc"] == disc), pkg)
+        c = cfg()
+        css_enabled = bool(c.get("movie_css_enabled", False))
+        css_library_path = c.get("movie_css_library_path") or None
+        css_method = c.get("movie_css_method", os.environ.get("DVDCSS_METHOD", "key"))
+        css_cache = c.get("movie_css_cache") or os.environ.get("DVDCSS_CACHE") or None
+        css_verbose = c.get("movie_css_verbose", os.environ.get("DVDCSS_VERBOSE", 0))
         MOVIE_STATE.update(stage="working", message="Starting…", fraction=0, title=title, source="")
 
         def again():
             try:
                 meta = movies.retry(movies_root(), pkg, disc, quality=quality, encoder=encoder, codec=codec,
                                     log=lambda m: None, status=lambda m, f: MOVIE_STATE.update(message=m, fraction=f),
-                                    app_version=APP_VERSION)
+                                    app_version=APP_VERSION, css_enabled=css_enabled,
+                                    css_library_path=css_library_path, css_method=css_method,
+                                    css_cache=css_cache, css_verbose=css_verbose)
                 n = len(meta["movies"])
+                origin_note = "saved" if meta.get("css_decryption_used") else "saved from its original"
                 MOVIE_STATE.update(stage="done", fraction=1, package=meta["package"],
-                                   message=f"{meta['title']} disc {meta['disc']} saved from its original: "
+                                   message=f"{meta['title']} disc {meta['disc']} {origin_note}: "
                                            f"{n} movie{'s' if n != 1 else ''}.")
             except Exception as e:                       # noqa: BLE001  shown to the user
                 MOVIE_STATE.update(stage="error", message=str(e))
