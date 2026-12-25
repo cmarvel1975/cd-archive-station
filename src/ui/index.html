@@ -2664,6 +2664,11 @@ function mountCheckable(row, info, cs) {
   return !!(row && row.verification_status === 'COMPLETED_WITH_ERRORS' && cs.includes('original') && !info.verdict
     && /mount test/.test(row.notes || '') && !/mount test passed:/.test(row.notes || ''));
 }
+function protHtml(p) {
+  if (!p || !p.names || !p.names.length) return '';
+  const how = p.markers && p.markers.length ? ` <span class="muted">(found by its files: ${p.markers.slice(0, 4).map(esc).join(', ')})</span>` : '';
+  return `<div class="verdict ${p.dpm ? 'warn' : 'ok'}" style="font-size:13.5px"><b>Copy protection: ${p.names.map(esc).join(', ')}</b>${how}<br>${esc(p.kept)}</div>`;
+}
 function discBox(pkg, n, info, row) {
   const cs = Object.keys(info.copies || {}); const st = row ? row.verification_status : info.status;
   const v = info.verdict || (row && row.notes ? row.notes.split('; ')[0] : '');
@@ -2672,6 +2677,7 @@ function discBox(pkg, n, info, row) {
     ${row ? `<div class="muted" style="font-size:13px;margin-top:6px">${esc(row.image_format)} · ${fmtB(row.image_size_bytes)} · redump.org: ${esc(row.redump)}${info.recovered ? ` · ${info.recovered} sector(s) repaired by ECC/re-reads` : ''}</div>` : ''}
     ${v ? `<div class="verdict ${['VERIFIED', 'FILES_VERIFIED'].includes(st) ? 'ok' : 'warn'}" style="font-size:13.5px">${esc(v)}</div>` : ''}
     ${impactHtml(info.impact)}
+    ${protHtml(info.protection)}
     ${info.music ? `<div class="verdict ${info.music.all_matched ? 'ok' : 'warn'}" style="font-size:13.5px">${esc(info.music.summary || '')}</div>` : ''}
     ${info.flac ? `<div class="verdict ok" style="font-size:13.5px">${esc(info.flac.note || '')}</div>` : ''}
     ${diagnosisHtml(info.diagnosis)}

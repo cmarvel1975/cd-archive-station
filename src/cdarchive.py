@@ -39,7 +39,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.27.0"
+APP_VERSION = "0.27.1"
 
 
 def library_root(c):
@@ -1292,6 +1292,11 @@ def cmd_vault(a):
 
     try:
         if a.op == "copy":
+            import protrecord
+            try:
+                protrecord.write(LIB)                # the vault carries which discs are protected, and how
+            except OSError as e:
+                applog(f"protection report not written: {e}", "WARN")
             stage("vault", "Looking at what is new or changed since the last copy")
             r = vault.copy(LIB, a.to, progress=say)
             bad = r["errors"]

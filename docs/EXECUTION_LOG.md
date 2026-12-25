@@ -211,3 +211,10 @@ says so.
 ## T-2026-12-25-08 Settings > Updates layout (owner screenshot, 04:16 UTC: "put all the buttons with the buttons and the text with the text") — 0.27.0
 - Status rows (Activation, Updates) in one bordered box; one button row below (Check for updates, Install update, Check activation, Sign this PC out at the right; wraps on a phone). "Check now" renamed "Check activation" so it says what it checks.
 - Chromium (/tmp/rb/upd.js) at 1265 and 390: buttons on one row (phone: two), Check activation posts op check, Sign out still asks first, no sideways scroll. The mock's drive-card page error is mock-only (same before the change).
+
+## T-2026-12-25-09 Protection recorded per disc (roadmap from the owner's 03:31 UTC ask: protected discs into the vault near exact) — 0.27.1
+- src/protrecord.py reads each disc's own read_result.json / standard_read.json (protection name, protection_scan, marker files, physical-check flag); nothing new is read from the disc and nothing about the protection is changed.
+- Shown in the disc details (station_ui.disc_info "protection"); PROTECTION_REPORT.md written atomically into the library before every vault copy, so the vault carries it.
+- Tests: test_protection_record (4, written first) and test_vault_app now checks the report is in the vault.
+- Chromium (/tmp/rb/prot.js, mock /api/disc) at 1440 and 390: SafeDisc disc shows a green "Kept as on the disc" line with the marker files; SecuROM disc shows an amber line asking to keep the original disc; no sideways scroll, no page errors.
+

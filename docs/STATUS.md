@@ -5,7 +5,7 @@ type can do and how it was proven) is in [ROADMAP.md](../ROADMAP.md); what chang
 [CHANGELOG.md](../CHANGELOG.md); how each piece of work was decided and checked is in
 [EXECUTION_LOG.md](EXECUTION_LOG.md).
 
-_Last updated: 2026-12-25 03:5x UTC, version 0.27.0 (vault). Staff portal live at software.geneticrx.online; DigiDesktop on 0.26.2 and activated._
+_Last updated: 2026-12-25 04:5x UTC, version 0.27.1 (protection shown per disc; 0.27.0 vault merged). Staff portal live at software.geneticrx.online; DigiDesktop on 0.26.2 and activated._
 
 ## Where it runs
 

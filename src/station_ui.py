@@ -23,7 +23,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.27.0"
+APP_VERSION = "0.27.1"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -1169,6 +1169,8 @@ def disc_info(pkg, disc):
         out["refinable"] = bool(str(r.get("engine", "")).startswith("deep") and r.get("bad_sectors")
                                 and (r.get("tracks") or [{}])[0].get("bad_count"))
         out["redump"] = {"game": r.get("redump_game"), "tracks": r.get("redump_tracks"), "exact": r.get("redump_exact")}
+        import protrecord
+        out["protection"] = protrecord.summary(r)
         import cdarchive
         out["rescan"] = cdarchive.rescan_reasons(r)
         out["seconds"] = r.get("seconds")
