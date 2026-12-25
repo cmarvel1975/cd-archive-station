@@ -196,8 +196,8 @@ class UDFVolume:
                 break
             if _u16(data, pos) != 257:
                 raise UDFError("invalid File Identifier Descriptor in directory")
-            _tag(data[pos:pos + 16])
-            chars, name_len = data[pos + 18], data[pos + 19]
+            _tag(data[pos:])
+            name_len, chars = data[pos + 18], data[pos + 19]
             icb_len = _u32(data, pos + 20) & 0x3fffffff
             icb_loc = _u32(data, pos + 24)
             part_ref = _u16(data, pos + 28)
@@ -243,6 +243,9 @@ class UDFVolume:
             raise UDFError("empty UDF partition")
         if _u32(lvd, 212) != BLOCK_SIZE:
             raise UDFError("unsupported UDF logical block size")
+        map_length, map_count = _u32(lvd, 264), _u32(lvd, 268)
+        if map_count != 1 or map_length != 6 or lvd[440:446] != bytes((1, 6, 1, 0, self.partition_number & 0xff, self.partition_number >> 8)):
+            raise UDFError("unsupported UDF partition map")
         fsd_len, fsd_rel = _u32(lvd, 248), _u32(lvd, 252)
         if fsd_len < BLOCK_SIZE or fsd_len > 16 * BLOCK_SIZE:
             raise UDFError("invalid File Set Descriptor extent")
