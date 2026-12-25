@@ -164,3 +164,35 @@ says so.
 - Cause: pages sent Referrer-Policy no-referrer, so Chrome sent "Origin: null" on form POSTs and the same-origin check refused them (nginx log: POST /invite/... 403).
 - Fix: Referrer-Policy same-origin (the Origin check still refuses null and other sites). Test test_browsers_send_their_origin_on_our_forms failed before, passes after; portal + activation tests 26 passed.
 - Deployed to the portal server 22:5x UTC (server.py sha256 b7e02a6d..., previous copy server.py.prev2). Verified through Cloudflare from the Fedora PC: invite accepted (303), sign-in (303), portal page shows My activation keys. Throwaway check account switched off, audit kept.
+
+## T-2026-12-24-12 Downloads page + all helpers from our portal (owner, 22:53-22:54 UTC) — 0.26.1
+- Owner asked: a portal download page for setup files (installers, patches, etc.) and "make sure all updates are hosted on our portal so there is no issues with updating versions or dependencies".
+- Decision: app updates already come only from the portal (0.26.0). Every helper the app or installer downloads is now mirrored on the portal and pinned (portal/mirror.json, 13 programs); the app asks the portal first and the outside site only as fallback, so a pinned version can't drift. Live data services (MusicBrainz, AccurateRip, redump.org DAT, PCGamingWiki, archive.org, cover art) can't be mirrored. Only Python and redumper are public (needed before activation); the rest need an activated PC or a staff session (internal use).
+- Portal: /downloads, /api/v1/mirror, `server.py mirror --list`, publish_portal.py --product. Tests: test_portal_downloads (5, failed first), portal suite 20 passed. Chromium 1440/390: no sideways scroll, axe 0, no console errors. Deployed at 0552f57 (hashes match), mirror sync running on the portal server.
+- App: tools._get portal-first (tools.MIRROR, set in station_ui and cdarchive main); both Windows installers Get-FromPortal for Python + redumper (signature/digest checks kept). Tests: test_helpers_from_portal (7, failed first); 79 helper/installer tests pass; both installer scripts parse with 0 errors on DigiDesktop; DigiDesktop fetched the portal's redumper release JSON through Cloudflare.
+- Also 0.25.3 published to the portal from gameserver-1 (proves the release step's upload path through Cloudflare).
+
+## T-2026-12-25-01 Shared Audio Library was invisible to friends (owner, 00:19 UTC) — in 0.26.1
+- Cause: share_catalogue only offered discs, movies and books; the receiving side (network.COPY_NAMES, valid_package, network_file) had no place for Audio Library items either.
+- Fix: albums (audio/<Artist>/<Album>) and collections (audio/<Collection>) offered as copy "audio"; friend side accepts audio names (each part = audiolib.clean), files them into its Audio Library (record required, never overwrites), have_local knows them; audio downloads may be up to 512 GB (RAP US ~76 GB; discs stay 10 GB). Friends search shows Album / Collection / Music.
+- Tests: test_share_audio_library (6, failed first); share/network suites 56 passed. Chromium Friends search 1440/390: rows read "Album | Music", "Collection | Music", no sideways scroll, no page errors.
+- Also staff portal: IP-only one-time sign-up (open-signup); Shbour signed up from it and was made admin at the owner's request (audit kept).
+
+## T-2026-12-25-02 Friends saw about one title each (owner, 00:27 UTC) — in 0.26.1
+- Cause (DigiDesktop /api/share, 0.25.5): 1 package offered, 18 hidden; share_catalogue offered only VERIFIED/REPAIRED/PROTECTED/FILES_VERIFIED discs, so IMPORTED and COMPLETED_WITH_ERRORS discs never showed, and audio was not offered at all.
+- Decision: offer every read disc of a closed game with its real status (badge: Added, Has errors). Why: the owner asked to see everything they are authorized for; the status keeps it honest and "Verified only" still filters. FAILED discs and open games stay out.
+- Tests: WholeLibrary in test_share_audio_library (failed first).
+
+## T-2026-12-25-03 Folder browser for Friends' Libraries (owner, 00:28 UTC: "the search sucks ... file browser with each category as the root ... or a drop list that filters")
+- Both done: category roots + friend's folders from the package path (books/<Folder>/..., audio/<Artist>/<Album>), breadcrumb, type drop-down, search inside the folder. Phone layout: Copy/Size/Status columns fold away.
+- Chromium (/tmp/rb/browse.js, mock /api) 1440 + 390: root shows 4 category folders, Books > BattleTech > 2 books, Music > 2Pac + RAP US, search + Clear; no sideways scroll; no page errors.
+
+## T-2026-12-25-04 Invite codes: never expire, edit, new code, revoke (owner, 00:29 UTC)
+- share.Share.edit_invite / new_code; expires None = never (share.expired()); days 0..365; revoked invites can't be edited back. UI: edit opens in the invite row; new code and revoke need a second press.
+- Tests: test_share_invite_edit (7, failed first). Chromium: editor, save, new code shown once, revoke; calls checked.
+
+## T-2026-12-25-05 Problem reports to the portal, GitHub reporting removed (owner, 00:31 and 00:37 UTC)
+- Portal: reports table, POST /api/v1/report (activation Bearer, 512 KB, 30/min per PC, repeats count up while open), Admin > Problem reports (+ Mark as fixed), `server.py reports [--open] [--since] [--limit]` prints JSON for AI diagnosis.
+- App: bugreport.send posts to the portal (no GitHub code left in bugreport.py); failed tasks worth a look and crashes go on their own when activated and Settings "Send problem reports to the staff portal" is on (default); app log tail included; GitHub token box, /api/token and the GitHub crash switch removed.
+- Tests: test_portal_reports (6) and test_bug_reports rewritten (failed first).
+

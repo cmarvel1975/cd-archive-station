@@ -1,14 +1,11 @@
-"""Problem reports: turn a crash or a failed task into a GitHub issue.
+"""Problem reports: a crash or a failed task, with the end of its log and of the app log, sent to the
+GeneticRX staff portal with this PC's activation token (owner, 12-25: "logs coming to the portal for AI to
+pick up and diagnose issues ... so they are not public ... get rid of the GitHub integration").
 
-The issue tracker is public, so a report never carries anything personal: Windows/Linux user names, home
-folders, the PC's name, IP and e-mail addresses, and anything that looks like a key or token are replaced
-before the text leaves the PC. Each problem gets a fingerprint (what failed and where, without numbers or
-names), so the same crash on another day or another PC adds a comment to its issue instead of opening a new one.
-
-Two ways to send:
-- automatic, when Settings holds a GitHub token allowed to write issues: the app files it (or comments on
-  the open issue with the same fingerprint), at most once a day per problem;
-- by hand: a prefilled "new issue" page opens in the browser and you press Submit on GitHub.
+Only the portal's admins read them, but a report still carries nothing personal: Windows/Linux user names,
+home folders, the PC's name, IP and e-mail addresses, and anything that looks like a key or token are
+replaced before the text leaves the PC. Each problem gets a fingerprint (what failed and where, without
+numbers or names): the same problem again counts up on the portal instead of making a new report.
 """
 import getpass
 import hashlib
@@ -24,8 +21,7 @@ import urllib.request
 
 LABEL = "auto-report"
 FP_TAG = "cdas-fp:"
-URL_MAX = 7500               # a prefilled issue link (encoded) must stay under GitHub's URL limit (~8 KB)
-BODY_MAX = 60000
+BODY_MAX = 200000
 
 
 def _names():
@@ -106,8 +102,9 @@ def has_crash(log_lines):
     return any("Traceback (most recent call last)" in l for l in log_lines)
 
 
-def build(action, version, log_lines, note="", meta=None):
-    """A report dict {title, body, fingerprint, labels}; everything in it is scrubbed."""
+def build(action, version, log_lines, note="", meta=None, app_log=None):
+    """A report dict {title, body, fingerprint, kind, action, version}; everything in it is scrubbed.
+    app_log: the last lines of the app's own log, added below the task's log."""
     text = "\n".join(str(l) for l in log_lines)[-BODY_MAX:]
     fp = fingerprint(action, text)
     last = next((l for l in reversed(text.splitlines()) if l.strip()), "")
@@ -118,76 +115,51 @@ def build(action, version, log_lines, note="", meta=None):
             f"- Python: {platform.python_version()}", f"- Task: `{action}`"]
     if meta.get("title"):
         info.append(f"- Game: {meta['title']}" + (f", disc {meta['disc']}" if meta.get("disc") else ""))
-    body = ("Sent by CD Archive Station. Personal details (user and PC names, home folders, addresses, keys) "
-            "were removed before sending.\n\n" + "\n".join(info) + "\n\n"
+    body = ("Sent by CD Archive Station to the staff portal. Personal details (user and PC names, home folders, "
+            "addresses, keys) were removed before sending.\n\n" + "\n".join(info) + "\n\n"
             + (f"**What happened:** {note}\n\n" if note else "")
-            + "<details open><summary>Last lines of the task's log</summary>\n\n```\n" + text[-20000:] + "\n```\n</details>\n\n"
-            + f"<!-- {FP_TAG}{fp} -->\n`{FP_TAG}{fp}`")
-    return {"title": title, "body": scrub(body), "fingerprint": fp, "labels": [LABEL]}
+            + "Last lines of the task's log:\n\n```\n" + text[-60000:] + "\n```\n\n"
+            + ("Last lines of the app log:\n\n```\n" + "\n".join(str(l) for l in app_log)[-60000:] + "\n```\n\n" if app_log else "")
+            + f"`{FP_TAG}{fp}`")
+    return {"title": scrub(title), "body": scrub(body), "fingerprint": fp, "labels": [LABEL],
+            "kind": "crash" if has_crash(log_lines) else "task", "action": action, "version": version}
 
 
-def issue_url(repo, rep):
-    """A prefilled new-issue page (no token needed: the person presses Submit on GitHub). The log is cut from
-    the top until the encoded link fits."""
-    head, _, tail = rep["body"].partition("```\n")
-    log, _, rest = tail.partition("\n```")
-    keep = len(log)
-    while True:
-        body = rep["body"] if keep >= len(log) else head + "```\n…\n" + log[len(log) - keep:] + "\n```" + rest
-        q = urllib.parse.urlencode({"title": rep["title"], "body": body, "labels": ",".join(rep["labels"])})
-        url = f"https://github.com/{repo}/issues/new?{q}"
-        if len(url) <= URL_MAX or keep <= 0:
-            return url
-        keep = max(0, min(keep - 200, int(keep * 0.8)))
-
-
-def _api(method, url, token, data=None, timeout=20):
-    req = urllib.request.Request(url, method=method, data=json.dumps(data).encode() if data is not None else None,
-                                 headers={"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
-                                          "Authorization": f"Bearer {token}", "User-Agent": "CDArchiveStation",
-                                          "Content-Type": "application/json"})
+def _post(url, token, data, timeout=20):
+    import json as _json
+    req = urllib.request.Request(url, method="POST", data=_json.dumps(data).encode(),
+                                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                                          "User-Agent": "CDArchiveStation"})     # Cloudflare refuses Python-urllib
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read() or b"null")
+        return _json.loads(r.read() or b"null") or {}
 
 
-_SEND = threading.Lock()     # one report at a time: GitHub's search lags, two at once would open two issues
+_SEND = threading.Lock()     # one report at a time
 
 
-def send(repo, rep, token, state_dir, api="https://api.github.com", now=None, opener=_api):
-    """File the report, or comment on the open issue with its fingerprint. At most once a day per fingerprint
-    from this PC. Returns {"url", "new": bool} or {"skipped": reason}."""
+def send(portal, rep, token, state_dir, now=None, opener=_post):
+    """Send the report to the staff portal (POST /api/v1/report with this PC's activation token; only the
+    portal's admins can read it). At most once a day per fingerprint from this PC; the portal counts repeats.
+    Returns {"id", "new": bool} or {"skipped": reason}."""
     with _SEND:
-        return _send(repo, rep, token, state_dir, api, now, opener)
-
-
-def _send(repo, rep, token, state_dir, api, now, opener):
-    now = now or time.time()
-    seen_path = os.path.join(state_dir, "reports_sent.json")
-    try:
-        seen = json.load(open(seen_path, encoding="utf-8"))
-    except (OSError, ValueError):
-        seen = {}
-    fp = rep["fingerprint"]
-    if fp in seen and now - seen[fp].get("at", 0) < 86400:
-        return {"skipped": "already reported today", "url": seen[fp].get("url")}
-    q = urllib.parse.quote(f'repo:{repo} is:issue is:open "{FP_TAG}{fp}"')
-    found = opener("GET", f"{api}/search/issues?q={q}", token) or {}
-    items = found.get("items") or []
-    if items:
-        num, url = items[0]["number"], items[0]["html_url"]
-        tail = rep["body"].split("\n\n", 2)[1] if rep["body"].count("\n\n") >= 2 else ""
-        opener("POST", f"{api}/repos/{repo}/issues/{num}/comments", token,
-               {"body": "Happened again.\n\n" + tail + "\n\n" + rep["body"][-3000:]})
-        out = {"url": url, "new": False}
-    else:
-        made = opener("POST", f"{api}/repos/{repo}/issues", token,
-                      {"title": rep["title"], "body": rep["body"], "labels": rep["labels"]})
-        out = {"url": made["html_url"], "new": True}
-    seen[fp] = {"at": now, "url": out["url"]}
-    try:
-        os.makedirs(state_dir, exist_ok=True)
-        with open(seen_path, "w", encoding="utf-8") as f:
-            json.dump(seen, f, indent=1)
-    except OSError:
-        pass
-    return out
+        now = now or time.time()
+        seen_path = os.path.join(state_dir, "reports_sent.json")
+        try:
+            seen = json.load(open(seen_path, encoding="utf-8"))
+        except (OSError, ValueError):
+            seen = {}
+        fp = rep["fingerprint"]
+        if fp in seen and now - seen[fp].get("at", 0) < 86400 and seen[fp].get("portal"):
+            return {"skipped": "already reported today", "id": seen[fp].get("id")}
+        out = opener(portal.rstrip("/") + "/api/v1/report", token,
+                     {k: rep.get(k) for k in ("title", "body", "fingerprint", "kind", "action", "version")})
+        if not out.get("ok"):
+            raise RuntimeError(out.get("message") or "the staff portal refused the report")
+        seen[fp] = {"at": now, "id": out.get("id"), "portal": True}
+        try:
+            os.makedirs(state_dir, exist_ok=True)
+            with open(seen_path, "w", encoding="utf-8") as f:
+                json.dump(seen, f, indent=1)
+        except OSError:
+            pass
+        return {"id": out.get("id"), "new": bool(out.get("new"))}

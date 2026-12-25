@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.26.1] - 2026-12-25
+
+### Changed
+- **No more GitHub in the app.** The GitHub token box and the "send crash reports as GitHub issues" switch are gone from Settings.
+- **Every helper program now comes from our own staff portal first.** Python, redumper, 7-Zip, FFmpeg, DOSBox Staging, cloudflared, chdman, ProtectionScan, par2, WinCDEmu, DirectX, cnc-ddraw and DXVK are kept on software.geneticrx.online, each pinned to one tested version. A new release somewhere else can no longer change what a PC installs. The outside site is used only if the portal has no copy or can't be reached, and every file is still checked exactly as before (SHA-256, GitHub's digest or the publisher's signature). The Windows installer gets Python and redumper the same way.
+
+### Added
+- **Friends see your whole library.** Every disc you have read is offered once its game is closed, also discs that are "Added" (not in redump.org) or "Saved with errors"; your friend sees that status next to it and can tick Verified only. Before, those were hidden, so a friend saw only one or two titles.
+- **Friends' Libraries works like a file browser.** The roots are Games & discs, Movies & videos, Books & documents, Music and Other files, then your friend's own folders (book folders, an artist's albums). A drop-down picks the type; typing words searches inside the folder you are in. The results also fit a phone screen now.
+- **Invite codes that never expire**, now the default (1 day to 1 year can still be picked). After making an invite you can change the friend's name, what they can see, how long the code works and whether they are trusted, give them a new code (the old one stops working) and revoke their access.
+- **Problem reports go to the staff portal**, not GitHub. When a task fails or the app crashes, the end of its log and of the app log are sent with this PC's activation, at most once a day per problem; only portal admins can read them (Admin > Problem reports). Personal details are still removed first. Settings > The app has a switch to turn it off. The Report this problem button sends there too.
+- **Friends can see and download your Audio Library.** Every album (Artist / Album) and every whole collection, like RAP US, is now in your shared library. A friend downloads it as one item, and it lands in their Audio Library under the same names. Both PCs need this version. A collection can be up to 512 GB (one disc stays capped at 10 GB).
+- **Downloads page in the staff portal:** every kept version of our software (Windows installer, Linux packages, patches) with sizes, checksums and what changed, plus the helper programs with their licences and source code links.
 ## [0.26.0] - 2026-12-24
 
 ### Added

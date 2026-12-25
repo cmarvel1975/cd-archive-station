@@ -65,6 +65,20 @@ $LogPath = Join-Path $InstallDir 'install.log'
 function Step($m) { Write-Host "==> $m"; "==> $m" | Out-File $LogPath -Append -Encoding utf8 }
 function Note($m) { Write-Host "    $m"; "    $m" | Out-File $LogPath -Append -Encoding utf8 }
 function Fail($m) { Write-Host "FAILED: $m" -ForegroundColor Red; "FAILED: $m" | Out-File $LogPath -Append -Encoding utf8; exit 1 }
+# Our staff portal keeps a pinned copy of every helper program (Python, redumper, ...): ask it first, and use the
+# outside site only when the portal has no copy or can't be reached. Each file is still checked as before.
+$Portal = 'https://software.geneticrx.online'
+function Get-FromPortal([string]$Url, [string]$OutFile) {
+    try {
+        Invoke-WebRequest ("$Portal/api/v1/mirror?url=" + [uri]::EscapeDataString($Url)) -OutFile $OutFile -UseBasicParsing -UserAgent 'CDArchiveStation-installer' -TimeoutSec 300
+        Note "from the staff portal's copy: $Url"
+        return $true
+    } catch {
+        Remove-Item $OutFile -Force -EA 0
+        Note "no copy on the staff portal ($($_.Exception.Message)); using $Url"
+        return $false
+    }
+}
 $results = [ordered]@{}
 
 # 1. Python ---------------------------------------------------------------------------------
@@ -86,9 +100,10 @@ if (-not $py) {
     }
     if (-not $py) {
         # No winget (older Windows 10) or it failed: the official python.org installer, per user, no admin.
-        Note 'winget not available or failed; downloading Python 3.12.10 from python.org'
+        Note 'winget not available or failed; downloading Python 3.12.10 (staff portal copy, else python.org)'
         $pyExe = Join-Path $env:TEMP 'python-3.12.10-amd64.exe'
-        Invoke-WebRequest 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile $pyExe -UseBasicParsing
+        $pyUrl = 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe'
+        if (-not (Get-FromPortal $pyUrl $pyExe)) { Invoke-WebRequest $pyUrl -OutFile $pyExe -UseBasicParsing }
         $sig = Get-AuthenticodeSignature $pyExe
         if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Python Software Foundation') {
             Fail "the Python download is not signed by the Python Software Foundation ($($sig.Status)); not running it"
@@ -128,16 +143,19 @@ Copy-Item (Join-Path $appRoot '*') $InstallDir -Recurse -Force
 Note ($newFiles -join ', ')
 
 # 3. redumper --------------------------------------------------------------------------------
-Step "redumper $RedumperTag (official GitHub release)"
+Step "redumper $RedumperTag (official release: staff portal copy, else GitHub)"
 $rdDir = Join-Path $InstallDir 'redumper'
 $redumper = Get-ChildItem $rdDir -Recurse -Filter redumper.exe -EA 0 | Where-Object { $_.FullName -match [regex]::Escape($RedumperTag) } | Select-Object -First 1
 if ($redumper) { Note "already installed: $($redumper.FullName)" }
 else {
-    $rel = Invoke-RestMethod "https://api.github.com/repos/superg/redumper/releases/tags/$RedumperTag" -Headers @{ 'User-Agent' = 'cd-archive-station-installer' }
+    $relUrl = "https://api.github.com/repos/superg/redumper/releases/tags/$RedumperTag"
+    $relFile = Join-Path $env:TEMP "redumper-$RedumperTag.json"
+    if (Get-FromPortal $relUrl $relFile) { $rel = Get-Content $relFile -Raw | ConvertFrom-Json; Remove-Item $relFile -Force -EA 0 }
+    else { $rel = Invoke-RestMethod $relUrl -Headers @{ 'User-Agent' = 'cd-archive-station-installer' } }
     $asset = $rel.assets | Where-Object { $_.name -match 'windows-x64\.zip$' } | Select-Object -First 1
     if (-not $asset) { Fail "no Windows x64 download in redumper release $RedumperTag" }
     $zp = Join-Path $tmp $asset.name
-    Invoke-WebRequest $asset.browser_download_url -OutFile $zp -UseBasicParsing
+    if (-not (Get-FromPortal $asset.browser_download_url $zp)) { Invoke-WebRequest $asset.browser_download_url -OutFile $zp -UseBasicParsing }
     $got = (Get-FileHash $zp -Algorithm SHA256).Hash.ToLower()
     if ($asset.digest) {
         $want = ($asset.digest -replace '^sha256:', '').ToLower()

@@ -12,6 +12,8 @@ activation key, and is the only place an activated CD Archive Station gets its u
     /api/v1/updates/repos/<owner>/<repo>/releases/latest|assets/<id>
                               the GitHub-shaped update feed, only for activated PCs (Bearer token)
     /api/v1/publish           the release runner uploads a new version (Bearer upload token)
+    /downloads                every kept version of our software + the helper programs, for signed-in staff
+    /api/v1/mirror?url=…      our pinned copy of a helper program the app downloads (Python, redumper, 7-Zip, …)
 
 Python standard library only. Keys, tokens, sessions and invite codes are stored as SHA-256 hashes; passwords
 as scrypt. Run: python3 portal/server.py serve --data /var/lib/software-portal --port 8813 --listen 10.36.12.2
@@ -29,6 +31,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -60,6 +63,16 @@ create table if not exists activations(id integer primary key, key_id integer no
 create table if not exists releases(product text not null, version text not null, published integer not null,
   notes text not null default '', files text not null default '[]', live integer not null default 0,
   primary key(product, version));
+create table if not exists mirror(url text primary key, sha256 text not null, size integer not null,
+  kind text not null, item text not null, version text not null, license text not null,
+  source text not null default '', public integer not null default 0, added integer not null);
+create table if not exists ip_signups(id integer primary key, ip text not null, created integer not null,
+  expires integer not null, used integer, by_user integer);
+create table if not exists reports(id integer primary key, at integer not null, last_at integer not null,
+  count integer not null default 1, activation_id integer not null, user_id integer not null, machine_name text not null,
+  version text not null, action text not null, kind text not null, fingerprint text not null, title text not null,
+  body text not null, resolved integer, resolved_by integer);
+create index if not exists reports_open on reports(activation_id, fingerprint, resolved);
 create table if not exists audit(id integer primary key, at integer not null, user_id integer, what text not null);
 """
 
@@ -110,6 +123,63 @@ def asset_id(version, name):
     return zlib.crc32(f"{version}/{name}".encode()) & 0x7FFFFFFF
 
 
+def fetch_upstream(url, timeout=900):
+    req = urllib.request.Request(url, headers={"User-Agent": "GeneticRX-Software-mirror",
+                                               "Accept": "application/vnd.github+json" if "api.github.com" in url else "*/*"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def _mirror_one(S, url, want, meta, fetch, log):
+    want = str(want or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", want):
+        raise ValueError(f"{url}: no SHA-256 to check it against")
+    have = S.mirror_get(url)
+    if have and have["sha256"] == want:
+        S.run("update mirror set item=?, version=?, license=?, source=?, public=? where url=?", meta["item"],
+              meta["version"], meta["license"], meta["source"], meta["public"], url)
+        return
+    data = fetch(url)
+    got = hashlib.sha256(data).hexdigest()
+    if got != want:
+        raise ValueError(f"{url}: SHA-256 {got[:16]}… does not match the expected {want[:16]}…; not kept")
+    S.mirror_put(url, data, "file", meta)
+    log(f"mirrored {url} ({len(data)} bytes)")
+
+
+def mirror_sync(S, entries, fetch=fetch_upstream, log=print):
+    """Copy each listed helper program onto the portal, pinned to the listed version and checked against its
+    SHA-256 (the list's own, or GitHub's published digest). A GitHub entry also stores that release's JSON, cut
+    down to the listed files, so the app's own "which file?" question is answered by the same pinned copy."""
+    for e in entries:
+        meta = {"item": e["item"], "version": e["version"], "license": e["license"], "source": e.get("source", ""),
+                "public": 1 if e.get("public") else 0}
+        if "url" in e:
+            _mirror_one(S, e["url"], e["sha256"], meta, fetch, log)
+            continue
+        repo, tag = e["github"], e["tag"]
+        api = f"https://api.github.com/repos/{repo}/releases/tags/{tag}"
+        rel = json.loads(fetch(api))
+        pats = [re.compile(p) for p in e["assets"]]
+        keep = [a for a in rel.get("assets", []) if any(p.search(a.get("name", "")) for p in pats)]
+        if not keep:
+            raise ValueError(f"{e['item']}: none of the listed files is in {repo} {tag}")
+        for a in keep:
+            u = str(a.get("browser_download_url") or "")
+            if not u.startswith(f"https://github.com/{repo}/releases/download/"):
+                raise ValueError(f"{a.get('name')}: unexpected download address {u}")
+            d = str(a.get("digest") or "")
+            if not d.startswith("sha256:"):
+                raise ValueError(f"{a.get('name')}: GitHub published no SHA-256 for it; not mirrored")
+            _mirror_one(S, u, d[7:], meta, fetch, log)
+        slim = {k: rel.get(k) for k in ("tag_name", "name", "published_at", "body", "html_url")}
+        slim["assets"] = [{k: a.get(k) for k in ("id", "name", "size", "digest", "browser_download_url", "content_type")}
+                          for a in keep]
+        doc = json.dumps(slim).encode()
+        for u in [api] + ([f"https://api.github.com/repos/{repo}/releases/latest"] if e.get("latest") else []):
+            S.mirror_put(u, doc, "json", meta)
+
+
 class Store:
     def __init__(self, data):
         self.data = data
@@ -152,6 +222,40 @@ class Store:
                  h(code), email, int(bool(admin)), now(), now() + INVITE_HOURS * 3600, by_user)
         self.log(by_user, f"invited {email}{' as admin' if admin else ''}")
         return code
+
+    # ---- a sign-up form an admin opens for one person's IP address, for one staff account
+    def open_signup(self, ip, minutes=30, by_user=None):
+        if not re.fullmatch(r"[0-9a-fA-F.:]{3,45}", ip or ""):
+            raise ValueError("That isn't an IP address.")
+        self.run("insert into ip_signups(ip, created, expires, by_user) values(?,?,?,?)", ip, now(),
+                 now() + int(minutes) * 60, by_user)
+        self.log(by_user, f"opened the sign-up form for {ip} for {int(minutes)} minutes")
+
+    def signup_for(self, ip):
+        return self.one("select * from ip_signups where ip=? and used is null and expires>? order by id desc", ip or "", now())
+
+    def close_signup(self, ip, by_user=None):
+        self.run("update ip_signups set used=? where ip=? and used is null", now(), ip)
+        self.log(by_user, f"closed the sign-up form for {ip}")
+
+    def signup(self, ip, name, email, pw):
+        row = self.signup_for(ip)
+        if not row:
+            raise LookupError("closed")
+        email = str(email or "").strip().lower()
+        if not re.fullmatch(r"[^@\s]{1,64}@[^@\s]{1,190}\.[A-Za-z]{2,24}", email):
+            raise ValueError("That isn't an email address.")
+        if self.one("select 1 from users where email=?", email):
+            raise ValueError("Someone already has an account with that email.")
+        name = str(name or "").strip()
+        if not 1 <= len(name) <= 80:
+            raise ValueError("Type your name.")
+        if len(pw) < 12:
+            raise ValueError("Use a password of at least 12 characters.")
+        uid = self.run("insert into users(email, name, pw, admin, created) values(?,?,?,0,?)", email, name, hash_pw(pw), now())
+        self.run("update ip_signups set used=? where id=?", now(), row["id"])
+        self.log(uid, f"made an account for {email} on the sign-up form opened for {ip}")
+        return uid
 
     def open_invite(self, code):
         return self.one("select * from invites where code=? and used is null and expires>?", h(code or ""), now())
@@ -243,9 +347,35 @@ class Store:
         self.run("update activations set revoked=? where id=? and revoked is null", now(), act_id)
         self.log(user["id"], f"removed PC activation {act_id}")
 
+    # ---- problem reports from activated PCs (the app scrubs names, folders and keys out first)
+    def add_report(self, a, d):
+        title = re.sub(r"[\x00-\x1f]", " ", str(d.get("title") or "")).strip()[:200]
+        body = str(d.get("body") or "")
+        if not title or len(body.encode()) > REPORT_MAX:
+            raise ValueError("A report needs a title, and at most 512 KB of text.")
+        fp = re.sub(r"[^0-9a-f]", "", str(d.get("fingerprint") or "").lower())[:40] or h(title)[:12]
+        kind = d.get("kind") if d.get("kind") in ("crash", "task", "manual", "log") else "task"
+        action = re.sub(r"[^\w\-]", "", str(d.get("action") or ""))[:40]
+        version = re.sub(r"[^\w.\-]", "", str(d.get("version") or a["app_version"] or ""))[:20]
+        old = self.one("select id from reports where activation_id=? and fingerprint=? and resolved is null",
+                       a["id"], fp)
+        if old:
+            self.run("update reports set count=count+1, last_at=?, body=?, title=?, version=? where id=?",
+                     now(), body, title, version, old["id"])
+            return old["id"], False
+        rid = self.run("insert into reports(at, last_at, activation_id, user_id, machine_name, version, action, kind, "
+                       "fingerprint, title, body) values(?,?,?,?,?,?,?,?,?,?,?)", now(), now(), a["id"], a["uid"],
+                       a["machine_name"], version, action, kind, fp, title, body)
+        return rid, True
+
+    def reports(self, open_only=False, since=0, limit=200):
+        return self.q("select r.*, u.name person from reports r join users u on u.id=r.user_id where r.last_at>=? "
+                      + ("and r.resolved is null " if open_only else "") + "order by r.last_at desc limit ?",
+                      int(since), int(limit))
+
     # ---- releases
     def rel_dir(self, product, version):
-        if not re.fullmatch(r"[a-z0-9\-]{1,40}", product) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        if product not in PRODUCT_SLUGS or not re.fullmatch(r"\d+\.\d+\.\d+", version):
             raise ValueError("bad product or version")
         return os.path.join(self.data, "releases", product, version)
 
@@ -292,6 +422,34 @@ class Store:
                 os.remove(os.path.join(od, n))
             self.run("delete from releases where product=? and version=?", product, r["version"])
         return files
+
+    def releases(self, product):
+        rows = self.q("select * from releases where product=? and live=1", product)
+        return sorted(rows, key=lambda r: tuple(int(x) for x in r["version"].split(".")), reverse=True)
+
+    # ---- mirror of the helper programs the app downloads
+    def mirror_path(self, row):
+        return os.path.join(self.data, "mirror", row["sha256"])
+
+    def mirror_get(self, url):
+        r = self.one("select * from mirror where url=?", str(url or ""))
+        return r if r and os.path.isfile(self.mirror_path(r)) else None
+
+    def mirror_put(self, url, data, kind, meta):
+        sha = hashlib.sha256(data).hexdigest()
+        d = os.path.join(self.data, "mirror")
+        os.makedirs(d, exist_ok=True)
+        tmp = os.path.join(d, "." + sha + ".part")
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, os.path.join(d, sha))
+        self.run("insert or replace into mirror(url, sha256, size, kind, item, version, license, source, public, added) "
+                 "values(?,?,?,?,?,?,?,?,?,?)", url, sha, len(data), kind, meta["item"], meta["version"],
+                 meta["license"], meta["source"], meta["public"], now())
+        return sha
+
+    def mirror_files(self):
+        return self.q("select * from mirror where kind='file' order by item collate nocase, url")
 
     def latest(self, product=PRODUCT):
         rows = self.q("select * from releases where product=? and live=1", product)
@@ -354,10 +512,13 @@ PRODUCTS = [
 ]
 
 
+PRODUCT_SLUGS = [p["slug"] for p in PRODUCTS]
+
+
 def page(title, body, user=None, brand="cdas"):
     # every table scrolls inside its own box on a small screen, reachable by keyboard
     body = body.replace("<table>", '<div class="tw" tabindex="0"><table>').replace("</table>", "</table></div>")
-    nav = ('<a href="/portal">My portal</a>' + ('<a href="/admin">Admin</a>' if user and user["admin"] else "") +
+    nav = ('<a href="/portal">My portal</a><a href="/downloads">Downloads</a>' + ('<a href="/admin">Admin</a>' if user and user["admin"] else "") +
            '<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="%s">'
            '<button class="linkbtn">Sign out</button></form>' % esc(user["csrf"])) if user else '<a href="/login">Staff sign in</a>'
     return f"""<!DOCTYPE html><html lang="en" data-brand="{esc(brand)}"><head><meta charset="utf-8">
@@ -426,13 +587,77 @@ def portal_page(S, user, new_key_text=None, error=None):
     body = f"""<section class="hero"><h1>Hello, {esc(user['name'])}</h1><p class="lead">Download CD Archive Station,
 then start it and paste your activation key. Updates come from here by themselves once a PC is activated.</p></section>
 {err}{shown}<section class="card"><h2>Download CD Archive Station</h2>{dl}
-<p class="muted">Windows: the .msi file. Fedora: the .rpm. Ubuntu or Debian: the .deb.</p></section>
+<p class="muted">Windows: the .msi file. Fedora: the .rpm. Ubuntu or Debian: the .deb.</p>
+<p><a href="/downloads">All kept versions, other software and helper programs</a></p></section>
 <section class="card"><h2>My activation keys</h2><table><thead><tr><th>Key</th><th>Made</th><th>State</th></tr></thead>
 <tbody>{krows}</tbody></table><form method="post" action="/portal/new-key"><input type="hidden" name="csrf" value="{esc(user['csrf'])}">
 <button class="btn primary">Make a new key</button></form><p class="muted">One key works on up to {MAX_MACHINES} PCs.</p></section>
 <section class="card"><h2>My PCs</h2><table><thead><tr><th>PC</th><th>Version</th><th>Last check</th><th><span class="vh">Remove</span></th></tr></thead>
 <tbody>{arows}</tbody></table><p class="muted">Remove a PC you no longer use to free its place. It stops at its next check.</p></section>"""
     return page("My portal", body, user)
+
+
+def fmt_size(n):
+    return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{max(1, round(n / 1e3))} KB"
+
+
+def file_kind(name):
+    n = name.lower()
+    if n.endswith(".msi"):
+        return "Windows installer (.msi)"
+    if n.endswith(".ps1") and n.startswith("install-"):
+        return "Windows installer without MSI (PowerShell)"
+    if n.endswith(".exe") and ("setup" in n or "install" in n):
+        return "Windows installer (.exe)"
+    if n.endswith(".rpm"):
+        return "Fedora / Red Hat package (.rpm)"
+    if n.endswith(".deb"):
+        return "Ubuntu / Debian package (.deb)"
+    if "patch" in n or n.endswith((".msp", ".patch", ".zip")):
+        return "Patch or update"
+    return "Other file"
+
+
+def downloads_page(S, user):
+    secs = []
+    for p in PRODUCTS:
+        rels = S.releases(p["slug"])
+        if not rels:
+            body = '<p class="muted">Nothing has been published here yet.</p>'
+        else:
+            parts = []
+            for i, r in enumerate(rels):
+                files = json.loads(r["files"])
+                rows = "".join(f'<tr><td><a href="/portal/download/{esc(p["slug"])}/{esc(r["version"])}/{esc(f["name"])}">'
+                               f'{esc(f["name"])}</a></td><td>{esc(file_kind(f["name"]))}</td>'
+                               f'<td>{fmt_size(f["size"])}</td><td><code>{esc(f["sha256"][:16])}…</code></td></tr>'
+                               for f in files)
+                notes = (f'<details><summary>What changed</summary><pre class="notes">{esc(r["notes"])}</pre></details>'
+                         if r["notes"].strip() else "")
+                tag = " (newest)" if i == 0 else ""
+                parts.append(f'<details class="rel"{" open" if i == 0 else ""}><summary>Version {esc(r["version"])}{tag}'
+                             f' <span class="muted">published {fmt_t(r["published"])}</span></summary>'
+                             f'<table><thead><tr><th>File</th><th>Type</th><th>Size</th><th>SHA-256</th></tr></thead>'
+                             f'<tbody>{rows}</tbody></table>{notes}</details>')
+            body = "".join(parts)
+        logo = f'<img src="{p["logo"]}" alt="" width="32" height="32">' if p["logo"] else ""
+        secs.append(f'<section class="card" data-brand="{p["brand"]}"><h2 class="dlh">{logo}{esc(p["name"])}</h2>{body}</section>')
+    by = {}
+    for m in S.mirror_files():
+        by.setdefault((m["item"], m["version"], m["license"], m["source"]), []).append(m)
+    hrows = "".join(
+        f'<tr><td>{esc(k[0])}</td><td>{esc(k[1])}</td><td>{esc(k[2])}</td><td>'
+        + "<br>".join(f'<a href="/api/v1/mirror?url={esc(urllib.parse.quote(m["url"], safe=""))}">'
+                      f'{esc(m["url"].rsplit("/", 1)[-1])}</a> <span class="muted">{fmt_size(m["size"])}</span>' for m in ms)
+        + "</td><td>" + (f'<a href="{esc(k[3])}" rel="noopener">Source</a>' if k[3].startswith("https://") else "") + "</td></tr>"
+        for k, ms in by.items()) or '<tr><td colspan="5" class="muted">No helper programs are mirrored yet.</td></tr>'
+    helpers = f"""<section class="card"><h2>Helper programs</h2><p class="muted">CD Archive Station downloads these
+by itself when it needs them, from this copy first. Each one is pinned to a version we tested and checked by its SHA-256,
+so a new outside release can't break an install.</p><table><thead><tr><th>Program</th><th>Version</th><th>Licence</th>
+<th>Files</th><th><span class="vh">Source code</span></th></tr></thead><tbody>{hrows}</tbody></table></section>"""
+    return page("Downloads", f"""<section class="hero"><h1>Downloads</h1><p class="lead">Installers, Linux packages and
+updates for our software, the newest three versions of each, plus the helper programs CD Archive Station uses.</p></section>
+{"".join(secs)}{helpers}""", user)
 
 
 def admin_page(S, user, invite_link=None, error=None):
@@ -461,7 +686,8 @@ f'''<form method="post" action="/admin/revoke-key"><input type="hidden" name="cs
     shown = (f'<div class="newkey" role="status"><p>Send this invite link to the person (it works once, for '
              f'{INVITE_HOURS} hours):</p><code class="key">{esc(invite_link)}</code></div>') if invite_link else ""
     err = f'<p class="err" role="alert">{esc(error)}</p>' if error else ""
-    body = f"""<section class="hero"><h1>Admin</h1></section>{err}{shown}
+    nrep = S.one("select count(*) c from reports where resolved is null")["c"]
+    body = f"""<section class="hero"><h1>Admin</h1><p><a href="/admin/reports">Problem reports from the PCs</a> ({nrep} open)</p></section>{err}{shown}
 <section class="card"><h2>Invite someone</h2><form method="post" action="/admin/invite" class="row">
 <input type="hidden" name="csrf" value="{esc(user['csrf'])}"><label class="f">Email<input class="in" type="email" name="email" required autocomplete="off"></label>
 <label class="check"><input type="checkbox" name="admin" value="1"> Admin</label><button class="btn primary">Make invite link</button></form></section>
@@ -471,6 +697,31 @@ f'''<form method="post" action="/admin/revoke-key"><input type="hidden" name="cs
 <section class="card"><h2>Published versions</h2><table><thead><tr><th>Software</th><th>Version</th><th>Published</th><th>Files</th></tr></thead><tbody>{rrows}</tbody></table></section>
 <section class="card"><h2>Recent activity</h2><table><thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead><tbody>{lrows}</tbody></table></section>"""
     return page("Admin", body, user)
+
+
+def reports_page(S, user):
+    rows = S.reports(limit=300)
+    tr = "".join(f"""<tr><td>{fmt_t(r['last_at'])}</td><td><a href="/admin/reports/{r['id']}">{esc(r['title'])}</a></td>
+<td>{esc(r['kind'])}</td><td>{esc(r['machine_name'])}<div class="muted">{esc(r['person'])}</div></td><td>{esc(r['version'])}</td>
+<td>{r['count']}</td><td>{'Fixed' if r['resolved'] else 'Open'}</td></tr>""" for r in rows) or \
+        '<tr><td colspan="7" class="muted">No problem reports yet.</td></tr>'
+    body = f"""<section class="hero"><h1>Problem reports</h1><p>Sent by activated PCs when a task fails or the app crashes.
+User and PC folders, addresses and keys are removed on the PC before sending. On the server, <code>server.py reports</code>
+prints them as JSON.</p></section>
+<section class="card"><table><thead><tr><th>Last seen</th><th>Problem</th><th>Kind</th><th>PC</th><th>Version</th><th>Times</th><th>State</th></tr></thead>
+<tbody>{tr}</tbody></table></section>"""
+    return page("Problem reports", body, user)
+
+
+def report_page(S, user, r):
+    fix = "" if r["resolved"] else f"""<form method="post" action="/admin/reports/{r['id']}/fixed"><input type="hidden" name="csrf" value="{esc(user['csrf'])}">
+<button class="btn">Mark as fixed</button></form>"""
+    body = f"""<section class="hero"><h1>{esc(r['title'])}</h1><p><a href="/admin/reports">All problem reports</a></p></section>
+<section class="card"><p>{esc(r['machine_name'])} ({esc(r['person'])}) · version {esc(r['version'])} · {esc(r['kind'])} · task {esc(r['action'])}
+· seen {r['count']} time{'s' if r['count'] != 1 else ''} · first {fmt_t(r['at'])} · last {fmt_t(r['last_at'])}
+· {'fixed' if r['resolved'] else 'open'} · fingerprint <code>{esc(r['fingerprint'])}</code></p>{fix}
+<pre class="notes">{esc(r['body'])}</pre></section>"""
+    return page(r["title"][:60], body, user)
 
 
 # ---------------------------------------------------------------- HTTP
@@ -488,7 +739,10 @@ class Limiter:
 
 
 LOGIN_LIMIT = Limiter(10)
+REPORT_LIMIT = Limiter(30)
+REPORT_MAX = 512 * 1024
 ACTIVATE_LIMIT = Limiter(20)
+MIRROR_LIMIT = Limiter(120)
 CSP = ("default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; "
        "frame-ancestors 'none'")
 
@@ -572,10 +826,12 @@ class Portal(BaseHTTPRequestHandler):
         with open(p, "rb") as f:
             self.send(200, f.read(), ctype + ("; charset=utf-8" if ctype == "text/css" else ""))
 
-    def send_file(self, path, name):
+    def send_file(self, path, name, ctype="application/octet-stream", extra=None):
         size = os.path.getsize(path)
         self.send_response(200)
-        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Type", ctype)
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.send_header("Content-Length", str(size))
         self.send_header("Content-Disposition", f'attachment; filename="{name}"')
         self.send_header("Cache-Control", "no-store")
@@ -596,6 +852,8 @@ class Portal(BaseHTTPRequestHandler):
             return self.js(200, {"ok": True})
         if path.startswith("/api/v1/updates/"):
             return self.updates(path[len("/api/v1/updates"):])
+        if path == "/api/v1/mirror":
+            return self.mirror()
         u = self.user()
         if path == "/":
             return self.send(200, home_page(u))
@@ -604,7 +862,11 @@ class Portal(BaseHTTPRequestHandler):
             p = next((x for x in PRODUCTS if x["slug"] == m.group(1)), None)
             return self.send(200, product_page(p, u)) if p else self.send(404, page("Not found", "<h1>Not found</h1>", u))
         if path == "/login":
-            return self.send(200, login_form())
+            return self.send(200, login_form(signup=bool(S.signup_for(self.ip()))))
+        if path == "/signup":
+            if not S.signup_for(self.ip()):
+                return self.send(404, page("Not found", "<h1>Not found</h1>", u))
+            return self.send(200, signup_form())
         m = re.fullmatch(r"/invite/([A-Za-z0-9_\-]{20,60})", path)
         if m:
             inv = S.open_invite(m.group(1))
@@ -616,6 +878,8 @@ class Portal(BaseHTTPRequestHandler):
             return self.redirect("/login")
         if path == "/portal":
             return self.send(200, portal_page(S, u))
+        if path == "/downloads":
+            return self.send(200, downloads_page(S, u))
         m = re.fullmatch(r"/portal/download/([a-z0-9\-]+)/(\d+\.\d+\.\d+)/([\w.\-]+)", path)
         if m:
             r = S.one("select * from releases where product=? and version=?", m.group(1), m.group(2))
@@ -627,7 +891,32 @@ class Portal(BaseHTTPRequestHandler):
             if not u["admin"]:
                 return self.send(403, page("Not allowed", "<h1>Admins only</h1>", u))
             return self.send(200, admin_page(S, u))
+        m = re.fullmatch(r"/admin/reports(?:/(\d{1,12}))?", path)
+        if m:
+            if not u:
+                return self.redirect("/login")
+            if not u["admin"]:
+                return self.send(403, page("Not allowed", "<h1>Admins only</h1>", u))
+            if not m.group(1):
+                return self.send(200, reports_page(S, u))
+            r = S.one("select r.*, u.name person from reports r join users u on u.id=r.user_id where r.id=?", int(m.group(1)))
+            return self.send(200, report_page(S, u, r)) if r else self.send(404, page("Not found", "<h1>Not found</h1>", u))
         return self.send(404, page("Not found", "<h1>Not found</h1>", u))
+
+    def mirror(self):
+        if not MIRROR_LIMIT.ok(self.ip()):
+            return self.js(429, {"message": "Too many downloads at once. Wait a minute."})
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        url = (q.get("url") or [""])[0]
+        row = self.S.mirror_get(url)
+        if not row:
+            return self.js(404, {"message": "Not mirrored"})
+        if not row["public"] and not (self.S.activation(self.bearer()) or self.user()):
+            return self.js(401, {"message": "Activate this PC or sign in to the staff portal first."})
+        name = re.sub(r"[^\w.\-]", "_", url.rstrip("/").rsplit("/", 1)[-1])[:120] or "file"
+        if row["kind"] == "json":
+            return self.send_file(self.S.mirror_path(row), name + ".json", "application/json", {"X-Sha256": row["sha256"]})
+        return self.send_file(self.S.mirror_path(row), name, extra={"X-Sha256": row["sha256"]})
 
     def updates(self, rest):
         """The GitHub-shaped feed CD Archive Station's updater reads, for activated PCs only."""
@@ -664,6 +953,20 @@ class Portal(BaseHTTPRequestHandler):
                 return self.send(403, login_form("That email and password don't match an active account."))
             return self.redirect("/portal", {"Set-Cookie": f"gs_s={sid}; Path=/; HttpOnly; Secure; SameSite=Lax; "
                                                            f"Max-Age={SESSION_DAYS * 86400}"})
+        if path == "/signup":
+            if not S.signup_for(self.ip()):
+                return self.send(404, page("Not found", "<h1>Not found</h1>"))
+            if not LOGIN_LIMIT.ok(self.ip()):
+                return self.send(429, "Too many tries", "text/plain")
+            try:
+                if d.get("password", "") != d.get("password2", ""):
+                    raise ValueError("The two passwords are not the same.")
+                S.signup(self.ip(), d.get("name", ""), d.get("email", ""), d.get("password", ""))
+            except ValueError as e:
+                return self.send(400, signup_form(str(e)))
+            except LookupError:
+                return self.send(404, page("Not found", "<h1>Not found</h1>"))
+            return self.redirect("/login?welcome=1")
         m = re.fullmatch(r"/invite/([A-Za-z0-9_\-]{20,60})", path)
         if m:
             if not LOGIN_LIMIT.ok(self.ip()):
@@ -709,6 +1012,11 @@ class Portal(BaseHTTPRequestHandler):
         if path == "/admin/revoke-key":
             S.revoke_key(int(d.get("id", "0")), u["id"])
             return self.redirect("/admin")
+        m = re.fullmatch(r"/admin/reports/(\d{1,12})/fixed", path)
+        if m:
+            S.run("update reports set resolved=?, resolved_by=? where id=? and resolved is null", now(), u["id"], int(m.group(1)))
+            S.log(u["id"], f"marked problem report {m.group(1)} fixed")
+            return self.redirect("/admin/reports")
         return self.send(404, page("Not found", "<h1>Not found</h1>", u))
 
     def api_post(self, path):
@@ -733,6 +1041,20 @@ class Portal(BaseHTTPRequestHandler):
                                                              "get a new key from the staff portal."})
             return self.js(200, {"ok": True, "name": a["name"], "key": "CDAS-…" + a["last4"],
                                  "check_hours": CHECK_HOURS, "grace_days": GRACE_DAYS})
+        if path == "/api/v1/report":
+            a = S.activation(self.bearer())
+            if not a:
+                return self.js(401, {"ok": False, "message": "This PC isn't activated."})
+            if not REPORT_LIMIT.ok(a["id"]):
+                return self.js(429, {"ok": False, "message": "Too many reports from this PC. Wait a minute."})
+            d = self.body_json(REPORT_MAX + 65536)
+            if not isinstance(d, dict):
+                return self.js(400, {"ok": False, "message": "bad request (or over 512 KB)"})
+            try:
+                rid, new = S.add_report(a, d)
+            except ValueError as e:
+                return self.js(400, {"ok": False, "message": str(e)})
+            return self.js(200, {"ok": True, "id": rid, "new": new})
         if path == "/api/v1/deactivate":
             a = S.activation(self.bearer())
             if a:
@@ -771,11 +1093,23 @@ def upload_ok(stored, given):
     return hmac.compare_digest(given.encode(), stored.encode())
 
 
-def login_form(error=None):
-    return form_page("Staff sign in", """<form method="post" action="/login" class="stack">
+def login_form(error=None, signup=False):
+    extra = ('<p class="newkey"><b>New here?</b> An admin opened the sign-up form for you. '
+             '<a class="btn primary" href="/signup">Create your account</a></p>') if signup else ""
+    return form_page("Staff sign in", extra + """<form method="post" action="/login" class="stack">
 <label class="f">Email<input class="in" type="email" name="email" required autocomplete="username"></label>
 <label class="f">Password<input class="in" type="password" name="password" required autocomplete="current-password"></label>
 <button class="btn primary">Sign in</button></form><p class="muted">No account? Ask an admin for an invite.</p>""", error=error)
+
+
+def signup_form(error=None):
+    return form_page("Create your staff account", """<form method="post" action="/signup" class="stack">
+<label class="f">Your name<input class="in" name="name" required maxlength="80" autocomplete="name"></label>
+<label class="f">Email (you sign in with it)<input class="in" type="email" name="email" required autocomplete="email"></label>
+<label class="f">Password (12 characters or more)<input class="in" type="password" name="password" required minlength="12" autocomplete="new-password"></label>
+<label class="f">Password again<input class="in" type="password" name="password2" required minlength="12" autocomplete="new-password"></label>
+<button class="btn primary">Create my account</button></form>
+<p class="muted">This form works once, for you only, and closes when your account is made.</p>""", error=error)
 
 
 def invite_form(code, email, error=None):
@@ -800,8 +1134,43 @@ def main(argv=None):
     i.add_argument("--email", required=True)
     i.add_argument("--admin", action="store_true")
     i.add_argument("--host", default="software.geneticrx.online")
+    o = sub.add_parser("open-signup", help="open the sign-up form for one IP address, for one account")
+    o.add_argument("--data", required=True)
+    o.add_argument("--ip", required=True)
+    o.add_argument("--minutes", type=int, default=30)
+    c = sub.add_parser("close-signup", help="close the sign-up form for an IP address")
+    c.add_argument("--data", required=True)
+    c.add_argument("--ip", required=True)
+    m = sub.add_parser("mirror", help="copy the helper programs in a list (portal/mirror.json) onto the portal")
+    m.add_argument("--data", required=True)
+    m.add_argument("--list", required=True)
+    r = sub.add_parser("reports", help="print problem reports from the PCs as JSON (for diagnosing)")
+    r.add_argument("--data", required=True)
+    r.add_argument("--open", action="store_true", help="only reports not marked fixed")
+    r.add_argument("--since", type=int, default=0, help="unix time: only reports seen since then")
+    r.add_argument("--limit", type=int, default=50)
     a = ap.parse_args(argv)
     S = Store(a.data)
+    if a.cmd == "reports":
+        print(json.dumps([{"id": x["id"], "title": x["title"], "kind": x["kind"], "action": x["action"],
+                           "pc": x["machine_name"], "person": x["person"], "version": x["version"], "count": x["count"],
+                           "first": x["at"], "last": x["last_at"], "fixed": bool(x["resolved"]),
+                           "fingerprint": x["fingerprint"], "body": x["body"]}
+                          for x in S.reports(a.open, a.since, a.limit)], indent=1))
+        return
+    if a.cmd == "open-signup":
+        S.open_signup(a.ip, a.minutes)
+        print(f"sign-up form open for {a.ip} for {a.minutes} minutes (one account): https://{Portal.host}/login")
+        return
+    if a.cmd == "close-signup":
+        S.close_signup(a.ip)
+        print(f"sign-up form closed for {a.ip}")
+        return
+    if a.cmd == "mirror":
+        with open(a.list, encoding="utf-8") as f:
+            mirror_sync(S, json.load(f)["helpers"])
+        print(f"{len(S.mirror_files())} helper files mirrored")
+        return
     if a.cmd == "invite":
         print(f"https://{a.host}/invite/{S.invite(a.email, a.admin)}")
         return

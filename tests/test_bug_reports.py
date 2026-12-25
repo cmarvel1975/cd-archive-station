@@ -78,48 +78,51 @@ class FingerprintTests(unittest.TestCase):
 
 
 class SendTests(unittest.TestCase):
+    """Reports go to the staff portal with the PC's activation token, never to GitHub (owner, 12-25)."""
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.rep = bugreport.build("repair", "0.16.4", CRASH.splitlines())
+        self.rep = bugreport.build("repair", "0.26.1", CRASH.splitlines(), app_log=["12:00 INFO started", r"C:\Users\chris\x"])
         self.calls = []
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def fake(self, existing):
-        def opener(method, url, token, data=None):
-            self.calls.append((method, url, data))
-            if "/search/issues" in url:
-                return {"items": [{"number": 7, "html_url": "https://github.com/o/r/issues/7"}] if existing else []}
-            if url.endswith("/issues"):
-                return {"html_url": "https://github.com/o/r/issues/8"}
-            return {}
+    def fake(self, ok=True):
+        def opener(url, token, data):
+            self.calls.append((url, token, data))
+            return {"ok": ok, "id": 4, "new": True} if ok else {"ok": False, "message": "This PC isn't activated."}
         return opener
 
-    def test_new_problem_opens_an_issue(self):
-        out = bugreport.send("o/r", self.rep, "tok", self.tmp.name, opener=self.fake(False))
-        self.assertEqual(out, {"url": "https://github.com/o/r/issues/8", "new": True})
-        self.assertEqual(self.calls[-1][2]["labels"], ["auto-report"])
-
-    def test_known_problem_adds_a_comment(self):
-        out = bugreport.send("o/r", self.rep, "tok", self.tmp.name, opener=self.fake(True))
-        self.assertFalse(out["new"])
-        self.assertTrue(self.calls[-1][1].endswith("/issues/7/comments"))
+    def test_report_goes_to_the_portal_with_the_activation_token(self):
+        out = bugreport.send("https://portal.test/", self.rep, "act-tok", self.tmp.name, opener=self.fake())
+        self.assertEqual(out, {"id": 4, "new": True})
+        url, tok, data = self.calls[0]
+        self.assertEqual((url, tok), ("https://portal.test/api/v1/report", "act-tok"))
+        self.assertEqual((data["kind"], data["action"], data["version"]), ("crash", "repair", "0.26.1"))
+        self.assertIn("PermissionError", data["body"])
+        self.assertIn("started", data["body"])                 # the app log's tail goes with it
+        self.assertNotIn("chris", data["body"])
+        self.assertNotIn("github", " ".join(str(c) for c in self.calls).lower())
 
     def test_once_a_day_per_problem(self):
-        bugreport.send("o/r", self.rep, "tok", self.tmp.name, opener=self.fake(False), now=1000)
-        n = len(self.calls)
-        out = bugreport.send("o/r", self.rep, "tok", self.tmp.name, opener=self.fake(False), now=2000)
+        bugreport.send("https://p", self.rep, "t", self.tmp.name, opener=self.fake(), now=1000)
+        out = bugreport.send("https://p", self.rep, "t", self.tmp.name, opener=self.fake(), now=2000)
         self.assertIn("skipped", out)
-        self.assertEqual(len(self.calls), n)
+        self.assertEqual(len(self.calls), 1)
+        bugreport.send("https://p", self.rep, "t", self.tmp.name, opener=self.fake(), now=1000 + 90000)
+        self.assertEqual(len(self.calls), 2)
 
-    def test_prefilled_link_fits_in_a_url(self):
-        big = bugreport.build("image", "0.16.4", [f"line {i} " + "x" * 80 for i in range(3000)] + CRASH.splitlines())
-        url = bugreport.issue_url("o/r", big)
-        self.assertLessEqual(len(url), bugreport.URL_MAX)
-        q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-        self.assertIn("PermissionError", q["body"][0])
-        self.assertEqual(q["labels"], ["auto-report"])
+    def test_a_refused_report_is_an_error_and_is_tried_again_later(self):
+        with self.assertRaises(RuntimeError):
+            bugreport.send("https://p", self.rep, "t", self.tmp.name, opener=self.fake(False))
+        bugreport.send("https://p", self.rep, "t", self.tmp.name, opener=self.fake())
+        self.assertEqual(len(self.calls), 2)
+
+    def test_no_github_left(self):
+        self.assertFalse(hasattr(bugreport, "issue_url"))
+        src = Path(bugreport.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("api.github.com", src)
+        self.assertNotIn("issues/new", src)
 
 
 if __name__ == "__main__":
@@ -146,7 +149,7 @@ class StationTests(unittest.TestCase):
 
     def test_failed_task_offers_a_report_and_crash_is_flagged(self):
         from unittest.mock import patch
-        with patch.object(self.s, "github_token", lambda: ""):
+        with patch.object(self.s, "get_secret", lambda k: ""):
             self.s.JOB._problem_report("repair", 1, False)
         self.assertTrue(self.s.JOB.info["report"]["crash"])
 
@@ -156,28 +159,49 @@ class StationTests(unittest.TestCase):
         self.s.JOB._problem_report("repair", 1, True)
         self.assertNotIn("report", self.s.JOB.info)
 
-    def test_without_a_token_the_issue_page_opens(self):
+    def test_not_activated_the_report_button_says_so(self):
         from unittest.mock import patch
-        opened = []
-        with patch.object(self.s, "github_token", lambda: ""), patch("webbrowser.open", opened.append), \
-                patch.object(self.s.JOB, "running", lambda: False):
+        with patch.object(self.s, "get_secret", lambda k: ""), patch.object(self.s.JOB, "running", lambda: False):
             self.s.JOB._problem_report("repair", 1, False)
             code, pv = self.s.report_problem({"preview": True})
             self.assertFalse(pv["can_send"])
             self.assertIn("PermissionError", pv["body"])
-            code, out = self.s.report_problem({"send": False})
-        self.assertEqual(code, 200)
-        self.assertTrue(out["open"])                    # the page opens it (window.open), not the server
-        self.assertEqual(opened, [])
-        self.assertTrue(out["url"].startswith("https://github.com/cmarvel1975/cd-archive-station/issues/new?"))
-        self.assertNotIn("chris", urllib.parse.unquote(out["url"]))
+            self.assertNotIn("chris", pv["body"])
+            code, out = self.s.report_problem({"send": True})
+        self.assertEqual(code, 409)
+        self.assertIn("Activate", out["message"])
 
-    def test_crashes_are_not_sent_on_their_own_unless_switched_on(self):
+    def test_report_button_sends_to_the_portal(self):
         from unittest.mock import patch
         sent = []
-        with patch.object(self.s, "github_token", lambda: "tok"), patch.object(self.s, "cfg", lambda: {}), \
-                patch("bugreport.send", lambda *a, **k: sent.append(a) or {"url": "u"}):
+        with patch.object(self.s, "get_secret", lambda k: "tok" if k == "activation_token" else ""), \
+                patch.object(self.s, "cfg", lambda: {"portal_reports": False}), patch.object(self.s.JOB, "running", lambda: False), \
+                patch("bugreport.send", lambda portal, rep, tok, st: sent.append((portal, rep, tok)) or {"id": 1, "new": True}):
             self.s.JOB._problem_report("repair", 1, False)
-            import time as _t
-            _t.sleep(0.2)
+            code, out = self.s.report_problem({"send": True})
+        self.assertEqual(code, 200)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual((sent[0][2], sent[0][1]["kind"]), ("tok", "crash"))
+        self.assertTrue(self.s.JOB.info["report"]["sent"])
+
+    def test_problems_are_sent_on_their_own_when_activated(self):
+        from unittest.mock import patch
+        import time as _t
+        sent = []
+        with patch.object(self.s, "get_secret", lambda k: "tok" if k == "activation_token" else ""), \
+                patch.object(self.s, "cfg", lambda: {}), \
+                patch("bugreport.send", lambda *a, **k: sent.append(a) or {"id": 1}):
+            self.s.JOB._problem_report("repair", 1, False)
+            _t.sleep(0.3)
+        self.assertEqual(len(sent), 1)
+
+    def test_switched_off_or_not_activated_nothing_is_sent(self):
+        from unittest.mock import patch
+        import time as _t
+        sent = []
+        for secret, conf in (("tok", {"portal_reports": False}), ("", {})):
+            with patch.object(self.s, "get_secret", lambda k, v=secret: v), patch.object(self.s, "cfg", lambda c=conf: c), \
+                    patch("bugreport.send", lambda *a, **k: sent.append(a) or {"id": 1}):
+                self.s.JOB._problem_report("repair", 1, False)
+                _t.sleep(0.2)
         self.assertEqual(sent, [])

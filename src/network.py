@@ -34,15 +34,26 @@ REFRESH_S = 120
 STATES_RUNNING = ("requesting", "waiting", "connecting", "queued_there", "downloading", "checking", "filing")
 
 
-COPY_NAMES = ("original", "fixed", "patched", "files", "movie", "music", "book")
+COPY_NAMES = ("original", "fixed", "patched", "files", "movie", "music", "book", "audio")
 _PKG = re.compile(r"(?:movies/|books/(?:[A-Za-z0-9_]{1,40}/)?)?[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")   # books/<Folder>/<Book> too
 MAX_JSON = 4 << 20          # a friend's reply (library list, requests) never needs more than this
 ZIP_SLACK = 64 << 20        # ZIP headers and directory on top of the files' own size
 MAX_DISC = 10 << 30         # the biggest disc there is (DVD-9, 8.5 GB) with room to spare
+MAX_AUDIO = 512 << 30       # a whole music collection (RAP US is about 76 GB)
+
+
+def max_size(copy):
+    """The biggest download a friend's station may announce for this copy."""
+    return MAX_AUDIO if copy == "audio" else MAX_DISC
 
 
 def valid_package(p):
-    """A friend's package name is used to make folders here, so only plain names pass (no paths, no dots-only)."""
+    """A friend's package name is used to make folders here, so only plain names pass (no paths, no dots-only).
+    Audio Library items are audio/<Artist>/<Album> or audio/<Collection>, each part a name every PC accepts."""
+    if isinstance(p, str) and p.startswith("audio/"):
+        import audiolib
+        parts = p[6:].split("/")
+        return 1 <= len(parts) <= 2 and all(x and audiolib.clean(x) == x and ".." not in x for x in parts)
     return isinstance(p, str) and bool(_PKG.fullmatch(p)) and ".." not in p
 
 
@@ -644,7 +655,7 @@ class Network:
                     t["message"] = "their copy changed, starting over"
                 size = r.get("download_size")
                 cap = int(t.get("size") or 0) + ZIP_SLACK
-                if not isinstance(size, int) or size <= 0 or size > MAX_DISC or (t.get("size") and size > cap):
+                if not isinstance(size, int) or size <= 0 or size > max_size(t.get("copy")) or (t.get("size") and size > cap):
                     self._discard(t)
                     raise ValueError(f"their station gave a download size ({size}) that doesn't fit this disc; not downloaded")
                 t["total"], t["etag"] = size, str(r.get("etag", ""))[:80]

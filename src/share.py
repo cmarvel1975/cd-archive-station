@@ -36,7 +36,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"        # no 0/O, 1/I/L
-COPIES = ("original", "fixed", "patched", "files", "movie", "music", "book")   # movie = its MP4s, music = FLAC, book = its files
+COPIES = ("original", "fixed", "patched", "files", "movie", "music", "book", "audio")   # movie = its MP4s, music = FLAC, book = its files, audio = an Audio Library album or collection
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 SESSION_HOURS = 12
@@ -263,6 +263,35 @@ def parse_range(h, total):
     return (a, b) if a <= b else False
 
 
+def expired(inv, now=None):
+    """An invite with no end date ("expires": None) never expires."""
+    e = inv.get("expires")
+    return e is not None and e < (time.time() if now is None else now)
+
+
+def invite_days(days, default=7):
+    """0 or "never" = no end date; otherwise 1 to 365 days."""
+    if str(days).strip().lower() == "never":
+        return 0
+    try:
+        d = int(days if days is not None else default)
+    except (TypeError, ValueError):
+        d = default
+    return 0 if d == 0 else max(1, min(365, d))
+
+
+def until(days):
+    return None if days == 0 else time.time() + days * 86400
+
+
+def days_text(days):
+    return "never expires" if days == 0 else f"{days} day{'s' if days != 1 else ''}"
+
+
+def clean_name(name):
+    return re.sub(r"[\x00-\x1f<>]", "", str(name or "")).strip()[:60]
+
+
 class Share:
     """Invites, requests and the guest web server. `catalogue()` returns the library as
     [{package, title, discs: [{disc, status, verdict, redump, copies: {name: dir}}]}]."""
@@ -366,21 +395,78 @@ class Share:
 
     def live_invite(self, iid):
         i = self.invite(iid)
-        return i if i and not i.get("revoked") and i["expires"] > time.time() else None
+        return i if i and not i.get("revoked") and not expired(i) else None
 
     # ------------------------------------------------------------------ owner actions
     def create_invite(self, name, days, scope, auto=False):
-        name = re.sub(r"[\x00-\x1f<>]", "", str(name)).strip()[:60] or "Guest"
-        days = max(1, min(30, int(days or 7)))
+        name = clean_name(name) or "Guest"
+        days = invite_days(days, default=7)
         code = new_code()
         inv = {"id": secrets.token_hex(6), "name": name, "hash": code_hash(code), "created": time.time(),
-               "expires": time.time() + days * 86400, "scope": scope if isinstance(scope, list) else "all",
+               "expires": until(days), "scope": scope if isinstance(scope, list) else "all",
                "revoked": False, "last_seen": None, "auto": bool(auto)}
         with self.lock:
             self.state["invites"].append(inv)
             self._save()
-        self.log("you", f"created an invite for {name} ({days} day{'s' if days != 1 else ''})")
+        self.log("you", f"created an invite for {name} ({days_text(days)})")
         return {**self.public_invite(inv), "code": code}       # the code is shown once, never stored in clear
+
+    def edit_invite(self, iid, name=None, scope=None, days=None, auto=None):
+        """Change an invite after it was made: name, what they can see ("all" or a list of packages), how long
+        it works from now (0 = never ends; an expired invite comes back this way) and trusted. A revoked
+        invite stays revoked: make a new one. Signed-in friends see the change on their next look."""
+        if days is not None:
+            try:
+                if int(days) < 0:
+                    return False, "Pick how long the code works."
+            except (TypeError, ValueError):
+                if str(days).lower() != "never":
+                    return False, "Pick how long the code works."
+        if isinstance(scope, list):
+            scope = [str(x) for x in scope if isinstance(x, str)][:500]
+            if not scope:
+                return False, "Pick at least one title, or share the whole library."
+        elif scope is not None:
+            scope = "all"
+        changed = []
+        with self.lock:
+            inv = self.invite(iid)
+            if not inv:
+                return False, "No such invite."
+            if inv.get("revoked"):
+                return False, "This invite was revoked. Make a new one."
+            if name is not None and clean_name(name) and clean_name(name) != inv["name"]:
+                changed.append(f"renamed {inv['name']} to {clean_name(name)}")
+                inv["name"] = clean_name(name)
+            if scope is not None and scope != inv["scope"]:
+                inv["scope"] = scope
+                changed.append("whole library" if scope == "all" else f"{len(scope)} title(s)")
+            if days is not None:
+                d = invite_days(days, default=7)
+                inv["expires"] = until(d)
+                changed.append(days_text(d))
+            if auto is not None and bool(auto) != bool(inv.get("auto")):
+                inv["auto"] = bool(auto)
+                changed.append("trusted" if auto else "not trusted")
+            self._save()
+        if changed:
+            self.log("you", f"changed the invite for {inv['name']}: {', '.join(changed)}")
+        return True, "saved"
+
+    def new_code(self, iid):
+        """A fresh code for the same friend (lost or leaked code). The old code stops working and anyone
+        signed in with it is signed out; name, access and history stay."""
+        code = new_code()
+        with self.lock:
+            inv = self.invite(iid)
+            if not inv or inv.get("revoked"):
+                return None
+            inv["hash"] = code_hash(code)
+            for sid in [s for s, v in self.sessions.items() if v["invite"] == iid]:
+                del self.sessions[sid]
+            self._save()
+        self.log("you", f"made a new code for {inv['name']}; the old one no longer works")
+        return {**self.public_invite(inv), "code": code}
 
     def set_auto(self, iid, on):
         """Trusted friend: their requests are approved at once (still only what the invite lets them see)."""
@@ -433,7 +519,7 @@ class Share:
         n = 0
         with self.lock:
             if what in ("invites", "old"):
-                dead = {i["id"] for i in self.state["invites"] if i.get("revoked") or i["expires"] < now}
+                dead = {i["id"] for i in self.state["invites"] if i.get("revoked") or expired(i, now)}
                 n += len(dead)
                 self.state["invites"] = [i for i in self.state["invites"] if i["id"] not in dead]
                 self.state["requests"] = [r for r in self.state["requests"] if r["invite"] not in dead]
@@ -458,7 +544,7 @@ class Share:
     def owner_view(self):
         now = time.time()
         with self.lock:
-            invs = [self.public_invite(i) for i in self.state["invites"] if i["expires"] > now - 7 * 86400]
+            invs = [self.public_invite(i) for i in self.state["invites"] if not expired(i, now - 7 * 86400)]
             reqs = [r for r in self.state["requests"] if r["created"] > now - 14 * 86400]
             names = {i["id"]: i["name"] for i in self.state["invites"]}
             return {"status": self.status, "url": self.url, "error": self.error,
@@ -509,7 +595,7 @@ class Share:
         with self.lock:
             h = code_hash(code)
             inv = next((i for i in self.state["invites"] if hmac.compare_digest(i["hash"], h)), None)
-            if not inv or inv.get("revoked") or inv["expires"] < now:
+            if not inv or inv.get("revoked") or expired(inv, now):
                 mine.append(now)
                 self.all_fails.append(now)
                 return None, "That code isn't valid (or it has expired)."
@@ -1063,14 +1149,14 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtB=n=>{n=+n||0;const u=['B','KB','MB','GB'];let i=0;while(n>=1024&&i<3){n/=1024;i++}return(i?n.toFixed(1):n)+' '+u[i]};
 async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b),credentials:'same-origin'}:{credentials:'same-origin'});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j}
-const BADGE={MOVIE:['info','Movie'],COMPLETED:['ok','Ready'],VERIFIED:['ok','Verified'],FILES_VERIFIED:['ok','Files verified'],REPAIRED:['warn','Repaired and verified'],PROTECTED:['ok','Verified (copy-protected disc)'],COMPLETED_WITH_ERRORS:['warn','Saved with errors'],FAILED:['bad','Failed'],FILES_ONLY:['info','Files only']};
-const COPY_LABEL={original:'Original disc archive',fixed:'Repaired verified archive',patched:'Updated archive',files:'Game files',movie:'Movie MP4',music:'Music (FLAC)',book:'Book files'};
+const BADGE={MOVIE:['info','Movie'],COMPLETED:['ok','Ready'],VERIFIED:['ok','Verified'],FILES_VERIFIED:['ok','Files verified'],REPAIRED:['warn','Repaired and verified'],PROTECTED:['ok','Verified (copy-protected disc)'],COMPLETED_WITH_ERRORS:['warn','Saved with errors'],ERRORS:['warn','Has errors'],IMPORTED:['info','Added (not in redump.org)'],FAILED:['bad','Failed'],FILES_ONLY:['info','Files only']};
+const COPY_LABEL={original:'Original disc archive',fixed:'Repaired verified archive',patched:'Updated archive',files:'Game files',movie:'Movie MP4',music:'Music (FLAC)',book:'Book files',audio:'Music files'};
 let LIB=[];
 async function start(){const me=await api('/api/me');if(!me.signed_in){$('#login').style.display='';$('#main').style.display='none';$('#code').focus();return}
  $('#login').style.display='none';$('#main').style.display='';$('#sub').textContent='Signed in as '+me.name+'.';LIB=await api('/api/library');draw();reqs();}
 function draw(){const q=$('#q').value.toLowerCase();const items=LIB.filter(p=>!q||p.title.toLowerCase().includes(q));
  $('#lib').innerHTML=items.length?items.map(p=>`<div class="game">${p.art?`<img class="cover" alt="" src="/art?p=${encodeURIComponent(p.package)}">`:'<div class="disc"></div>'}<div style="flex:1;min-width:0"><b style="font-size:16px">${esc(p.title)}</b>${p.discs.map(d=>{const b=BADGE[d.status]||['info',d.status||'In library'];
- return `<div class="row"><span class="muted">${p.kind==='book'?'Book':'Disc '+esc(d.disc)}</span><span class="b ${b[0]}">${esc(b[1])}</span>${d.redump?`<span class="muted" style="font-size:13px">${esc(d.redump)}</span>`:''}</div>
+ return `<div class="row"><span class="muted">${p.kind==='book'?'Book':p.kind==='album'?'Album':p.kind==='collection'?'Collection':'Disc '+esc(d.disc)}</span><span class="b ${b[0]}">${esc(b[1])}</span>${d.redump?`<span class="muted" style="font-size:13px">${esc(d.redump)}</span>`:''}</div>
  ${d.verdict?`<div class="muted" style="font-size:13px">${esc(d.verdict)}</div>`:''}
  <div class="row"><select data-p="${esc(p.package)}" data-d="${esc(d.disc)}">${d.copies.map(c=>`<option value="${esc(c)}">${esc(COPY_LABEL[c]||'Completed archive')}${d.sizes&&d.sizes[c]?' · '+fmtB(d.sizes[c]):''}</option>`).join('')}</select><button class="btn" data-req>Request download</button></div>`}).join('')}</div></div>`).join(''):'<p class="muted">Nothing shared yet.</p>';
  document.querySelectorAll('[data-req]').forEach(b=>b.onclick=async()=>{const s=b.previousElementSibling;b.disabled=true;try{await api('/api/request',{package:s.dataset.p,disc:s.dataset.d,copy:s.value});b.textContent='Requested';reqs()}catch(e){b.textContent=e.message}});}

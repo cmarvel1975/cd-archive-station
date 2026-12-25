@@ -67,13 +67,15 @@ def main(argv=None):
     ap.add_argument("--token-file", required=True)
     ap.add_argument("--version", required=True)
     ap.add_argument("--notes")
+    ap.add_argument("--product", default="cd-archive-station",
+                    help="cd-archive-station, dead-zombie-mining-co or lgo (setup files for the Downloads page)")
     ap.add_argument("files", nargs="+")
     a = ap.parse_args(argv)
     with open(os.path.expanduser(a.token_file), encoding="utf-8") as f:
         token = f.read().strip()
     notes = open(a.notes, encoding="utf-8").read() if a.notes else ""
     try:
-        publish(a.url.rstrip("/"), token, a.version, a.files, notes)
+        publish(a.url.rstrip("/"), token, a.version, a.files, notes, product=a.product)
     except (RuntimeError, OSError) as e:
         print(f"publishing to the portal failed: {e}", file=sys.stderr)
         return 1

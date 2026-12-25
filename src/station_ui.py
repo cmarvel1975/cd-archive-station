@@ -23,7 +23,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.26.0"
+APP_VERSION = "0.26.1"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -573,8 +573,8 @@ class Job:
         return lines[start:][-300:]
 
     def _problem_report(self, action, code, stopped):
-        """A failed task can be reported to GitHub; an app crash (a Python traceback) is sent on its own when
-        Settings has a GitHub token and "Send crash reports" is on."""
+        """A failed task worth a look (and any app crash) is sent to the staff portal on its own, with the end of
+        the app log, when this PC is activated and Settings' "Send problem reports" is on (the default)."""
         import bugreport
         self.info.pop("report", None)
         if stopped or code == 0:
@@ -582,25 +582,25 @@ class Job:
         lines = self.job_lines()
         crash = bugreport.has_crash(lines)
         found = job_diagnosis(self.info.get("meta"), lines)
-        r = bugreport.build(action, APP_VERSION, lines, note=diagnosis_note(found), meta=self.info.get("meta"))
+        r = bugreport.build(action, APP_VERSION, lines, note=diagnosis_note(found), meta=self.info.get("meta"),
+                            app_log=app_log_tail())
         disc_task = action in ("image", "refine", "repair")       # the disc's diagnosis speaks for these only
         worth = crash or (any(f["report"] for f in found) or not found if disc_task
                           else action not in ("identify", "eject", "finish"))
         self.info["report"] = {"crash": crash, "fingerprint": r["fingerprint"], "title": r["title"],
                                "kinds": sorted({f["kind"] for f in found}), "worth": worth}
-        tok = github_token()
-        if not (crash and tok and cfg().get("auto_report", False)):      # off until switched on in Settings
+        tok = get_secret(activation.TOKEN_NAME)
+        if not (worth and tok and cfg().get("portal_reports", True)):
             return
         info = self.info
         info["report"]["sending"] = True
 
         def go():
             try:
-                out = bugreport.send(cfg().get("update_repo") or UPDATE_REPO, r, tok, STATE)
-                if out.get("url"):
-                    info.setdefault("report", {})["url"] = out["url"]
-                    self.log.append(f"< problem report: {out['url']}" + (" (already reported today)" if out.get("skipped") else ""))
-            except Exception as e:                   # noqa: BLE001 (no network, token without issue rights)
+                out = bugreport.send(activation.portal(cfg()), r, tok, STATE)
+                info.setdefault("report", {})["sent"] = True
+                self.log.append("< problem report sent to the staff portal" + (" (already sent today)" if out.get("skipped") else ""))
+            except Exception as e:                   # noqa: BLE001 (no network, activation turned off)
                 info.setdefault("report", {})["error"] = str(e)[:200]
                 applog_ui(f"problem report not sent: {e}")
             finally:
@@ -1243,7 +1243,7 @@ def state():
                                                "chd_copy": bool(c.get("chd_copy", False)),
                                                "update_check_hours": c.get("update_check_hours", UPDATE_EVERY_H),
                                                "github_token_set": bool(c.get("github_token_dpapi") or c.get("github_token")),
-                                               "auto_report": c.get("auto_report", False),
+                                               "portal_reports": c.get("portal_reports", True),
                                                "virustotal_key_set": has_secret(c, "virustotal_key"),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
             "activation": activation_status(), "update": dict(UPDATE), "update_auto": {k: AUTO_UPDATE.get(k) for k in ("checked", "latest", "newer", "name", "url", "notes")},
@@ -2994,7 +2994,9 @@ def movie_op(d):
 
 
 # ---------------------------------------------------------------- library sharing (share.py)
-SHAREABLE = ("VERIFIED", "REPAIRED", "PROTECTED", "FILES_VERIFIED")
+# Every read disc is offered to an authorized friend (owner, 12-25: "see each other's libraries"); its status goes
+# with it, so the friend sees Verified, Added (not in redump.org) or Saved with errors, and can tick Verified only.
+SHAREABLE = ("VERIFIED", "REPAIRED", "PROTECTED", "FILES_VERIFIED", "IMPORTED", "COMPLETED_WITH_ERRORS", "ERRORS")
 
 
 def _files_complete(txt):
@@ -3004,9 +3006,10 @@ def _files_complete(txt):
 
 
 def share_catalogue(hidden=None):
-    """Only finished work is offered to guests: a game must be closed ("Close game") and each disc
-    shown must be VERIFIED, REPAIRED or PROTECTED (every file proven); movies only once every MP4 in movie.json exists.
-    A disc whose music was saved as FLAC also offers that ("music"); every book in the Book Library is offered ("book").
+    """Finished work is offered to guests: a game must be closed ("Close game") and each disc shown must be read
+    (any status in SHAREABLE, shown to the friend); movies only once every MP4 in movie.json exists.
+    A disc whose music was saved as FLAC also offers that ("music"); every book in the Book Library is offered ("book");
+    every album and collection in the Audio Library is offered whole ("audio").
     hidden (a list) collects what was left out and why, for the owner's Share My Library page."""
     import artwork
     out = []
@@ -3088,6 +3091,29 @@ def share_catalogue(hidden=None):
                     "discs": [{"disc": 1, "status": "COMPLETED", "verdict": " + ".join(fmts) or "Book",
                                "redump": None, "copies": {"book": d}, "sizes": {"book": _folder_size(d)}}],
                     "art": os.path.join(d, "cover.jpg") if b.get("cover") else None})
+    import audiolib
+    aroot = audio_root()
+    for a in audiolib.library(aroot):
+        for al in a["albums"]:
+            d = audiolib.album_dir(aroot, al["package"])
+            if not d or not al["tracks"]:
+                continue
+            n = len(al["tracks"])
+            out.append({"package": "audio/" + al["package"], "title": f"{a['artist']} – {al['title']}", "kind": "album",
+                        "discs": [{"disc": 1, "status": "COMPLETED", "verdict": f"{n} song{'s' if n != 1 else ''}",
+                                   "redump": None, "copies": {"audio": d}, "sizes": {"audio": al["size"]}}],
+                        "art": os.path.join(d, "cover.jpg") if al.get("cover") else None})
+    for c in audiolib.collections(aroot):
+        d = audiolib.collection_dir(aroot, c["package"])
+        if not d or c["size"] <= 0:
+            if hidden is not None and d:
+                hidden.append({"title": c["title"], "why": "the collection has no songs yet"})
+            continue
+        n = c["songs"] or c["files"]
+        out.append({"package": "audio/" + c["package"], "title": c["title"], "kind": "collection",
+                    "discs": [{"disc": 1, "status": "COMPLETED", "verdict": f"{n} song{'s' if n != 1 else ''}",
+                               "redump": None, "copies": {"audio": d}, "sizes": {"audio": c["size"]}}],
+                    "art": None})
     return out
 
 
@@ -3289,6 +3315,12 @@ def share_op(d):
         else:
             scope = "all"
         return True, S.create_invite(d.get("name", ""), d.get("days", 7), scope)
+    if op == "editinvite":
+        return S.edit_invite(str(d.get("id", "")), name=d.get("name"), scope=d.get("scope"),
+                             days=d.get("days"), auto=d.get("auto"))
+    if op == "newcode":
+        r = S.new_code(str(d.get("id", "")))
+        return (r is not None), (r or "This invite was revoked or removed.")
     if op == "revoke":
         return S.revoke(str(d.get("id", ""))), "revoked"
     if op == "clear":
@@ -3322,6 +3354,8 @@ def network_file(t, folder):
     src = f"{t['friend_name']}'s library"
     if t["copy"] == "book" or pkg.startswith("books/"):
         return _file_book(t, folder, src)
+    if t["copy"] == "audio" or pkg.startswith("audio/"):
+        return _file_audio(t, folder, src)
     if t.get("kind") == "movie" or pkg.startswith("movies/"):
         dest = os.path.join(library_root(), "downloads", importer.safe_package(t["title"]), f"Disc_{disc:02d}")
     elif t["copy"] == "music":
@@ -3349,6 +3383,42 @@ def network_file(t, folder):
         os.rmdir(dest)
     shutil.move(folder, dest)
     return {"status": "DONE", "dest": dest, "message": "in your library"}
+
+
+def _audio_dest(package):
+    """Where a friend's Audio Library item goes here: audio/<Artist>/<Album> or audio/<Collection>."""
+    return os.path.join(audio_root(), *package[len("audio/"):].split("/"))
+
+
+def _file_audio(t, folder, src):
+    """A friend's album or collection goes into the Audio Library under the same names (its record came with it)."""
+    import audiolib
+    pkg = t["package"]
+    album = pkg.count("/") == 2
+    rec = os.path.join(folder, audiolib.RECORD if album else audiolib.COLLECTION)
+    if not os.path.isfile(rec):
+        raise ValueError(f"the download holds no {'album' if album else 'collection'} "
+                         f"({os.path.basename(rec)} is missing)")
+    dest = _audio_dest(pkg)
+    if not inside_roots(dest):
+        raise ValueError("that download would land outside your library; not filed")
+    if os.path.isdir(dest) and os.listdir(dest):
+        raise ValueError(f"{t['title']} is already in your Audio Library")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if os.path.isdir(dest):
+        os.rmdir(dest)
+    shutil.move(folder, dest)
+    try:                                            # say where it came from, on top of where the friend got it
+        with open(os.path.join(dest, os.path.basename(rec)), encoding="utf-8") as f:
+            meta = json.load(f)
+        meta["source"] = src + (f" ({meta['source']})" if meta.get("source") else "")
+        tmp = os.path.join(dest, os.path.basename(rec) + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(meta, f, indent=1)
+        os.replace(tmp, os.path.join(dest, os.path.basename(rec)))
+    except (OSError, ValueError, TypeError):
+        pass
+    return {"status": "DONE", "dest": dest, "message": "in your Audio Library"}
 
 
 def _file_book(t, folder, src):
@@ -3391,6 +3461,10 @@ def have_local(package, disc, copy):
     """Is this disc copy already in my library (so a download would only end in 'already there')?"""
     if package.startswith("movies/") or copy == "movie" or package.startswith("books/") or copy == "book":
         return False
+    if copy == "audio" or package.startswith("audio/"):
+        import audiolib
+        d = _audio_dest(package)
+        return any(os.path.isfile(os.path.join(d, n)) for n in (audiolib.RECORD, audiolib.COLLECTION))
     if copy == "music":
         d = os.path.join(library_root(), "music", package, f"Disc_{int(disc):02d}")
         return os.path.isfile(os.path.join(d, "music.json"))
@@ -3436,7 +3510,7 @@ def network_view():
             ups.append({"id": r["id"], "who": r["who"], "title": r["title"], "disc": r["disc"], "copy": r["copy"],
                         "total": total, "sent": sent, "speed": r.get("speed", 0), "queue": r.get("queue", 0),
                         "uploading": bool(r.get("uploading"))})
-        v["share"] = {"status": o["status"], "slots": SHARE.slots, "invites": [i for i in o["invites"] if not i["revoked"] and i["expires"] > time.time()]}
+        v["share"] = {"status": o["status"], "slots": SHARE.slots, "invites": [i for i in o["invites"] if not i["revoked"] and not __import__("share").expired(i)]}
     else:
         v["share"] = {"status": "off", "slots": cfg().get("upload_slots", 3), "invites": []}
     v["uploads"] = ups
@@ -3555,10 +3629,24 @@ def diagnosis_note(found):
     return (diagnose.summary(found) + ". " + " ".join(f["cause"] for f in found)) if found else ""
 
 
+def app_log_tail(n=200):
+    """The last lines of today's app log (yesterday's too, just after midnight), for a problem report."""
+    try:
+        import cdarchive
+        d = cdarchive.APPLOG_DIR
+        files = sorted(f for f in os.listdir(d) if re.fullmatch(r"cdas-\d{8}\.log", f))[-2:]
+        lines = []
+        for f in files:
+            with open(os.path.join(d, f), encoding="utf-8", errors="replace") as fh:
+                lines += fh.read().splitlines()
+        return lines[-n:]
+    except Exception:                                # noqa: BLE001 no log yet
+        return []
+
+
 def report_problem(d):
-    """Report the last failed task. {"preview": true} returns exactly what would be sent (scrubbed), so the
-    person sees it first; {"send": true} files it with the token from Settings; without a token the reply
-    carries a filled-in GitHub new-issue link for the page to open (you press Submit there).
+    """Report the last failed task to the staff portal. {"preview": true} returns exactly what would be sent
+    (scrubbed), so the person sees it first; {"send": true} sends it with this PC's activation token.
     Returns (http status, reply)."""
     import bugreport
     rp = JOB.info.get("report")
@@ -3568,26 +3656,24 @@ def report_problem(d):
         return 409, {"ok": False, "message": "This problem is being sent right now."}
     lines = JOB.job_lines()
     note = " ".join(x for x in (str(d.get("note") or "")[:2000], diagnosis_note(job_diagnosis(JOB.info.get("meta"), lines))) if x)
-    r = bugreport.build(JOB.info.get("action") or "task", APP_VERSION, lines, note=note, meta=JOB.info.get("meta"))
-    repo = cfg().get("update_repo") or UPDATE_REPO
-    tok = github_token()
+    r = bugreport.build(JOB.info.get("action") or "task", APP_VERSION, lines, note=note, meta=JOB.info.get("meta"),
+                        app_log=app_log_tail())
+    r["kind"] = "manual" if r["kind"] != "crash" else "crash"
+    tok = get_secret(activation.TOKEN_NAME)
     if d.get("preview"):
         return 200, {"ok": True, "title": r["title"], "body": r["body"], "can_send": bool(tok)}
-    if tok and d.get("send"):
-        try:
-            rp["sending"] = True
-            out = bugreport.send(repo, r, tok, STATE)
-            rp["url"] = out.get("url")
-            return 200, {"ok": True, "url": out.get("url"), "message": "Already reported today." if out.get("skipped")
-                         else "Reported as a new issue." if out.get("new") else "Added to the issue already open for it."}
-        except Exception as e:                       # noqa: BLE001 falls back to the browser page
-            applog_ui(f"problem report not sent: {e}")
-        finally:
-            rp["sending"] = False
-    url = bugreport.issue_url(repo, r)
-    rp["url"] = url
-    return 200, {"ok": True, "url": url, "open": True,
-                 "message": "GitHub's new-issue page opens, filled in: press Submit there (you need to be signed in)."}
+    if not tok:
+        return 409, {"ok": False, "message": "Activate this PC first: reports go to the staff portal with its activation."}
+    try:
+        rp["sending"] = True
+        out = bugreport.send(activation.portal(cfg()), r, tok, STATE)
+        rp["sent"] = True
+        return 200, {"ok": True, "message": "Already sent today." if out.get("skipped") else "Sent to the staff portal. Thank you."}
+    except Exception as e:                           # noqa: BLE001 no network, activation turned off
+        applog_ui(f"problem report not sent: {e}")
+        return 502, {"ok": False, "message": f"Could not send it to the staff portal ({e})."}
+    finally:
+        rp["sending"] = False
 
 
 def vtuple(v):
@@ -4215,14 +4301,6 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {"ok": JOB.cancel()})
         if p == "/api/finish_now":
             return self._send(200, {"ok": JOB.finish_now()})
-        if p == "/api/token":
-            tok = str(d.get("github_token", "")).strip()
-            if tok and not TOKEN_RE.fullmatch(tok):
-                return self._send(400, {"ok": False, "message": "That doesn't look like a GitHub token (github_pat_... or ghp_...)."})
-            c = cfg()
-            set_github_token(c, tok)
-            save_cfg(c)
-            return self._send(200, {"ok": True, "saved": bool(tok)})
         if p == "/api/vtkey":
             key = str(d.get("key", "")).strip()
             if key and not VT_KEY_RE.fullmatch(key):
@@ -4260,8 +4338,8 @@ class H(BaseHTTPRequestHandler):
                 c["protection_scan"] = bool(d["protection_scan"])
             if "auto_repair" in d:
                 c["auto_repair"] = bool(d["auto_repair"])
-            if "auto_report" in d:
-                c["auto_report"] = bool(d["auto_report"])
+            if "portal_reports" in d:
+                c["portal_reports"] = bool(d["portal_reports"])
             if "chd_copy" in d:
                 c["chd_copy"] = bool(d["chd_copy"])
             if str(d.get("update_check_hours", "")).isdigit():
@@ -4652,6 +4730,8 @@ def main():
         pass
     global SERVER, REQUIRE_ACTIVATION
     REQUIRE_ACTIVATION = True                            # an installed copy works only once this PC is activated
+    import tools as _tools
+    _tools.MIRROR = (activation.portal(cfg()), lambda: get_secret(activation.TOKEN_NAME))   # helpers: portal first
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
     SERVER = srv
     port = srv.server_address[1]
