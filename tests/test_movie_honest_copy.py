@@ -188,6 +188,21 @@ class HonestCopyTests(unittest.TestCase):
         self.assertFalse((self.dest / "original/readme.txt").exists())
         self.assertIn("outside the disc", readrecord.load(str(self.dest))["not_copied"][0]["error"])
 
+    @unittest.skipIf(os.name == "nt", "Windows discs have no links")
+    def test_linked_folders_are_listed_not_followed(self):
+        private = Path(self.temp.name) / "private"
+        private.mkdir()
+        (private / "secret.txt").write_text("private")
+        (self.src / "outside").symlink_to(private)
+        real = next(p for p in self.src.iterdir() if p.is_dir() and not p.is_symlink())
+        (self.src / "again").symlink_to(real)
+        self.backup()
+        self.assertFalse((self.dest / "original/outside").exists())
+        self.assertFalse((self.dest / "original/again").exists())
+        m = readrecord.load(str(self.dest))
+        self.assertEqual([x["path"] for x in m["unlisted_folders"]], ["outside"])
+        self.assertEqual(m["status"], "COMPLETED_WITH_READ_ERRORS")
+
     @unittest.skipIf(os.name == "nt", "names Windows does not allow")
     def test_odd_linux_file_names_do_not_break_the_copy(self):
         for n in ("1: intro.txt", "back\\slash.txt", os.fsdecode(b"caf\xe9.txt")):

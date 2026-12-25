@@ -113,7 +113,7 @@ class MovieHealthTests(unittest.TestCase):
         res, text = self.report()
         self.assertEqual((res["damaged"], res["incomplete"]), (0, 1))
         self.assertIn("[!TIP]", text)
-        self.assertIn("not complete copies", text)
+        self.assertIn("not proven complete", text)
         self.assertIn("3 sector(s) could not be read", text)
         self.assertEqual(fixity.last(self.lib)["incomplete"], 1)
 
@@ -124,7 +124,7 @@ class MovieHealthTests(unittest.TestCase):
         res, text = self.report()
         self.assertEqual((res["damaged"], res["incomplete"]), (1, 1))
         self.assertIn("changed or went missing", text)
-        self.assertIn("not complete copies", text)
+        self.assertIn("not proven complete", text)
         self.assertNotIn("[!TIP]", text)
 
     def test_a_clean_movie_is_not_called_equal_to_its_disc(self):
@@ -210,7 +210,7 @@ class MovieHealthTests(unittest.TestCase):
                                           recheck_standard_reads=lambda: [], **quiet), redirect_stdout(out):
             cdarchive.cmd_health(argparse.Namespace(quick=False, repair=False))
         self.assertIn("1 damaged", out.getvalue())
-        self.assertIn("not a complete copy", out.getvalue())
+        self.assertIn("not proven complete", out.getvalue())
 
 
 if __name__ == "__main__":

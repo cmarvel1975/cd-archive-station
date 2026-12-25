@@ -31,7 +31,8 @@ class Backup(unittest.TestCase):
         r = portal.backup(str(self.data), str(self.out), keep=14)
         p = Path(r["path"])
         self.assertTrue(p.is_file())
-        self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
+        if os.name == "posix":                    # the portal runs on Linux; Windows has no owner-only mode bits
+            self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
         db = sqlite3.connect(p)
         self.assertEqual(db.execute("pragma integrity_check").fetchone()[0], "ok")
         self.assertEqual(db.execute("select count(*) from invites").fetchone()[0], 1)

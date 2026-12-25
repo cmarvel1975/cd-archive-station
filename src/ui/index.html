@@ -2451,7 +2451,7 @@ async function loadHealth() {
   $('#health-t').textContent = h.never ? 'Never checked. A check re-reads every saved file and finds any that changed on disk since it was saved.'
     : h.damaged ? `${h.damaged} disc folder${h.damaged === 1 ? ' has' : 's have'} damaged or missing files: ${h.bad.slice(0, 4).join(', ')}${h.bad.length > 4 ? '…' : ''}${when}. See LIBRARY_HEALTH.md in the library folder.`
     : `All ${h.checked} disc folder${h.checked === 1 ? '' : 's'} unchanged${when}.` + (h.due ? ' Time for a new check (every 6 months).' : '');
-  if (h.incomplete) $('#health-t').textContent += ` ${h.incomplete} ${h.incomplete === 1 ? 'is not a complete copy' : 'are not complete copies'}: parts of the disc could not be read. Keep ${h.incomplete === 1 ? 'that disc' : 'those discs'}.`;
+  if (h.incomplete) $('#health-t').textContent += ` ${h.incomplete} ${h.incomplete === 1 ? 'has' : 'have'} parts of the disc that could not be read or proven: keep ${h.incomplete === 1 ? 'that disc' : 'those discs'} (list in LIBRARY_HEALTH.md).`;
   if (h.record_damaged) $('#health-t').textContent += ` For ${h.record_damaged} the record of the read is damaged: see LIBRARY_HEALTH.md.`;
   $('#health-t').title = $('#health-t').textContent;
   const fix = $('#health-fix'); if (fix) { fix.style.display = h.repairable ? '' : 'none'; fix.textContent = `Repair ${h.repairable} disc(s) from recovery files`;

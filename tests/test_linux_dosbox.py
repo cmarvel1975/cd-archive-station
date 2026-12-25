@@ -44,7 +44,7 @@ class DosboxLinuxTests(unittest.TestCase):
         spec = dict(tools.DOSBOX_LINUX, sha256=hashlib.sha256(data).hexdigest())
         with patch.object(tools, "DOSBOX_LINUX", spec), patch.object(tools, "_get", return_value=data):
             exe = tools.dosbox_download_linux()
-        self.assertTrue(exe.endswith("/dosbox"))
+        self.assertEqual(os.path.basename(exe), "dosbox")
         self.assertTrue(os.access(exe, os.X_OK))
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "evil")))
         self.assertFalse(os.path.exists(os.path.join(os.path.dirname(self.tmp.name), "evil")))

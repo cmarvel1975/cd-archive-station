@@ -12,6 +12,9 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import winerun  # noqa: E402
 
+# Wine names its drives with folders called "c:" and "d:". Windows reads such a name as a drive, so these run on Linux.
+WINE_DRIVES = "Wine's d: folder cannot be made on Windows"
+
 
 class FakeRun:
     """Records Wine commands; 'wineboot' lays out a prefix like Wine does."""
@@ -57,6 +60,7 @@ class PrefixTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    @unittest.skipIf(os.name == "nt", WINE_DRIVES)
     def test_new_prefix_is_made_once_and_closed_off_from_home(self):
         winerun.init_prefix(self.pfx, "winxp", wine="/usr/bin/wine", run=self.run)
         boots = [c for c, _ in self.run.calls if "wineboot" in c]
@@ -71,12 +75,14 @@ class PrefixTests(unittest.TestCase):
         winerun.init_prefix(self.pfx, "winxp", wine="/usr/bin/wine", run=self.run)
         self.assertEqual(len([c for c, _ in self.run.calls if "wineboot" in c]), 1)
 
+    @unittest.skipIf(os.name == "nt", WINE_DRIVES)
     def test_windows_version_is_set(self):
         winerun.init_prefix(self.pfx, "win98", wine="/usr/bin/wine", run=self.run)
         reg = [c for c, _ in self.run.calls if "reg" in c and "Version" in c]
         self.assertTrue(reg)
         self.assertIn("win98", reg[-1])
 
+    @unittest.skipIf(os.name == "nt", WINE_DRIVES)
     def test_cd_drive_has_the_discs_label_and_serial(self):
         os.makedirs(self.pfx)
         winerun.init_prefix(self.pfx, "winxp", wine="/usr/bin/wine", run=self.run)
@@ -93,6 +99,7 @@ class PrefixTests(unittest.TestCase):
         self.assertIn("/reg:64", drv[-1])                   # without it the setting lands in Wow6432Node
         self.assertIn("cdrom", drv[-1])
 
+    @unittest.skipIf(os.name == "nt", WINE_DRIVES)
     def test_cd_drive_follows_a_new_mount_folder(self):
         winerun.init_prefix(self.pfx, "winxp", wine="/usr/bin/wine", run=self.run)
         a = os.path.join(self.tmp.name, "a")
@@ -107,6 +114,7 @@ class PrefixTests(unittest.TestCase):
 
 
 class CdemuDriveTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", WINE_DRIVES)
     def test_real_drive_device_gives_wine_cd_music(self):
         with tempfile.TemporaryDirectory() as d:
             pfx = os.path.join(d, "wine")
@@ -254,6 +262,7 @@ class WineserverTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, patch.object(winerun.shutil, "which", return_value=None):
             self.assertIsNone(winerun.wineserver_for(os.path.join(d, "wine"), roots=(d,)))
 
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "watches processes through /proc")
     def test_wait_without_wineserver_watches_the_prefix_processes(self):
         import subprocess as sp
         with tempfile.TemporaryDirectory() as pfx:

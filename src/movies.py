@@ -733,13 +733,22 @@ def next_disc(movies_root, package):
     return max(nums, default=0) + 1
 
 
+def _leads_off(path, root):
+    """True for a link whose target is not on the disc."""
+    if not os.path.islink(path):
+        return False
+    real, top = os.path.realpath(path), os.path.realpath(root)
+    try:
+        return os.path.commonpath([real, top]) != top
+    except ValueError:                             # another drive (Windows)
+        return True
+
+
 def _source_problem(path, root):
     """"" when the disc lets this file be opened, else why not (3 tries, like a sector). A link that leads off the disc
     is not followed: on Linux a disc can carry one to any file of this computer."""
-    if os.path.islink(path):
-        real, top = os.path.realpath(path), os.path.realpath(root)
-        if os.path.commonpath([real, top]) != top:
-            return "a link that points outside the disc"
+    if _leads_off(path, root):
+        return "a link that points outside the disc"
     why = ""
     for _ in range(3):
         try:
@@ -837,12 +846,18 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         ff = tools.ffmpeg(log=lambda m: status(m, 0))
         # 1. the original: the whole disc as it is, or the picked files
         src_root = scan_result["source"] if os.path.isdir(scan_result["source"]) else os.path.dirname(scan_result["source"])
-        folders, unlisted = [], []
+        folders, unlisted, linked = [], [], []
         if scan_result["whole_disc"]:
             files = []
             for dp, dns, fs in os.walk(src_root, onerror=unlisted.append):
                 dns.sort()
-                folders += [os.path.join(dp, d) for d in dns]
+                for d in [os.path.join(dp, d) for d in dns]:
+                    if not os.path.islink(d):
+                        folders.append(d)
+                    elif _leads_off(d, src_root):
+                        linked.append({"path": _rel(d, src_root), "error": "a link that points outside the disc"})
+                    else:                            # what it shows is copied under its real name
+                        L(f"  {_rel(d, src_root)} is a link to another folder of the disc: not copied twice")
                 files += [os.path.join(dp, f) for f in sorted(fs)]
         else:
             files = [f for i in items for f in i["files"]]
@@ -855,7 +870,7 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         done = [0]
         bad = 0
         copied, records, not_copied = {}, [], []
-        unlisted = [{"path": _rel(e.filename or src_root, src_root), "error": e.strerror or str(e)} for e in unlisted]
+        unlisted = [{"path": _rel(e.filename or src_root, src_root), "error": e.strerror or str(e)} for e in unlisted] + linked
         for u in unlisted:
             L(f"  folder {u['path']} can't be read ({u['error']}): whatever it holds is not in the copy")
         needed = {f for i in items for f in i["files"]}

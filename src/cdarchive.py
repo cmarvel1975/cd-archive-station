@@ -1264,11 +1264,12 @@ def cmd_health(a):
     except Exception as e:                       # noqa: BLE001  the health check result still counts
         applog(f"recheck of standard reads failed: {e!r}", "WARN")
     c = res["counts"]
-    txt = (f"{res['checked']} disc folder(s) checked: " + ("every file unchanged" if not res["damaged"] else
+    fine = "every file has its saved size (contents not read)" if a.quick else "every file unchanged"
+    txt = (f"{res['checked']} disc folder(s) checked: " + (fine if not res["damaged"] else
            f"{res['damaged']} damaged ({c['changed']} changed, {c['size']} different size, {c['missing']} missing, "
            f"{c['unreadable']} could not be checked): see LIBRARY_HEALTH.md"))
     if res["incomplete"]:
-        txt += f"; {res['incomplete']} not a complete copy (parts of the disc could not be read)"
+        txt += f"; {res['incomplete']} not proven complete (parts of the disc could not be read or proven)"
     if res["record_damaged"]:
         txt += f"; {res['record_damaged']} with a damaged record of the read"
     if repaired:

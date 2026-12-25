@@ -15,6 +15,9 @@ import mountplay  # noqa: E402
 import station_ui  # noqa: E402
 import winerun  # noqa: E402
 
+# Wine names its drives with folders called "c:" and "d:". Windows reads such a name as a drive, so these run on Linux.
+WINE_DRIVES = "Wine's d: folder cannot be made on Windows"
+
 
 class WineFlowTests(unittest.TestCase):
     def setUp(self):
@@ -60,6 +63,7 @@ class WineFlowTests(unittest.TestCase):
     def info(self):
         return {"settings": mountplay.settings(self.lib, "Alien Legacy"), "installers": ["SETUP.EXE"]}
 
+    @unittest.skipIf(os.name == "nt", WINE_DRIVES)
     def test_install_then_play(self):
         ok, msg = station_ui.wine_op("windows_setup", "Alien Legacy", "1", "/lib/G.iso", self.info(), {})
         self.assertTrue(ok, msg)
@@ -103,6 +107,7 @@ class WineFlowTests(unittest.TestCase):
         self.assertTrue(ok, msg)
         self.assertEqual(self.wait_job()["stage"], "done")
 
+    @unittest.skipIf(os.name == "nt", WINE_DRIVES)
     def test_cnc_ddraw_switch_goes_beside_the_game_and_comes_off_again(self):
         import wineextras
         self.installed()
@@ -126,6 +131,7 @@ class WineFlowTests(unittest.TestCase):
             self.assertEqual(placed[-1], ("off", "cncddraw"))
             self.assertFalse(mountplay.settings(self.lib, "Alien Legacy").get("wine_cncddraw"))
 
+    @unittest.skipIf(os.name == "nt", WINE_DRIVES)
     def test_dxvk_needs_vulkan(self):
         import wineextras
         self.installed()

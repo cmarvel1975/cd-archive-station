@@ -206,7 +206,7 @@ def save(lib, res, now=None):
 
 READS = (("proven", "Proven: every file matched the disc's own sector checksums"),
          ("unverified", "Read without errors, not compared with the disc"),
-         ("incomplete", "**Parts of the disc could not be read**"),
+         ("incomplete", "**Parts of the disc could not be read or proven**"),
          ("invalid", "**The record of the read is damaged**"),
          ("download", "Downloaded, never read from a disc here"),
          ("not_recorded", "Nothing recorded (an older or added copy)"))
@@ -221,13 +221,13 @@ def _read_section(res, partial, unclear):
          "| When it was read | Discs |", "|---|---|"]
     L += [f"| {text} | {reads[k]:,} |" for k, text in READS if reads.get(k)]
     if partial:
-        L += ["", "> [!WARNING]", f"> **{len(partial)} saved disc(s) are not complete copies**, even where every "
+        L += ["", "> [!WARNING]", f"> **{len(partial)} saved disc(s) are not proven complete**, even where every "
               "checksum matches. Keep the original discs.", ""]
         for x in partial:
             n, lost = x["read"]["unreadable_sectors"], x["read"]["not_copied"]
             what = "; ".join(([f"{n:,} sector(s) could not be read or proven"] if n else [])
                              + ([f"{lost} file(s) or folder(s) could not be copied"] if lost else []))
-            L.append(f"- `{x['dir']}`: {what or x['read']['recorded']}")
+            L.append(f"- `{x['dir']}`: {what or 'saved with parts that could not be proven'}")
     if unclear:
         L += ["", "> [!WARNING]", f"> **For {len(unclear)} saved disc(s) the record of the read is damaged**, so it is not "
               "known whether the copy is complete. Keep the original discs.", ""]
