@@ -17,6 +17,15 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(sorted(src - set(build_msi.APP_FILES)), [])
         self.assertEqual(sorted(src - set(build_installer.APP_FILES)), [])
 
+    def test_libdvdcss_runtime_module_is_shipped_but_binaries_are_not(self):
+        import build_installer
+        import build_msi
+        self.assertIn("dvdcss.py", build_msi.APP_FILES)
+        self.assertIn("dvdcss.py", build_installer.APP_FILES)
+        forbidden = {"libdvdcss-2.dll", "libdvdcss.so.2", "libdvdcss.2.dylib"}
+        self.assertTrue(forbidden.isdisjoint(build_msi.APP_FILES))
+        self.assertTrue(forbidden.isdisjoint(build_installer.APP_FILES))
+
 
 class PagesAreShipped(unittest.TestCase):
     """A locked copy shows ui/activate.html: an installer without it would open on an error page."""
