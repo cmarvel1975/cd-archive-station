@@ -598,6 +598,8 @@ PRODUCTS = [
                               "multi-server downloads."),
          ("Play and share", "Mounts and plays games (DOSBox and Wine helpers included) and shares a library with "
                             "invited friends, straight from PC to PC."),
+         ("Off-site vault", "Copies the whole library to an external disk, a NAS or a synced cloud folder, checks every "
+                            "file after writing it, keeps older versions and never deletes anything."),
      ]},
     {"slug": "dead-zombie-mining-co", "name": "Dead Zombie Mining Co.", "brand": "dzmc", "logo": "/static/dzmc-logo.svg",
      "tag": "Our own mining pool, with desktop apps for Windows, Linux and macOS.",
@@ -637,13 +639,39 @@ def page(title, body, user=None, brand="cdas"):
 </body></html>"""
 
 
+STEPS = [("Get an invite", "An admin sends you a one-time link. There is no public sign-up."),
+         ("Sign in and make your key", "Choose a password, turn on two-step sign-in if you like, and make an activation "
+                                       "key. One key works on up to 3 PCs."),
+         ("Download and activate", "Install the app, paste the key once, and updates arrive from here by themselves.")]
+
+
+def steps_html():
+    return '<ol class="steps3">' + "".join(
+        f'<li class="step"><span class="n" aria-hidden="true">{i}</span><h3>{esc(a)}</h3><p>{esc(b)}</p></li>'
+        for i, (a, b) in enumerate(STEPS, 1)) + "</ol>"
+
+
+TRUST = [("Staff only", "Accounts come from an admin's invite; activation keys are tied to a person and can be turned off."),
+         ("Checked downloads", "Every file is listed with its SHA-256, and the apps check each update before installing it."),
+         ("Updates to activated PCs only", "The update feed answers only PCs with a working activation."),
+         ("Safer sign-in", "Passwords are stored as scrypt hashes, tries are rate limited, and two-step sign-in is one click away.")]
+
+
 def home_page(user):
     cards = "".join(f"""<a class="pcard" data-brand="{p['brand']}" href="/software/{p['slug']}">
 <img src="{p['logo']}" alt="" width="44" height="44"><span class="pname">{esc(p['name'])}</span><span class="ptag">{esc(p['tag'])}</span><span class="go">Read more</span></a>"""
                     for p in PRODUCTS)
-    return page("Our software", f"""<section class="hero"><h1>The software we build and use</h1>
-<p class="lead">Everything here is made in-house for our own work. Staff can sign in to download it and get an
-activation key; nothing is sold or sent outside the company.</p></section><section class="grid">{cards}</section>""", user)
+    go = ('<a class="btn primary" href="/portal">Open my portal</a>' if user else
+          '<a class="btn primary" href="/login">Staff sign in</a>')
+    trust = "".join(f'<div class="tr"><h3>{esc(a)}</h3><p>{esc(b)}</p></div>' for a, b in TRUST)
+    return page("Our software", f"""<section class="hero home"><p class="kicker">GeneticRX Software</p>
+<h1>The software we build and use</h1>
+<p class="lead">Everything here is made in-house for our own work: preserving our discs and media, running our mining
+pool and our game world. Staff sign in to download it and get an activation key; nothing is sold or sent outside the
+company.</p><p class="ctas">{go}<a class="btn" href="/software/{PRODUCT}">About CD Archive Station</a></p></section>
+<section aria-labelledby="h-sw"><h2 id="h-sw" class="sec">Our software</h2><div class="grid">{cards}</div></section>
+<section aria-labelledby="h-how"><h2 id="h-how" class="sec">How staff get it</h2>{steps_html()}</section>
+<section aria-labelledby="h-trust"><h2 id="h-trust" class="sec">Built to be trusted</h2><div class="trust">{trust}</div></section>""", user)
 
 
 def product_page(p, user):
@@ -655,8 +683,10 @@ def product_page(p, user):
     elif p.get("link"):
         extra = f'<p class="cta"><a class="btn" href="{esc(p["link"][1])}" rel="noopener">Open {esc(p["link"][0])}</a></p>'
     logo = f'<img src="{p["logo"]}" alt="" width="72" height="72">' if p["logo"] else '<span class="mono" aria-hidden="true"></span>'
+    how = f'<section aria-labelledby="h-how"><h2 id="h-how" class="sec">How staff get it</h2>{steps_html()}</section>' \
+        if p["slug"] == PRODUCT else ""
     return page(p["name"], f"""<section class="hero prod" data-brand="{p['brand']}">{logo}<div><h1>{esc(p['name'])}</h1>
-<p class="lead">{esc(p['tag'])}</p></div></section><section class="feats">{pts}</section>{extra}""", user, p["brand"])
+<p class="lead">{esc(p['tag'])}</p></div></section><section class="feats">{pts}</section>{extra}{how}""", user, p["brand"])
 
 
 def form_page(title, inner, user=None, error=None):
