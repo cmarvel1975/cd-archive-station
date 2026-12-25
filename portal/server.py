@@ -1129,6 +1129,48 @@ def invite_form(code, email, error=None):
 <button class="btn primary">Create my account</button></form>""", error=error)
 
 
+def backup(data, to, keep=14, stamp=None):
+    """A consistent copy of portal.db made with SQLite's online backup (safe while the portal runs), checked with
+    integrity_check and row counts, readable by the portal account only, newest `keep` kept."""
+    os.makedirs(to, mode=0o700, exist_ok=True)
+    stamp = stamp or time.strftime("%Y%m%d-%H%M")
+    dest = os.path.join(to, f"portal-{stamp}.db")
+    tmp = dest + ".part"
+    src = sqlite3.connect(os.path.join(data, "portal.db"))
+    try:
+        old = os.umask(0o077)
+        try:
+            out = sqlite3.connect(tmp)
+        finally:
+            os.umask(old)
+        with out:
+            src.backup(out)
+        tables = [r[0] for r in src.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%'")]
+        want = {t: src.execute(f'select count(*) from "{t}"').fetchone()[0] for t in tables}
+        ok = out.execute("pragma integrity_check").fetchone()[0]
+        got = {t: out.execute(f'select count(*) from "{t}"').fetchone()[0] for t in tables}
+        out.close()
+    finally:
+        src.close()
+    if ok != "ok" or got != want:
+        os.remove(tmp)
+        raise SystemExit(f"backup check failed: integrity {ok}, rows {got} != {want}")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, dest)
+    h = hashlib.sha256(open(dest, "rb").read()).hexdigest()
+    with open(dest + ".sha256", "w", encoding="utf-8") as f:
+        f.write(f"{h}  {os.path.basename(dest)}\n")
+    os.chmod(dest + ".sha256", 0o600)
+    olds = sorted(x for x in os.listdir(to) if x.startswith("portal-") and x.endswith(".db"))
+    for x in olds[:-keep] if keep > 0 else []:
+        for y in (x, x + ".sha256"):
+            try:
+                os.remove(os.path.join(to, y))
+            except OSError:
+                pass
+    return {"path": dest, "sha256": h, "rows": got}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1158,7 +1200,15 @@ def main(argv=None):
     r.add_argument("--open", action="store_true", help="only reports not marked fixed")
     r.add_argument("--since", type=int, default=0, help="unix time: only reports seen since then")
     r.add_argument("--limit", type=int, default=50)
+    b = sub.add_parser("backup", help="checked copy of the portal database (nightly timer); keeps the newest --keep")
+    b.add_argument("--data", required=True)
+    b.add_argument("--to", required=True)
+    b.add_argument("--keep", type=int, default=14)
     a = ap.parse_args(argv)
+    if a.cmd == "backup":
+        r = backup(a.data, a.to, a.keep)
+        print(json.dumps({"path": r["path"], "sha256": r["sha256"], "rows": r["rows"]}))
+        return
     S = Store(a.data)
     if a.cmd == "reports":
         print(json.dumps([{"id": x["id"], "title": x["title"], "kind": x["kind"], "action": x["action"],
