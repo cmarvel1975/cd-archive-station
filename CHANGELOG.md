@@ -1,6 +1,11 @@
 # Changelog
 
-## [0.26.1] - 2026-12-25
+## [0.26.2] - 2026-12-25
+
+### Fixed
+- The staff portal now answers a problem report that is a little too big (over 512 KB) with a clear "too big" reply, instead of cutting the connection while the PC is still sending. This also let the 0.26.1 release build pass: 0.26.1 itself was never published, so 0.26.2 carries everything listed under 0.26.1 below.
+
+## [0.26.1] - 2026-12-25 (not released)
 
 ### Changed
 - **No more GitHub in the app.** The GitHub token box and the "send crash reports as GitHub issues" switch are gone from Settings.

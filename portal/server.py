@@ -804,6 +804,15 @@ class Portal(BaseHTTPRequestHandler):
         except ValueError:
             return None
         if not 0 <= n <= limit:
+            if limit < n <= 4 * limit:              # a bit too big: read it away first, so the sender gets our
+                left = n                            # answer instead of a broken connection mid-upload
+                while left > 0:
+                    got = self.rfile.read(min(left, 1 << 16))
+                    if not got:
+                        break
+                    left -= len(got)
+            else:
+                self.close_connection = True
             return None
         try:
             return json.loads(self.rfile.read(n) or b"{}")

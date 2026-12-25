@@ -52,6 +52,27 @@ class Reports(base.PortalTests):
         big = {**REP, "fingerprint": "b" * 12, "body": "x" * (600 * 1024)}
         self.assertEqual(self.api("/api/v1/report", big, tok)[0], 400)                # over the size limit
 
+    def test_a_slightly_too_big_report_gets_an_answer_not_a_broken_upload(self):
+        """Release run 51700327539 (runner, Python 3.14): the portal answered 400 before reading the body and
+        closed, so the PC's upload broke with BrokenPipeError instead of reading "over 512 KB"."""
+        import socket
+        import time
+        sid, csrf, tok = self.pc()
+        body = json.dumps({**REP, "body": "x" * (600 * 1024)}).encode()
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        s.sendall(f"POST /api/v1/report HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {tok}\r\n"
+                  f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n".encode())
+        time.sleep(0.5)                                        # the server has seen the length by now
+        s.sendall(body)                                        # must not break: the server reads it away
+        reply = b""
+        while b"\r\n\r\n" not in reply:
+            got = s.recv(4096)
+            if not got:
+                break
+            reply += got
+        s.close()
+        self.assertTrue(reply.startswith(b"HTTP/1.0 400") or reply.startswith(b"HTTP/1.1 400"), reply[:80])
+
     def test_only_admins_read_them_and_text_is_escaped(self):
         sid, csrf, tok = self.pc()
         self.api("/api/v1/report", {**REP, "body": "<script>alert(1)</script>"}, tok)
