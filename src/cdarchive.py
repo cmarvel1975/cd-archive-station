@@ -39,7 +39,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.27.2"
+APP_VERSION = "0.27.1"
 
 
 def library_root(c):
@@ -1610,19 +1610,11 @@ def cmd_refine(a):
     if old.get("volume_serial") and vi.get("serial") and old["volume_serial"] != vi["serial"]:
         print(f"ERROR the disc in the drive ({vi.get('label') or 'no label'}) is not {old.get('title') or pkg} disc {a.disc}")
         sys.exit(6)
-    area = getattr(a, "area", False)
-    if area:
-        todo = deepread.area_todo(res, os.path.join(ddir, f"{base} (Track 01).bin"))
-        if not todo:
-            print("Nothing to do: this disc's copy protection area is already read to the end.")
-            return
-        log_session(f"START finishing the protection area of {pkg} disc {nn}: {len(todo)} sector(s)")
-    else:
-        todo = deepread.unproven_lbas(res, os.path.join(ddir, f"{base} (Track 01).bin"))
-        if not todo:
-            print("Nothing to do: every sector of this disc is already proven.")
-            return
-        log_session(f"START second try {pkg} disc {nn}: {len(todo)} damaged sector(s), plan {a.plan}")
+    todo = deepread.unproven_lbas(res, os.path.join(ddir, f"{base} (Track 01).bin"))
+    if not todo:
+        print("Nothing to do: every sector of this disc is already proven.")
+        return
+    log_session(f"START second try {pkg} disc {nn}: {len(todo)} damaged sector(s), plan {a.plan}")
     t0 = time.time()
 
     def find_games(sizes):
@@ -1637,12 +1629,8 @@ def cmd_refine(a):
     deepread.LOG = os.path.join(ddir, "read_log.jsonl")
     old_nn = set(res.get("nested_notes") or [])
     try:
-        if area:
-            r, got = deepread.finish_area(DRIVE, ddir, base, res, progress=lambda m: stage(base, m),
-                                          find_games=find_games, budget_min=a.budget)
-        else:
-            r, got = deepread.refine(DRIVE, ddir, base, res, progress=lambda m: stage(base, m), find_games=find_games,
-                                     plan=a.plan, budget_min=a.budget)
+        r, got = deepread.refine(DRIVE, ddir, base, res, progress=lambda m: stage(base, m), find_games=find_games,
+                                 plan=a.plan, budget_min=a.budget)
     except deepread.NotTheSameDisc as e:
         print(f"ERROR {e}")
         sys.exit(6)
@@ -1681,27 +1669,17 @@ def cmd_refine(a):
                     "proven_sectors": r["tracks"][0]["proven"],
                     "sha256": hs[os.path.basename(iso)]["sha256"] if os.path.exists(iso) else old.get("sha256", ""),
                     "redump": (f"{r['redump_game']}: {sum(per)}/{len(per)} tracks" if r.get("redump_game") else old.get("redump", "")),
-                    "notes": "; ".join([verdict, (f"protection area finished: {len(got)} more sector(s) read" if area else
-                                                  f"second try: {len(got)} of {len(todo)} damaged sector(s) came back")]
+                    "notes": "; ".join([verdict, f"second try: {len(got)} of {len(todo)} damaged sector(s) came back"]
                                        + r.get("nested_notes", [])
                                        + [x for x in str(old.get("notes", "")).split("; ")[1:]
-                                          if x and not x.startswith(("second try:", "protection area finished:"))
-                                          and x not in old_nn
+                                          if x and not x.startswith("second try:") and x not in old_nn
                                           and x not in r.get("nested_notes", [])][:6]),
                     "impact": ("none" if not bad else f"{len(real)} file(s)" if real else "outside files")})
         append_inventory(row)
         update_pkg_md(pkg, old.get("title") or pkg)
-    what = "protection area" if area else "second try"
-    log_session(f"END {what} {pkg} disc {nn}: {len(got)} of {len(todo)} read, {status}, {int(time.time() - t0)} s")
+    log_session(f"END second try {pkg} disc {nn}: {len(got)} of {len(todo)} back, {status}, {int(time.time() - t0)} s")
     cmd_report(None)
-    if area:
-        p = r.get("protection") or {}
-        left = int(p.get("unreadable", 0)) + int(p.get("not_read", 0))
-        stage(base, f"Finished: {len(got):,} more sector(s) of the protection area read; {left:,} this drive can't "
-                    f"read stay stored the redump way; {status}"
-                    + ("; redump.org: exact match" if r.get("redump_exact") else ""))
-    else:
-        stage(base, f"Finished: {len(got)} of {len(todo)} damaged sector(s) came back; {status}")
+    stage(base, f"Finished: {len(got)} of {len(todo)} damaged sector(s) came back; {status}")
     if a.eject:
         cmd_eject(None)
 
@@ -1799,14 +1777,7 @@ def cmd_prove(a):
 
 
 # ---------------------------------------------------------------- deep read (0.6)
-def _protected_verdict(p, notes=()):
-    import protrecord
-    if not protrecord.area_complete({"protection": p, "notes": list(notes)}):
-        return (f"Every file on the disc is proven by its own checksum. The disc carries {p['name']} copy protection, "
-                f"and the read reached its time limit inside the protection area: {p.get('not_read', 0):,} of its "
-                f"{p.get('sectors', 0):,} sectors were never read (only stand-ins). Put the disc in and press Finish "
-                "the protection area to read them. Installing from the image works; the game's own disc check may "
-                "still ask for the original disc.")
+def _protected_verdict(p):
     return (f"Every file on the disc is proven by its own checksum. The disc carries {p['name']} copy protection: "
             f"{p['unreadable'] + p['not_read']:,} sector(s) in its protection area are unreadable on purpose and are "
             "kept as blanks, so this copy will not match redump.org bit for bit. Installing from the image works; "
@@ -1879,7 +1850,7 @@ def _verdict(r, imp):
                                             if r.get("redump_data") else ""))
     p = r.get("protection") or {}
     if not bad and (p.get("unreadable") or p.get("not_read")):
-        return _protected_verdict(p, r.get("notes") or [])
+        return _protected_verdict(p)
     if not bad:
         rec = sum(t.get("recovered", 0) for t in r["tracks"])
         return ("Every sector is proven by its own checksum (EDC)"
@@ -3147,6 +3118,34 @@ def cmd_eject(a):
     print("EJECT", "OK" if ok else "FAILED", method, code)
 
 
+def cmd_movie_css(a):
+    c = hostos.read_config(CONFIG)
+    if a.enabled is not None:
+        c["movie_css_enabled"] = a.enabled
+    if a.library is not None:
+        c["movie_css_library_path"] = a.library
+    if a.method is not None:
+        c["movie_css_method"] = a.method
+    if a.cache is not None:
+        c["movie_css_cache"] = a.cache
+    if a.verbose:
+        c["movie_css_verbose"] = 1
+    if a.quiet:
+        c["movie_css_verbose"] = 0
+    tmp = CONFIG + ".tmp"
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(c, f, indent=2)
+    if hostos.LINUX:
+        os.chmod(tmp, 0o600)
+    os.replace(tmp, CONFIG)
+    print("CSS access-copy decryption:", "enabled" if c.get("movie_css_enabled") else "disabled")
+    print("libdvdcss path:", c.get("movie_css_library_path") or "(automatic search)")
+    print("DVDCSS_METHOD:", c.get("movie_css_method", os.environ.get("DVDCSS_METHOD", "key")))
+    print("DVDCSS_CACHE:", c.get("movie_css_cache") or os.environ.get("DVDCSS_CACHE") or "(library default)")
+    print("DVDCSS_VERBOSE:", c.get("movie_css_verbose", os.environ.get("DVDCSS_VERBOSE", 0)))
+
+
 def main():
     import activation
     import tools
@@ -3154,6 +3153,16 @@ def main():
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="c", required=True)
     sp.add_parser("status")
+    css = sp.add_parser("movie-css", help="configure optional user-supplied libdvdcss for DVD movie access copies")
+    css_mode = css.add_mutually_exclusive_group()
+    css_mode.add_argument("--enable", dest="enabled", action="store_true")
+    css_mode.add_argument("--disable", dest="enabled", action="store_false")
+    css.set_defaults(enabled=None)
+    css.add_argument("--library", help="full path to libdvdcss-2.dll / libdvdcss.so.2 / libdvdcss.2.dylib")
+    css.add_argument("--method", choices=["key", "disc", "title"])
+    css.add_argument("--cache", help="DVDCSS_CACHE directory")
+    css.add_argument("--verbose", action="store_true", help="enable DVDCSS_VERBOSE")
+    css.add_argument("--quiet", action="store_true", help="disable DVDCSS_VERBOSE")
     w = sp.add_parser("wait"); w.add_argument("--timeout", type=int, default=600)
     sp.add_parser("inspect")
     i = sp.add_parser("image")
@@ -3196,8 +3205,6 @@ def main():
     rf.add_argument("--package", required=True); rf.add_argument("--disc", type=int, required=True)
     rf.add_argument("--plan", choices=["quick", "deep", "max"], default="deep")
     rf.add_argument("--budget", type=int, default=90, help="minutes allowed")
-    rf.add_argument("--area", action="store_true",
-                    help="finish reading the copy protection area instead (what a time limit left unread)")
     rf.add_argument("--eject", action="store_true")
     rp = sp.add_parser("repair", help="fixed copy: fill unproven sectors from byte-proven copies of the files")
     rp.add_argument("--package", required=True); rp.add_argument("--disc", type=int, required=True)
@@ -3236,7 +3243,7 @@ def main():
     gs_.add_argument("--mode", choices=["standard", "deep", "raw"], help="read engine (default: the station's setting)")
     sp.add_parser("report"); sp.add_parser("eject"); sp.add_parser("redump-update")
     a = ap.parse_args()
-    fn = {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
+    fn = {"status": cmd_status, "movie-css": cmd_movie_css, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
      "finish": cmd_finish, "set": cmd_set, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill,
      "deep": cmd_deep, "refine": cmd_refine, "prove": cmd_prove, "mountcheck": cmd_mountcheck, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
      "musiccheck": cmd_musiccheck, "music": cmd_music, "health": cmd_health, "vault": cmd_vault, "recovery": cmd_recovery, "chd": cmd_chd, "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
