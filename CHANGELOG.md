@@ -8,6 +8,9 @@
 - **Check the vault** reads every vault file again (due every 30 days; the Vault menu item shows a mark when it is due). **Restore test** copies a few files back, always including a disc image, and compares them.
 - The vault carries its own `SHA256SUMS.txt` and a `README.txt` on how to restore, so it can be checked and restored without the app (`sha256sum -c SHA256SUMS.txt`).
 
+### Changed
+- **Settings > Updates is tidier.** Activation and update status sit together in one box (who the PC is activated for, then the key and last check underneath), and all the buttons are in one row below it: Check for updates, Check activation (was "Check now"), and Sign this PC out on its own at the right.
+
 ## [0.26.2] - 2026-12-25
 
 ### Fixed

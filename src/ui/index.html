@@ -410,6 +410,11 @@ td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 .discbox{border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-top:14px;background:var(--panel2)}
 .discbox h3{font-size:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.ukv{display:grid;grid-template-columns:110px 1fr;gap:12px 16px;align-items:baseline;font-size:14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;margin-top:4px}
+.ukv .k{font-size:12px;color:var(--muted);font-weight:650;text-transform:uppercase;letter-spacing:.06em}
+.ukv .sub2{display:block;color:var(--muted);font-size:13px;margin-top:2px}
+.uacts{margin-top:14px}.uacts #u-actout{margin-left:auto}
+@media (max-width:520px){.ukv{grid-template-columns:1fr;gap:4px}.ukv .k:not(:first-child){margin-top:10px}.uacts #u-actout{margin-left:0}}
 .acts .btn{padding:7px 12px;font-size:13.5px}
 .subform{margin-top:12px;padding:12px;border-radius:12px;border:1px dashed var(--line2);display:none}
 .subform.on{display:block}
@@ -1121,13 +1126,16 @@ body:not(.lx) .lx-only{display:none!important}
       </div>
       <div class="card glass">
         <h2>Updates <span class="sub" id="u-ver"></span></h2>
-        <div class="fone" id="u-act"><span class="f" style="display:block;font-size:12.5px;color:var(--muted);margin:0 0 5px;font-weight:650;text-transform:uppercase;letter-spacing:.06em">Activation</span>
-          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span id="u-actstate" style="flex:1 1 220px;font-size:14px">…</span>
-          <button class="btn" id="u-actcheck">Check now</button><button class="btn danger" id="u-actout">Sign this PC out</button></div></div>
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <div class="ukv" id="u-act">
+          <span class="k">Activation</span><div id="u-actstate" role="status">…</div>
+          <span class="k">Updates</span><div role="status" aria-live="polite"><div id="u-msg">Not checked yet in this session.</div><div class="pbar" id="u-bar" style="visibility:hidden;max-width:320px;margin-top:8px" aria-hidden="true"><i></i></div></div>
+        </div>
+        <div class="acts uacts">
           <button class="btn primary" id="u-check">Check for updates</button>
           <button class="btn primary" id="u-install" style="display:none">Install update</button>
-          <span class="muted" id="u-msg" style="font-size:14px"></span><div class="pbar" id="u-bar" style="visibility:hidden;flex:1 1 160px;max-width:320px;margin-top:0" aria-hidden="true"><i></i></div></div>
+          <button class="btn" id="u-actcheck" title="Ask the staff portal whether this PC's activation is still good">Check activation</button>
+          <button class="btn danger" id="u-actout" title="Remove this PC's activation; the app stops working here until a key is pasted again">Sign this PC out</button>
+        </div>
         <div id="u-notes" class="muted" style="font-size:13px;margin-top:10px;max-height:120px;overflow:auto;white-space:pre-wrap;display:none"></div>
         <p class="muted" style="font-size:13px;margin-top:12px">Updates come only from the GeneticRX staff portal (<b id="u-portal">software.geneticrx.online</b>), and only to an activated PC. The activation is stored on this computer only (<span data-lx="in your desktop keyring">encrypted for your Windows account</span>).</p>
       </div>
@@ -3285,9 +3293,10 @@ function fillUpdates() {
   $('#u-ver').textContent = 'installed: v' + S.version;
   const a = S.activation || {};
   $('#u-portal').textContent = (a.portal || 'https://software.geneticrx.online').replace(/^https?:\/\//, '');
-  $('#u-actstate').textContent = a.active
-    ? 'Activated' + (a.name ? ' for ' + a.name : '') + (a.key ? ' with key ' + a.key : '') + (a.offline ? ' · can\'t reach the portal: works ' + a.days_left + ' more days without it' : a.last_ok ? ' · last checked ' + new Date(a.last_ok * 1000).toLocaleString() : '')
-    : (a.message || 'Not activated');
+  const det = [a.key ? 'Key ' + a.key : '', a.offline ? 'can\'t reach the portal: works ' + a.days_left + ' more days without it' : a.last_ok ? 'last checked ' + new Date(a.last_ok * 1000).toLocaleString() : ''].filter(Boolean).join(' · ');
+  $('#u-actstate').innerHTML = a.active
+    ? `<b style="color:var(--ok)">Activated</b>${a.name ? ' for ' + esc(a.name) : ''}${det ? `<span class="sub2">${esc(det)}</span>` : ''}`
+    : esc(a.message || 'Not activated');
   fillVt();
 }
 function fillVt() {
