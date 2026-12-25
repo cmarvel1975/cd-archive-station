@@ -218,3 +218,10 @@ says so.
 - Tests: test_protection_record (4, written first) and test_vault_app now checks the report is in the vault.
 - Chromium (/tmp/rb/prot.js, mock /api/disc) at 1440 and 390: SafeDisc disc shows a green "Kept as on the disc" line with the marker files; SecuROM disc shows an amber line asking to keep the original disc; no sideways scroll, no page errors.
 
+## T-2026-12-25-10 Protection areas read to the end (owner, 07:07 UTC: "top focus on the copy protection mechanisms") — 0.27.2
+- Finding (DigiDesktop, read-only check of the saved images): Mafia CD 1 had 9,436 sectors stored as the 0x55 stand-in, Battlefield 1942 discs 1 and 2 had 9,228 and 9,231. Their read results said why: protection area 10,000 sectors, read 564 / 922 / 921, unreadable 26-34, "time limit reached" (deep plan: 300 s). The other SafeDisc discs (Age of Myth 1-2, Hitman, Games Disk, Mafia 2-3) had only their 0-2 run-out sectors blank. Mafia CD 1 is the same size as redump.info's entry, so a finished area may match it exactly if this drive's unreadable sectors are the ones redump counts as errors.
+- Decision: deep reads get the same 2 h area budget as max (the owner wants exact copies; ~600 unreadable sectors x ~10 s on the GT50N). Skipped predicted runs are trimmed from both ends (one failed read per side), so no readable sector is left as a stand-in. New finish_area() + `cdarchive.py refine --area` + "Finish the protection area" button for discs saved earlier.
+- cdsector: ECC that differs from the standard is kept as read when the drive's C2 report says those bytes read cleanly (one read is enough); before, a single read had its parity rebuilt (Mafia CD 1: LBAs 314, 354, 567 inside the area). area_todo() also re-reads area sectors that had their parity rebuilt.
+- Tests: test_protection_finish (8, written first and seen failing), test_protection_record (+3). test_protection_read's drive-time bound for a dense fake area raised from 600 to 1,800 s because of the edge trim (the naive read costs > 6,000 s).
+- Not possible with this drive: reading the sectors SafeDisc makes unreadable (the GT50N has no scrambled/raw read). They stay stored the redump way.
+

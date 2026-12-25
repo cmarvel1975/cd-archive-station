@@ -70,8 +70,10 @@ class ProtectionReadTests(unittest.TestCase):
         bad = safedisc_like(*AREA)
         d = FakeDrive(COUNT, FILES, bad=bad, clock=Clock())
         res, took = self._image(d)
-        # without the protection reader this disc costs > 6,000 s of drive retries
-        self.assertLess(took, 600, f"took {took:.0f} s of drive time")
+        # without the protection reader this disc costs > 6,000 s of drive retries. Since 0.27.2 the edges of
+        # every skipped run are read too (one failed read per side, so every readable sector is in the image:
+        # owner, 12-25, "near exact"), which costs about twice the old 600 s on this dense fake area.
+        self.assertLess(took, 1800, f"took {took:.0f} s of drive time")
         self.assertEqual(res["bad_sectors"], 0)
         self.assertEqual(res["unrecovered"], [])
         files = [x for _, s, n in FILES for x in range(s, s + n)]

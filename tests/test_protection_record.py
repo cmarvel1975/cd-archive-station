@@ -57,3 +57,37 @@ class Report(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AreaRecordTests(unittest.TestCase):
+    def _r(self, **prot):
+        base = {"name": "SafeDisc 2.70.030", "markers": ["SECDRV.SYS"], "areas": [[256, 10256]],
+                "sectors": 10000, "read": 564, "unreadable": 26, "not_read": 9410}
+        base.update(prot)
+        return {"protection": base, "notes": []}
+
+    def test_time_limited_area_says_so_and_offers_the_finish(self):
+        r = self._r()
+        r["notes"] = ["copy protection area 256-10255: time limit reached, the rest was not read"]
+        s = protrecord.summary(r)
+        self.assertFalse(s["area"]["complete"])
+        self.assertIn("9,410", s["kept"])
+        self.assertIn("Finish the protection area", s["kept"])
+        self.assertIn("590 of 10,000 read", protrecord.area_text(s["area"]))
+
+    def test_finished_area_keeps_the_kept_as_on_the_disc_line(self):
+        s = protrecord.summary(self._r(read=9400, unreadable=600, not_read=0, complete=True))
+        self.assertTrue(s["area"]["complete"])
+        self.assertEqual(s["kept"], protrecord.KEPT)
+        self.assertIn("all 10,000 read", protrecord.area_text(s["area"]))
+
+    def test_report_lists_discs_still_to_finish(self):
+        with tempfile.TemporaryDirectory() as lib:
+            d = os.path.join(lib, "original", "Mafia", "Disc_01")
+            os.makedirs(d)
+            r = self._r(complete=False)
+            with open(os.path.join(d, "read_result.json"), "w") as f:
+                json.dump(r, f)
+            rep = protrecord.report(lib)
+        self.assertIn("Protection area", rep)
+        self.assertIn("Mafia disc 1", rep)

@@ -57,9 +57,11 @@ PROTECTION_RETRIES = 1        # read retry count asked of the drive inside copy-
 # readable ones take ~5 ms each even one at a time, but a 4-sector read holding ONE unreadable sector ran into
 # the 60 s command timeout and left the drive busy for another ~25 s. So protection areas are read one sector
 # at a time.
-# A full SafeDisc area (~600 unreadable sectors) takes ~1.5-2 h on such a drive: only the "max" plan waits
-# for that (and may then match redump exactly); the others keep what they could read in their time.
-AREA_BUDGET = {"quick": 60, "deep": 300, "max": 7200}
+# A full SafeDisc area (~600 unreadable sectors) takes ~1.5-2 h on such a drive. Owner, 12-25: protected discs
+# must be archived "near exact", so the deep read waits for that too (5 minutes had left 9,410 of Mafia CD 1's
+# 10,000 area sectors unread); only "quick" keeps what it could read in a minute. finish_area() completes an
+# area that an older read left unfinished.
+AREA_BUDGET = {"quick": 60, "deep": 7200, "max": 7200}
 # Damage outside protection areas (scratches): the first pass jumps past a failed chunk, doubling the jump while
 # reads keep failing (like ddrescue), and comes back afterwards to trim each skipped stretch from both ends.
 # Sector by sector through a scratched band costs ~10 s per sector on a slim drive: hours for one scratch.
@@ -1068,6 +1070,40 @@ class DataReader:
                     self.map.prot.discard(y)
                     self._single(y)
 
+    def _trim_skipped(self, deadline):
+        """A predicted run is skipped with some slack on both sides (runs vary by a sector or two), so the
+        edges of a skipped run can hold readable sectors. Read inward from each end until the drive fails a
+        sector: that costs one failed read per side, and every readable sector of the area is then in the
+        image as read."""
+        S, st = self.start, self.status
+        runs, x = [], 0
+        while x < len(st):
+            if st[x] == SKIPPED:
+                y = x
+                while y < len(st) and st[y] == SKIPPED:
+                    y += 1
+                runs.append((S + x, S + y))
+                x = y
+            else:
+                x += 1
+        for a, b in runs:
+            if _past(deadline):
+                break
+            lo = a
+            while lo < b and st[lo - S] == SKIPPED and not _past(deadline):
+                st[lo - S] = TODO
+                self.map.prot.discard(lo)
+                if not self._single(lo):
+                    break
+                lo += 1
+            hi = b - 1
+            while hi > lo and st[hi - S] == SKIPPED and not _past(deadline):
+                st[hi - S] = TODO
+                self.map.prot.discard(hi)
+                if not self._single(hi):
+                    break
+                hi -= 1
+
     def read_areas(self, budget_s):
         if not self.areas:
             return
@@ -1086,6 +1122,7 @@ class DataReader:
             for a, b in self.areas:
                 self.read_area(a, b, deadline)
             self._verify_skipped(deadline)
+            self._trim_skipped(deadline)
         finally:
             if before is not None:
                 setter(before)
@@ -1415,7 +1452,8 @@ def image(drive, ddir, base, progress=None, find_games=None, plan="deep", audio_
                 prot.update(unreadable=sum(1 for x in inside if st_[x] == PROTECTED),
                             not_read=sum(1 for x in inside if st_[x] == SKIPPED),
                             read=sum(1 for x in inside if st_[x] in (GOOD, RECOVERED)),
-                            sectors=len(inside), seconds=round(time.time() - ta, 1))
+                            sectors=len(inside), seconds=round(time.time() - ta, 1),
+                            complete=not any("copy protection area" in n and "time limit" in n for n in r.notes))
             if r.map.bad:
                 say(f"{len(r.map.bad)} sector(s) not proven after the first read; starting repair rounds")
                 r.recover()
@@ -1687,6 +1725,108 @@ def refine(drive, ddir, base, res, progress=None, find_games=None, plan="deep", 
     res["seconds"] = round(res.get("seconds", 0) + time.time() - t_start, 1)
     res = reassess(ddir, base, res, find_games)      # redump again: the data track changed
     log("refine_done", recovered=len(got), left=len(still))
+    return res, got
+
+
+def area_todo(res, image):
+    """Sectors of a saved disc's copy-protection area(s) still to read: the ones stored as the 0x55 stand-in
+    (a time limit left them unread, or this drive could not read them), plus area sectors whose parity bytes
+    an older version rebuilt instead of keeping them as read."""
+    prot = res.get("protection") or {}
+    areas = [(int(a), int(b)) for a, b in prot.get("areas") or []]
+    if not areas or not os.path.exists(image):
+        return []
+    mode = res.get("data_mode") or 1
+    count = os.path.getsize(image) // RAW
+    rebuilt = {x["lba"] for x in res.get("recovered") or [] if "parity bytes rebuilt" in str(x.get("how", ""))}
+    done = area_complete(res)          # then every stand-in left is a sector this drive could not read
+    out = []
+    with open(image, "rb") as f:
+        for a, b in areas:
+            f.seek(a * RAW)
+            for x in range(a, min(b, count)):
+                s = f.read(RAW)
+                if x in rebuilt or (not done and s == _protection_fill(x, s[15] if s[15] in (1, 2) else mode)):
+                    out.append(x)
+    return out
+
+
+def area_complete(res):
+    """True when the copy-protection area of a saved read was read to the end (no time limit cut it short).
+    Reads saved before 0.27.2 have no 'complete' flag: their notes say when the limit was reached."""
+    prot = res.get("protection") or {}
+    if "complete" in prot:
+        return bool(prot["complete"])
+    return not any("copy protection area" in n and "time limit" in n for n in res.get("notes") or [])
+
+
+def finish_area(drive, ddir, base, res, progress=None, find_games=None, budget_min=180):
+    """Read the rest of a saved disc's copy-protection area(s) (area_todo): every sector the drive can read is
+    written into the image and its ISO; the ones it can't stay stored the redump way. The disc must be the
+    one the image came from. Returns (updated result, sectors now read)."""
+    say = progress or (lambda m: None)
+    t_start = time.time()
+    bin1 = os.path.join(ddir, f"{base} (Track 01).bin")
+    iso = os.path.join(ddir, base + ".iso")
+    todo = area_todo(res, bin1)
+    if not todo:
+        return res, []
+    prot = dict(res.get("protection") or {})
+    areas = [(int(a), int(b)) for a, b in prot.get("areas") or []]
+    t1 = res["tracks"][0]
+    count = t1["sectors"]
+    with Drive(drive) as d:
+        _restore_retries(d)
+        toc, cap = d.toc(), d.capacity()
+        same = cap == res.get("capacity") and [(t["n"], t["lba"]) for t in toc] == \
+            [(t["n"], t["lba"]) for t in res.get("toc", [])]
+        if not same:
+            raise NotTheSameDisc("this is not the disc the saved image came from (its size or track list differs)")
+        if not d.caps().get("c2_pointers", True):
+            d.use_c2, d.c2_checked = False, True
+        leadout = next(t for t in toc if t["n"] == 0xAA)["lba"]
+        with open(bin1, "r+b") as out:
+            r = DataReader(d, 0, count, out, say, PLANS["deep"], leadout, areas=areas)
+            r.mode = res.get("data_mode") or 1
+            for i in range(count):
+                r.status[i] = GOOD
+            for x in todo:
+                r.status[x] = TODO
+            say(f"Finishing the copy protection area: {len(todo):,} sector(s) to read")
+            log("finish_area", sectors=len(todo), budget_min=budget_min)
+            r.read_areas(budget_min * 60 if budget_min else 24 * 3600)
+            out.flush()
+        st = r.status
+        got = [x for x in todo if st[x] in (GOOD, RECOVERED)]
+        user_off = 24 if r.mode == 2 else 16
+        iso_n = res.get("iso_sectors", count)
+        if got and os.path.exists(iso):
+            with open(bin1, "rb") as fi, open(iso, "r+b") as fo:
+                for x in got:
+                    if x < iso_n:
+                        fi.seek(x * RAW)
+                        fo.seek(x * 2048)
+                        fo.write(fi.read(RAW)[user_off:user_off + 2048])
+    inside = [x for a, b in r.areas for x in range(a, b)]
+    complete = not any("copy protection area" in n and "time limit" in n for n in r.notes)
+    prot.update(unreadable=sum(1 for x in inside if st[x] == PROTECTED),
+                not_read=sum(1 for x in inside if st[x] == SKIPPED),
+                read=sum(1 for x in inside if st[x] in (GOOD, RECOVERED)),
+                sectors=len(inside), seconds=round(prot.get("seconds", 0) + time.time() - t_start, 1),
+                complete=complete)
+    res = dict(res, protection=prot)
+    gs = set(got)
+    res["recovered"] = [x for x in res.get("recovered", []) if not (x["lba"] in gs and "parity bytes rebuilt" in
+                                                                   str(x.get("how", "")))]
+    res["nonstandard_ecc"] = sorted(set(res.get("nonstandard_ecc") or []) | set(getattr(r, "nonstandard", []) or []))
+    when = f"{datetime.datetime.now():%Y-%m-%d %H:%M}"
+    res["notes"] = [n for n in res.get("notes", []) if not ("copy protection area" in n and "time limit" in n)] + \
+        r.notes + [f"copy protection area finished on {when}: {len(got):,} more sector(s) read, "
+                   f"{prot['unreadable'] + prot['not_read']:,} this drive can't read"
+                   if complete else f"copy protection area continued on {when}: {len(got):,} more sector(s) read"]
+    res["seconds"] = round(res.get("seconds", 0) + time.time() - t_start, 1)
+    res = reassess(ddir, base, res, find_games)      # redump again: the data track changed
+    log("finish_area_done", read=len(got), complete=complete)
     return res, got
 
 

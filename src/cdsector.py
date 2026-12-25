@@ -242,8 +242,13 @@ class Sector:
         regen = rawgen.sector_ref(self.lba, bytes(b[16:2064]))
         if regen == b:
             return
-        tail_reads = {raw[2064:] for raw, c2 in self.reads if not any(self._flags(c2) & set(range(2064, RAW)))}
-        if len(tail_reads) == 1 and len(self.reads) >= 2 and next(iter(tail_reads)) == bytes(b[2064:]):
+        tail = set(range(2064, RAW))
+        tail_reads = {raw[2064:] for raw, c2 in self.reads if not (self._flags(c2) & tail)}
+        # The drive's C2 report covers the parity bytes too: when it says they came off the disc cleanly, they
+        # are the disc's own bytes (copy protections write odd ECC on purpose) and one read is enough to keep
+        # them. Without a C2 report, two reads have to agree.
+        told_clean = any(c2 is not None and not (self._flags(c2) & tail) for _, c2 in self.reads)
+        if len(tail_reads) == 1 and (len(self.reads) >= 2 or told_clean) and next(iter(tail_reads)) == bytes(b[2064:]):
             self.how += "; ECC differs from standard on every clean read (kept as read: possible copy protection)"
             self.nonstandard = True
             return

@@ -23,7 +23,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.27.1"
+APP_VERSION = "0.27.2"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -423,7 +423,7 @@ class DriveWatch(threading.Thread):
             time.sleep(2)
 
 
-DONE_TITLES = {"image": "Disc read", "mountcheck": "Check against the disc", "refine": "Second try at damaged sectors", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
+DONE_TITLES = {"image": "Disc read", "mountcheck": "Check against the disc", "refine": "Second try at damaged sectors", "protarea": "Protection area finished", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
                "extract": "File copy", "musiccheck": "Music track check", "music": "Music saved as FLAC", "health": "Library health check",
                "vault": "Vault", "recovery": "Recovery files", "chd": "Compact copies", "prove": "Re-check of saved discs"}
 
@@ -584,7 +584,7 @@ class Job:
         found = job_diagnosis(self.info.get("meta"), lines)
         r = bugreport.build(action, APP_VERSION, lines, note=diagnosis_note(found), meta=self.info.get("meta"),
                             app_log=app_log_tail())
-        disc_task = action in ("image", "refine", "repair")       # the disc's diagnosis speaks for these only
+        disc_task = action in ("image", "refine", "repair", "protarea")       # the disc's diagnosis speaks for these only
         worth = crash or (any(f["report"] for f in found) or not found if disc_task
                           else action not in ("identify", "eject", "finish"))
         self.info["report"] = {"crash": crash, "fingerprint": r["fingerprint"], "title": r["title"],
@@ -936,6 +936,13 @@ def run_action(d):
         if c.get("eject_after", True):
             args.append("--eject")
         return JOB.start("refine", args, meta)
+    if a == "protarea":
+        if not (pkg and disc.isdigit()):
+            return False, "Choose a disc first."
+        args = ["refine", "--area", "--package", pkg, "--disc", disc, "--budget", "240"]
+        if cfg().get("eject_after", True):
+            args.append("--eject")
+        return JOB.start("protarea", args, meta)
     if a == "health":
         return JOB.start("health", ["health"] + (["--quick"] if d.get("quick") else []) + (["--repair"] if d.get("repair") else []),
                          {"title": "Library"})
