@@ -53,3 +53,10 @@ the newest 14 are kept. Setup (as root, once):
 Restore: stop `software-portal`, check the copy (`sha256sum -c portal-<date>.db.sha256`), copy it over
 `/var/lib/software-portal/portal.db` (owner software-portal, mode 600; remove any `portal.db-wal`/`-shm`), start it.
 These copies stay on the portal server; copy them off with the other backups ("copy the backups").
+
+## Two-step sign-in
+
+Optional for each person (never forced): My portal > Two-step sign-in. Standard TOTP (RFC 6238, works with any
+authenticator app on a phone or a PC) plus ten one-time recovery codes. Lost both? On the server:
+
+    runuser -u software-portal -- python3 /opt/software-portal/server.py reset-2fa --data /var/lib/software-portal --email <address>
