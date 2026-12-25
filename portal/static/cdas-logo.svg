@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="CD Archive Station">
+  <rect width="64" height="64" rx="14" fill="#14181E"/>
+  <circle cx="32" cy="32" r="21" fill="none" stroke="#353C48" stroke-width="7"/>
+  <path d="M32 11 A21 21 0 0 1 46.85 46.85" fill="none" stroke="#E8B04B" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="32" cy="32" r="7.5" fill="none" stroke="#EDEFF3" stroke-width="3"/>
+  <circle cx="32" cy="32" r="2.2" fill="#EDEFF3"/>
+</svg>

@@ -87,3 +87,18 @@ jobs:
           linux=$(ls dist/cd-archive-station_"$v"_all.deb dist/cd-archive-station-"$v"-1.noarch.rpm 2>/dev/null || true)
           gh release create "v$v" "dist/CDArchiveStation-$v.msi" "dist/Install-CDArchiveStation-$v.ps1" $linux \
             --target "$GITHUB_SHA" --title "CD Archive Station $v" --notes-file dist/notes.md --latest
+
+      - name: Publish to the staff portal
+        # Activated copies (0.26.0+) update only from software.geneticrx.online. The upload token lives on the
+        # runner only (~/.config/software-portal-upload-token, mode 600), never in the repository.
+        if: steps.exists.outputs.found == 'false'
+        run: |
+          v="${{ steps.v.outputs.version }}"
+          tf="$HOME/.config/software-portal-upload-token"
+          if [ ! -s "$tf" ]; then
+            echo "::error::$tf is missing on this runner: activated PCs will not see $v until it is published to the portal"
+            exit 1
+          fi
+          files=$(ls dist/CDArchiveStation-"$v".msi dist/Install-CDArchiveStation-"$v".ps1 dist/cd-archive-station_"$v"_all.deb dist/cd-archive-station-"$v"-1.noarch.rpm 2>/dev/null)
+          python3 tools/publish_portal.py --url "${SOFTWARE_PORTAL_URL:-https://software.geneticrx.online}" \
+            --token-file "$tf" --version "$v" --notes dist/notes.md $files

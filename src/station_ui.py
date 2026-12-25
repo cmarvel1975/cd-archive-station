@@ -16,13 +16,14 @@ sys.path.insert(0, HERE)
 import hostos  # noqa: E402
 import discset  # noqa: E402
 import dlconns  # noqa: E402
+import activation  # noqa: E402
 
 STATE = hostos.STATE                                        # = HERE on Windows; ~/.config/... for a Linux install
 CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.25.5"
+APP_VERSION = "0.26.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -133,6 +134,48 @@ def set_github_token(c, tok):
 
 def github_token():
     return get_secret("github_token")
+
+
+# Activation (src/activation.py): main() turns REQUIRE_ACTIVATION on, so an installed copy opens on the Activate
+# screen until a staff key works. Tests and helper launches that never call main() run unlocked.
+REQUIRE_ACTIVATION = False
+ACTIVATE_UI = os.path.join(HERE, "ui", "activate.html")
+GATE = activation.Gate(load=lambda: cfg(), save=lambda c: save_cfg(c), get_secret=lambda n: get_secret(n),
+                       set_secret=lambda c, n, v: set_secret(c, n, v))
+_ACT = {"t": 0.0, "status": None}               # status cached for 30 s: the window asks many times a second
+
+
+def activation_status(fresh=False):
+    if fresh or _ACT["status"] is None or time.time() - _ACT["t"] > 30:
+        try:
+            _ACT["status"] = GATE.status()
+        except Exception as e:                   # noqa: BLE001  a broken secret store must not open the app
+            _ACT["status"] = {"active": False, "message": f"Activation could not be read ({e}).", "name": "", "key": ""}
+        _ACT["t"] = time.time()
+    return _ACT["status"]
+
+
+def _act_set(st):
+    _ACT.update(status=st, t=time.time())
+    return st
+
+
+def locked():
+    return REQUIRE_ACTIVATION and not activation_status().get("active")
+
+
+def activation_watch(sleep=time.sleep, forever=True):
+    """Background thread: ask the staff portal once a day whether this PC's activation still counts."""
+    sleep(30)
+    while True:
+        try:
+            if GATE.token() and GATE.due():
+                _act_set(GATE.check(APP_VERSION))
+        except Exception:                        # noqa: BLE001  offline handling lives in the gate
+            pass
+        if not forever:
+            return
+        sleep(3600)
 
 
 def library_root():
@@ -1203,7 +1246,7 @@ def state():
                                                "auto_report": c.get("auto_report", False),
                                                "virustotal_key_set": has_secret(c, "virustotal_key"),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
-            "update": dict(UPDATE), "update_auto": {k: AUTO_UPDATE.get(k) for k in ("checked", "latest", "newer", "name", "url", "notes")},
+            "activation": activation_status(), "update": dict(UPDATE), "update_auto": {k: AUTO_UPDATE.get(k) for k in ("checked", "latest", "newer", "name", "url", "notes")},
             "tools": dict(TOOLS_STATE), "wine": dict(WINE.state), "import": dict(IMPORT_STATE), "movie": dict(MOVIE_STATE), "ia": dict(IA_STATE), "dlq": {"jobs": dlq().list(), "counts": dlq().counts()}, "conns": dlconns.BOARD.snapshot(), "book": dict(BOOK_STATE),
             "helpers": helpers_banner(c), "game_set": current_set(c),
             "drive": DRIVE.state, "job": {**JOB.info, "running": JOB.running(), "log": list(JOB.log)[-150:]},
@@ -3471,6 +3514,23 @@ class NotFound(RuntimeError):
     pass
 
 
+def activation_op(d):
+    """POST /api/activation: {op: activate, key} | {op: check} | {op: deactivate}."""
+    op = d.get("op")
+    try:
+        if op == "activate":
+            st = _act_set(GATE.activate(str(d.get("key") or ""), APP_VERSION))
+        elif op == "check":
+            st = _act_set(GATE.check(APP_VERSION))
+        elif op == "deactivate":
+            st = _act_set(GATE.deactivate())
+        else:
+            return 400, {"ok": False, "message": "unknown op"}
+    except ValueError as e:
+        return 400, {"ok": False, "message": str(e)}
+    return 200, {"ok": True, **st}
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **k):
         return None
@@ -3537,12 +3597,22 @@ def vtuple(v):
 def gh(path, accept="application/vnd.github+json", raw=False):
     """GitHub API call. The token from Settings is optional (public repo); it raises the rate limit and
     allows a private repo. Raises RuntimeError with a plain-English reason."""
-    tok = github_token()
     repo = cfg().get("update_repo") or UPDATE_REPO
     headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": f"CDArchiveStation/{APP_VERSION}"}
+    api = os.environ.get("CDAS_UPDATE_API")                                 # override: only the install test uses it
+    if api:
+        tok = github_token()
+    else:
+        # Updates come only from the staff portal, and only to a PC activated with a staff key.
+        tok = get_secret(activation.TOKEN_NAME)
+        if not tok:
+            raise RuntimeError("This PC isn't activated, so it gets no updates. Activate it with your key from the staff portal.")
+        api = activation.portal(cfg()) + "/api/v1/updates"
+        headers["X-CDAS-Version"] = APP_VERSION
+        repo = UPDATE_REPO
     if tok:
         headers["Authorization"] = f"Bearer {tok}"
-    api = os.environ.get("CDAS_UPDATE_API") or "https://api.github.com"     # override: only the install test uses it
+    portal_feed = "/api/v1/updates" in api
     req = urllib.request.Request(f"{api}/repos/{repo}{path}", headers=headers)
     opener = urllib.request.build_opener(_NoRedirect) if raw else urllib.request.build_opener()
     try:
@@ -3551,6 +3621,11 @@ def gh(path, accept="application/vnd.github+json", raw=False):
     except urllib.error.HTTPError as e:
         if raw and e.code in (301, 302, 303, 307, 308):
             return e.headers.get("Location")          # signed download link; fetched without the token
+        if portal_feed and e.code in (401, 403):
+            _ACT["t"] = 0                               # the next look at activation asks again
+            raise RuntimeError("The staff portal turned off this PC's activation (or its key). Paste a new key from the staff portal.")
+        if portal_feed and e.code == 404:
+            raise NotFound("The staff portal has no version published yet.")
         if e.code == 401:
             raise RuntimeError("GitHub rejected the token (expired or mistyped). Paste a new one in Settings, or remove it.")
         if e.code == 403 and e.headers.get("X-RateLimit-Remaining") == "0":
@@ -3560,7 +3635,7 @@ def gh(path, accept="application/vnd.github+json", raw=False):
                                                    " If the repository is private, add a token in Settings."))
         raise RuntimeError(f"GitHub answered HTTP {e.code}.")
     except (urllib.error.URLError, OSError) as e:
-        raise RuntimeError(f"Could not reach GitHub ({getattr(e, 'reason', e)}).")
+        raise RuntimeError(f"Could not reach {'the staff portal' if portal_feed else 'GitHub'} ({getattr(e, 'reason', e)}).")
 
 
 def package_kind(which=shutil.which):
@@ -3907,9 +3982,11 @@ class H(BaseHTTPRequestHandler):
             if not secrets.compare_digest(q.get("t", [""])[0], TOKEN):
                 return self._send(403, b"Open CD Archive Station from its shortcut.", "text/plain")
             nonce = secrets.token_urlsafe(18)          # only the page's own script runs, never injected code
-            with open(UI, "rb") as f:
+            with open(ACTIVATE_UI if locked() else UI, "rb") as f:
                 html = f.read().replace(b"<script>", b'<script nonce="' + nonce.encode() + b'">')
             return self._send(200, html, "text/html; charset=utf-8", page=nonce)
+        if u.path in ("/api/art", "/api/book", "/api/song") and locked():
+            return self._send(403, {"error": "locked", "locked": True})
         if u.path == "/api/art" and secrets.compare_digest(q.get("t", [""])[0], TOKEN):
             import artwork
             f = artwork.find(library_root(), q.get("kind", [""])[0], q.get("package", [""])[0])
@@ -3936,6 +4013,10 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/api/window":                     # a second launch asks whether a window is open
             return self._send(200, {"seen": round(time.time() - LAST_PING[0], 1)})
         LAST_PING[0] = time.time()
+        if u.path == "/api/activation":
+            return self._send(200, activation_status())
+        if locked():
+            return self._send(403, {"error": "locked", "locked": True, "message": "Activate this PC first."})
         if u.path == "/api/state":
             return self._send(200, state())
         if u.path == "/api/home":
@@ -4014,6 +4095,10 @@ class H(BaseHTTPRequestHandler):
         except ValueError:
             return self._send(400, {"error": "bad json"})
         p = self.path
+        if p == "/api/activation":
+            return self._send(*activation_op(d))
+        if locked():
+            return self._send(403, {"error": "locked", "locked": True, "message": "Activate this PC first."})
         if p == "/api/report":
             return self._send(*report_problem(d))
         if p == "/api/run":
@@ -4565,7 +4650,8 @@ def main():
         os.makedirs(movies_root(), exist_ok=True)      # the library's movies folder (Movie Library page)
     except OSError:
         pass
-    global SERVER
+    global SERVER, REQUIRE_ACTIVATION
+    REQUIRE_ACTIVATION = True                            # an installed copy works only once this PC is activated
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
     SERVER = srv
     port = srv.server_address[1]
@@ -4582,15 +4668,17 @@ def main():
     except Exception:                                    # noqa: BLE001  never stop the app from starting
         pass
     threading.Thread(target=update_watch, daemon=True, name="update-watch").start()
+    threading.Thread(target=activation_watch, daemon=True, name="activation-watch").start()
     try:
-        if dlq().counts()["waiting"]:
+        if not locked() and dlq().counts()["waiting"]:
             dl_kick()                                    # downloads queued before a restart carry on by themselves
     except Exception:                                    # noqa: BLE001  never stop the app from starting
         pass
     if os.path.exists(os.path.join(STATE, "network.json")):
         threading.Thread(target=_network, daemon=True).start()
     try:
-        resume_sharing()                                 # sharing that was on before a restart comes back on
+        if not locked():
+            resume_sharing()                             # sharing that was on before a restart comes back on
     except Exception:                                    # noqa: BLE001  never stop the app from starting
         pass
     if not no_window:

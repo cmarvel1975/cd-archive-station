@@ -1,0 +1,24 @@
+[Unit]
+Description=GeneticRX Software staff portal (software.geneticrx.online)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=software-portal
+Group=software-portal
+WorkingDirectory=/opt/software-portal
+ExecStart=/usr/bin/python3 /opt/software-portal/server.py serve --data /var/lib/software-portal --listen 10.36.12.2 --port 8813 --upload-token-file /etc/software-portal/upload-token
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/software-portal
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

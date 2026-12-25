@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Activate CD Archive Station</title>
+<style>
+/* The Activate screen: shown instead of the app until this PC is activated (src/activation.py).
+   Same tokens as index.html (docs/design/DESIGN_SYSTEM.md). */
+:root{--bg:#0f1217;--surface:#171b22;--surface2:#1d222b;--line:#262c36;--line2:#343b47;--text:#edeff3;--text2:#bac1cc;--muted:#8f97a5;
+  --brand:#e8b04b;--brand-ink:#1b1405;--brand-soft:rgba(232,176,75,.13);--bad:#ef5e6e;--bad-bg:rgba(239,94,110,.14);--ok:#4cc38a;
+  --mono:"Cascadia Mono","Cascadia Code","JetBrains Mono",Consolas,monospace;
+  --disp:"Segoe UI Variable Display","Segoe UI","Inter","Noto Sans","Cantarell",system-ui,sans-serif;
+  --body:"Segoe UI Variable Text","Segoe UI","Inter","Noto Sans","Cantarell",system-ui,sans-serif;color-scheme:dark}
+:root[data-theme=light]{--bg:#f5f3ee;--surface:#ffffff;--surface2:#f6f4ef;--line:#e4dfd5;--line2:#d3ccbf;--text:#1b1f26;--text2:#3d4450;--muted:#5d6573;
+  --brand:#e3a63a;--brand-ink:#1b1405;--brand-soft:rgba(227,166,58,.16);--bad:#b42335;--bad-bg:rgba(180,35,53,.09);--ok:#0f7146;color-scheme:light}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:15px/1.55 var(--body)}
+main{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+.card{width:100%;max-width:520px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:28px 28px 24px;box-shadow:0 10px 28px -14px rgba(0,0,0,.6)}
+.head{display:flex;gap:14px;align-items:center;margin-bottom:18px}
+.head svg{flex:none}
+h1{font:700 24px/1.2 var(--disp);margin:0}
+.sub{color:var(--text2);margin:2px 0 0}
+label{display:block;font-weight:600;color:var(--text2);font-size:13.5px;margin:0 0 6px}
+.in{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:10px;padding:12px 14px;font:600 17px/1.2 var(--mono);letter-spacing:.04em}
+.in:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-soft)}
+.row{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
+.btn{padding:11px 18px;border-radius:10px;border:1px solid var(--line2);background:var(--surface2);color:var(--text);font:650 15px var(--body);cursor:pointer}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}
+.btn:disabled{opacity:.6;cursor:default}
+.btn:focus-visible{outline:none;box-shadow:0 0 0 3px var(--brand-soft)}
+.msg{margin:16px 0 0;padding:10px 14px;border-radius:10px;min-height:0}
+.msg:empty{display:none}
+.msg.bad{background:var(--bad-bg);color:var(--text);border:1px solid var(--bad)}
+.msg.info{background:var(--brand-soft);border:1px solid var(--brand)}
+.muted{color:var(--muted);font-size:13.5px}
+a{color:var(--brand)}
+.steps{margin:18px 0 0;padding-left:20px;color:var(--text2)}
+.steps li{margin:4px 0}
+@media (max-width:440px){.card{padding:22px 18px}.in{font-size:14.5px;letter-spacing:0}}
+</style>
+</head>
+<body>
+<main>
+  <section class="card" aria-labelledby="act-title">
+    <div class="head">
+      <svg width="48" height="48" viewBox="0 0 64 64" aria-hidden="true">
+        <rect width="64" height="64" rx="14" fill="#14181E"/>
+        <circle cx="32" cy="32" r="21" fill="none" stroke="#353C48" stroke-width="7"/>
+        <path d="M32 11 A21 21 0 0 1 46.85 46.85" fill="none" stroke="#E8B04B" stroke-width="7" stroke-linecap="round"/>
+        <circle cx="32" cy="32" r="7.5" fill="none" stroke="#EDEFF3" stroke-width="3"/>
+        <circle cx="32" cy="32" r="2.2" fill="#EDEFF3"/>
+      </svg>
+      <div><h1 id="act-title">Activate CD Archive Station</h1>
+        <p class="sub">For GeneticRX staff. Each PC is activated once with your own key.</p></div>
+    </div>
+    <form id="act-form" autocomplete="off">
+      <label for="act-key">Activation key</label>
+      <input class="in" id="act-key" name="key" spellcheck="false" autocapitalize="characters"
+             placeholder="CDAS-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" maxlength="60" aria-describedby="act-msg">
+      <div class="row">
+        <button class="btn primary" id="act-go" type="submit">Activate</button>
+        <button class="btn" id="act-check" type="button" style="display:none">Check again</button>
+      </div>
+    </form>
+    <p class="msg info" id="act-msg" role="status" aria-live="polite"></p>
+    <ol class="steps">
+      <li>Sign in to the staff portal at <b id="act-portal">software.geneticrx.online</b>.</li>
+      <li>Under <b>My activation keys</b>, press <b>Make a new key</b> (or use the one you already have).</li>
+      <li>Paste it above and press <b>Activate</b>. Updates then come by themselves.</li>
+    </ol>
+    <p class="muted">No key? Ask a GeneticRX admin for an invite to the staff portal.</p>
+  </section>
+</main>
+<script>
+const T = new URLSearchParams(location.search).get('t');
+const $ = s => document.querySelector(s);
+document.documentElement.dataset.theme = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+async function api(path, body) {
+  const r = await fetch(path, body ? {method:'POST', headers:{'X-Token':T,'Content-Type':'application/json'}, body:JSON.stringify(body)} : {headers:{'X-Token':T}});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.message || j.error || ('HTTP ' + r.status));
+  return j;
+}
+function say(text, bad) { const m = $('#act-msg'); m.textContent = text || ''; m.className = 'msg ' + (bad ? 'bad' : 'info'); }
+function show(st) {
+  if (st.active) { say('Activated' + (st.name ? ' for ' + st.name : '') + '. Opening CD Archive Station…'); setTimeout(() => location.reload(), 900); return; }
+  if (st.portal) $('#act-portal').textContent = st.portal.replace(/^https?:\/\//, '');
+  const expired = /hasn't reached/.test(st.message || '');
+  $('#act-check').style.display = expired ? '' : 'none';
+  say(st.message || '', /turned off|hasn't reached|could not/i.test(st.message || ''));
+}
+$('#act-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const key = $('#act-key').value.trim();
+  if (!key) { say('Paste your activation key first.', true); $('#act-key').focus(); return; }
+  const b = $('#act-go'); b.disabled = true; b.textContent = 'Activating…'; say('Asking the staff portal…');
+  try { show(await api('/api/activation', {op: 'activate', key})); }
+  catch (err) { say(err.message, true); }
+  finally { b.disabled = false; b.textContent = 'Activate'; }
+});
+$('#act-check').addEventListener('click', async () => {
+  const b = $('#act-check'); b.disabled = true; say('Asking the staff portal…');
+  try { show(await api('/api/activation', {op: 'check'})); } catch (err) { say(err.message, true); } finally { b.disabled = false; }
+});
+setInterval(() => fetch('/api/window', {headers:{'X-Token':T}}).catch(() => {}), 20000);
+api('/api/activation').then(show).catch(err => say(err.message, true));
+$('#act-key').focus();
+</script>
+</body>
+</html>

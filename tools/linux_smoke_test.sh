@@ -83,8 +83,30 @@ import sys; sys.path.insert(0, '$APP'); import hostos
 r = hostos.clamav_scan('/tmp/eicar.com'); print(r); assert r.get('threat'), r\""
 fi
 check "disc status without a drive" $U python3 $APP/cdarchive.py status
-$U sh -c "cd /tmp && timeout 40 cd-archive-station --no-window > /tmp/ui.log 2>&1 &"
+# a stand-in staff portal (the real portal/server.py) with one staff key: a new install opens locked until activated
+mkdir -p /tmp/sp && chmod 777 /tmp/sp
+KEY=$(python3 -c "
+import sys; sys.path.insert(0, '$SRC/portal'); import server
+S = server.Store('/tmp/sp'); u = S.run(\"insert into users(email, name, pw, admin, created) values('t@example.com','Tester','x',1,0)\")
+print(S.make_key(u))")
+python3 "$SRC/portal/server.py" serve --data /tmp/sp --port 8898 > /tmp/portal.log 2>&1 &
+export CDAS_PORTAL=http://127.0.0.1:8898
+$U sh -c "cd /tmp && CDAS_PORTAL=$CDAS_PORTAL timeout 40 cd-archive-station --no-window > /tmp/ui.log 2>&1 &"
 sleep 6
+check "a new install is locked until it is activated, then activates with a staff key" $U python3 -c "
+import json, os, urllib.request, urllib.error
+port, tok = open(os.path.expanduser('~/.config/cd-archive-station/ui.port')).read().split()
+def call(p, body=None):
+    r = urllib.request.Request(f'http://127.0.0.1:{port}{p}', data=body, headers={'X-Token': tok, 'Content-Type': 'application/json'})
+    try:
+        return urllib.request.urlopen(r, timeout=20).status
+    except urllib.error.HTTPError as e:
+        return e.code
+assert call('/api/state') == 403, 'not locked'
+assert call('/api/activation', json.dumps({'op': 'activate', 'key': '$KEY'}).encode()) == 200, 'activation refused'
+import time; time.sleep(1)
+assert call('/api/state') == 200, 'still locked after activation'
+print('locked, then activated')"
 check "app server answers (state, library, tools, window)" $U python3 -c "
 import json, os, urllib.request
 port, tok = open(os.path.expanduser('~/.config/cd-archive-station/ui.port')).read().split()
@@ -109,7 +131,7 @@ if [ -n "$NEXT" ]; then
   pkill -u tester -f '^python3 .*[s]tation_ui.py'; sleep 2
   check "the earlier copy has closed" sh -c "! pgrep -u tester -f '^python3 .*[s]tation_ui.py'"
   $U sh -c "rm -f ~/.config/cd-archive-station/ui.port"      # the closed copy's file names a port nobody answers on
-  $U sh -c "cd /tmp && CDAS_UPDATE_API=http://127.0.0.1:8899 PATH=/usr/local/bin:\$PATH timeout 120 cd-archive-station --no-window > /tmp/ui-upd.log 2>&1 &"
+  $U sh -c "cd /tmp && CDAS_PORTAL=$CDAS_PORTAL CDAS_UPDATE_API=http://127.0.0.1:8899 PATH=/usr/local/bin:\$PATH timeout 120 cd-archive-station --no-window > /tmp/ui-upd.log 2>&1 &"
   # wait until the new copy answers (a busy machine can take far longer than a few seconds to start Python)
   $U python3 -c "
 import os, time, urllib.request

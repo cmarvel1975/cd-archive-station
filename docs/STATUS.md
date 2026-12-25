@@ -5,13 +5,13 @@ type can do and how it was proven) is in [ROADMAP.md](../ROADMAP.md); what chang
 [CHANGELOG.md](../CHANGELOG.md); how each piece of work was decided and checked is in
 [EXECUTION_LOG.md](EXECUTION_LOG.md).
 
-_Last updated: 2026-12-24, version 0.25.4._
+_Last updated: 2026-12-24, version 0.26.0 (not released: waits for the staff portal's DNS name)._
 
 ## Where it runs
 
 | Target | Package | State |
 |---|---|---|
-| Windows 10/11 desktop | MSI from GitHub Releases, in-app update | Released; the owner's PC updates in place |
+| Windows 10/11 desktop | MSI from GitHub Releases, in-app update; from 0.26.0 only from the staff portal, to activated PCs | Released; the owner's PC updates in place |
 | Fedora / Ubuntu / Debian desktop | .rpm / .deb from GitHub Releases | Released; installed on a Fedora PC each release |
 | Phone or tablet | The same app page, laid out for 390–820 px screens (opened on the PC's own address) | Layout checked in Chromium at phone and tablet widths; there is no separate mobile app |
 | Web (public) | None by design | The app is a local program; friends reach a shared library through the guest page only |
@@ -29,6 +29,8 @@ _Last updated: 2026-12-24, version 0.25.4._
 - **Internet Archive:** search and download with a queue, resume, segmented multi-server downloads and a live
   connections view.
 - **Play:** mount and play, DOSBox and Wine helpers, patches per game with a virus check.
+- **Activation (0.26.0):** opens on an Activate screen until a staff key from software.geneticrx.online
+  works; daily check, 7 days offline; updates only from the staff portal.
 - **Friends:** invite-code guest page over a Cloudflare quick tunnel, approvals, segmented resumable downloads,
   and a direct station-to-station path.
 
