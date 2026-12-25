@@ -23,8 +23,9 @@ Example:
 ```python
 from dvdcss import LibDvdCss
 
-with LibDvdCss() as dvd:
-    dvd.open("D:")
+dvd = LibDvdCss()
+dvd.open("D:")
+with dvd:
     blocks = dvd.read_blocks(16, 1, decrypt=False)
 ```
 
