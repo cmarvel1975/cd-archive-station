@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.28.0] - 2026-12-25
+
+### Added
+- **Every movie disc now carries a record of what it gave.** `recovery-manifest.json` lists each file with its size, date and SHA-256, and the exact position of every part that could not be read and was left blank. It also lists files and folders the disc would not open. A movie copy is never called verified: at best it says "read without errors, not compared with the disc".
+- **The library health check now covers movies.** Until now it skipped the movies folder, so a movie that went bad on the hard disk was never noticed. The vault had the same gap: a damaged movie could have replaced its good copy there. Both are closed.
+- **The health report answers two questions apart:** did a saved file change since it was saved, and was the disc read completely in the first place? A good checksum no longer hides that a copy has blank parts. The Disc Library's health line and LIBRARY_HEALTH.md name the discs to keep.
+
+### Fixed
+- A file whose size the disc could not tell was saved as an empty file without a word. It is now an error, or, for a DVD menu, a listed "not copied" file.
+- A folder on a disc that could not be opened was left out without a word. It is now listed and the copy is marked as not complete.
+- A copy cut off by a power cut exactly between two files looked like a finished one. It is now recognised and read again.
+- "Make the movie again" signed off whatever the saved original looked like by then. The checksums are now taken right after the disc is copied, so later damage shows up.
+- An older saved original with a long unreadable area was counted with too few unreadable sectors.
+- A failed copy no longer removes files that were already in the disc's folder, and on Windows it no longer leaves an empty folder with a log behind.
+- Empty folders (a DVD's AUDIO_TS) and folder dates are kept.
+- A disk error in one file no longer stops the whole health check. An empty checksum list no longer counts as "all fine".
+- A friend you share with now sees "Has errors" on a movie whose original has blank parts.
+- LIBRARY_HEALTH.md shows accented and Japanese titles correctly in Notepad and Windows PowerShell.
+
+### Not changed
+- Encrypted (CSS) DVDs are still refused within seconds, and nothing is saved from them. The app contains no decryption and loads no decryption library.
+
 ## [0.27.2] - 2026-12-25
 
 ### Fixed

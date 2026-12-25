@@ -15,7 +15,7 @@
 
 CD Archive Station is not limited to PC game CDs or DVD movie conversion. It is intended to preserve the contents of optical discs regardless of source, author, or authoring application:
 
-- Commercial DVD movies, including rare and out-of-print titles.
+- Commercial DVD movies without encryption, including rare and out-of-print titles. (Encrypted CSS discs are recognised and refused: the app does not decrypt.)
 - Home-authored DVDs and videos made with free or commercial authoring software.
 - Wedding, funeral, memorial, family-history, photo-slideshow, and other personal keepsakes.
 - PC game/software CDs and DVDs, installers, drivers, utilities, bootable media, and custom data discs.
@@ -117,7 +117,7 @@ iso_and_files/
 └── movies/<Title>/Disc_01/       home videos (Movie Library page)
     ├── original/                 the disc's files exactly as read (VIDEO_TS, MPEGAV, ...)
     ├── movie/<Title>_Disc_01.mp4 AV1 (or HEVC / H.264) + AAC, with chapters (or numbered parts when split is enabled)
-    └── <Title>_Disc_01.hashes.txt · <Title>_Disc_01.log · movie.json
+    └── <Title>_Disc_01.hashes.txt · <Title>_Disc_01.log · movie.json · recovery-manifest.json (what the disc could not give)
 ```
 
 ## 🚀 Requirements

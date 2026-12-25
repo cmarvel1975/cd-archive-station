@@ -949,7 +949,7 @@ body:not(.lx) .lx-only{display:none!important}
           <div class="card glass" id="mv-unf-card" style="display:none"><h2>Not finished <span class="sub">the disc is saved, the movie is not made yet</span></h2><div id="mv-unf"></div></div>
           <div class="card glass"><h2>In the library <span class="sub" id="mv-count"></span></h2><div id="mv-list" class="muted">No movies yet.</div></div>
           <div class="card glass how"><h2 style="color:var(--text)">How it works</h2>
-            <ul><li><span>1</span><div>The disc is copied first, exactly as it is, into <b id="mv-root">movies</b> in your library. Scratched spots are read again and, if they still fail, left blank and noted in the log.</div></li>
+            <ul><li><span>1</span><div>The disc is copied first, exactly as it is, into <b id="mv-root">movies</b> in your library. Scratched spots are read again and, if they still fail, left blank, counted, and listed in the disc's recovery-manifest.json. Such a copy is marked as not complete.</div></li>
             <li><span>2</span><div>Then the selected title-set segments are combined into one <b>MP4</b> with FFmpeg, the free video tool (downloaded once, about 90 MB, checked against its checksum). The picture is AV1 by default (SVT-AV1: about half the size of H.264 and much smaller than DivX at the same quality); HEVC and H.264 are there for older players. Sound is AAC. Old interlaced camcorder video is smoothed out.</div></li>
             <li><span>3</span><div>Share movies with family on the <b>Sharing</b> page, like games. They can request the finished MP4.</div></li></ul>
             <p style="margin:10px 0 0">Home recordings only: encrypted commercial DVDs are detected and not copied.</p></div>
@@ -1246,7 +1246,7 @@ async function loadMovies() {
   const n = r.movies.reduce((a, p) => a + p.discs.length, 0);
   $('#mv-count').textContent = n ? n + ' disc' + (n > 1 ? 's' : '') : '';
   $('#mv-list').innerHTML = r.movies.length ? r.movies.map(p => p.discs.map(d => `<div class="mvitem${p.art ? ' hasart' : ''}">${p.art ? `<img class="cover" alt="" src="${artUrl('movies', p.package, p.art)}">` : ''}<div style="min-width:0"><b>${esc(p.title)}</b> <span class="muted">disc ${d.disc}</span>
-      <div class="copies" style="margin-top:6px"><span class="cp movie on">MP4${d.codec ? ' ' + esc(d.codec) : ''} · ${fmtB(d.sizes.movie)}</span>${d.original ? ` <span class="cp original on">original · ${fmtB(d.sizes.original)}</span>` : ''}${d.unreadable ? ` <span class="badge b-warn">${d.unreadable} blank spot(s)</span>` : ''}</div>
+      <div class="copies" style="margin-top:6px"><span class="cp movie on">MP4${d.codec ? ' ' + esc(d.codec) : ''} · ${fmtB(d.sizes.movie)}</span>${d.original ? ` <span class="cp original on">original · ${fmtB(d.sizes.original)}</span>` : ''}${d.unreadable ? ` <span class="badge b-warn">${d.unreadable.toLocaleString()} blank spot(s)</span>` : ''}${d.not_copied ? ` <span class="badge b-warn">${d.not_copied} not copied</span>` : ''}${d.original_changed ? ` <span class="badge b-warn">original changed</span>` : ''}</div>
       ${d.movies.map(m => `<div class="muted" style="font-size:13px;margin-top:4px"><a href="#" data-mvplay="${esc(p.package)}|${d.disc}|${esc(m.file)}">▶ ${esc(m.file)}</a>${m.seconds ? ' · ' + fmtDur(m.seconds) : ''}</div>`).join('')}</div>
       <div class="artacts"><button class="iconbtn" data-mvart="${esc(p.package)}" data-title="${esc(p.title)}" title="Cover picture" aria-label="Cover picture"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg></button><button class="iconbtn" data-mvopen="${esc(p.package)}|${d.disc}" title="Open the folder" aria-label="Open the folder"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button><button class="iconbtn" data-mvdel="${esc(p.package)}|${d.disc}" data-title="${esc(p.title)} disc ${d.disc}" title="Delete this disc" aria-label="Delete ${esc(p.title)} disc ${d.disc}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></div></div>`).join('')).join('') : emptyState('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>', 'No movies yet', 'Put a movie DVD in the drive and press Scan the disc, or add a video file from this PC.', '', '');
   const unf = r.unfinished || [];
@@ -1315,7 +1315,7 @@ function drawMovie(m) {
   $('#mv-prog').style.display = '';
   $('#mv-ptitle').textContent = m.title || '';
   $('#mv-fill').style.width = Math.round((m.fraction || 0) * 100) + '%';
-  $('#mv-msg').innerHTML = m.stage === 'done' ? `<div class="verdict ok">${esc(m.message)}</div>` : (m.stage === 'error' || m.stage === 'stopped') ? `<div class="verdict warn">${esc(m.message)}</div>` : esc(m.message || '');
+  $('#mv-msg').innerHTML = m.stage === 'done' ? `<div class="verdict ${m.warn ? 'warn' : 'ok'}">${esc(m.message)}</div>` : (m.stage === 'error' || m.stage === 'stopped') ? `<div class="verdict warn">${esc(m.message)}</div>` : esc(m.message || '');
   $('#mv-stop').style.display = m.stage === 'working' && /^(Starting|Checking|Copying)/.test(m.message || '') ? '' : 'none';
   if (MV.watch && m.stage !== 'working') { MV.watch = false; MV.scan = null; if ($('#v-movies').classList.contains('on')) loadMovies(); }
   if (m.stage === 'working') MV.watch = true;
@@ -2446,11 +2446,13 @@ async function loadHealth() {
   let h; try { h = await api('/api/health'); } catch (e) { return; }
   const box = $('#health'); if (!box) return;
   box.style.display = 'flex';
-  box.classList.toggle('ok', !h.never && !h.damaged && !h.due); box.classList.toggle('warn', !!(h.damaged || h.due));
+  box.classList.toggle('ok', !h.never && !h.damaged && !h.due && !h.incomplete && !h.record_damaged); box.classList.toggle('warn', !!(h.damaged || h.due));
   const when = h.date ? ' · checked ' + h.date : '';
   $('#health-t').textContent = h.never ? 'Never checked. A check re-reads every saved file and finds any that changed on disk since it was saved.'
     : h.damaged ? `${h.damaged} disc folder${h.damaged === 1 ? ' has' : 's have'} damaged or missing files: ${h.bad.slice(0, 4).join(', ')}${h.bad.length > 4 ? '…' : ''}${when}. See LIBRARY_HEALTH.md in the library folder.`
     : `All ${h.checked} disc folder${h.checked === 1 ? '' : 's'} unchanged${when}.` + (h.due ? ' Time for a new check (every 6 months).' : '');
+  if (h.incomplete) $('#health-t').textContent += ` ${h.incomplete} ${h.incomplete === 1 ? 'is not a complete copy' : 'are not complete copies'}: parts of the disc could not be read. Keep ${h.incomplete === 1 ? 'that disc' : 'those discs'}.`;
+  if (h.record_damaged) $('#health-t').textContent += ` For ${h.record_damaged} the record of the read is damaged: see LIBRARY_HEALTH.md.`;
   $('#health-t').title = $('#health-t').textContent;
   const fix = $('#health-fix'); if (fix) { fix.style.display = h.repairable ? '' : 'none'; fix.textContent = `Repair ${h.repairable} disc(s) from recovery files`;
     fix.onclick = async () => { try { await api('/api/run', {action:'health', repair:true}); toast('Started: watch it on the Disc Reader page'); document.querySelector('.nav[data-view=station]').click(); } catch (e) { toast(e.message); } }; }

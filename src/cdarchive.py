@@ -39,7 +39,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.27.2"
+APP_VERSION = "0.28.0"
 
 
 def library_root(c):
@@ -1235,7 +1235,7 @@ def cmd_health(a):
     """Library health check: every saved file against the checksums written when it was read (fixity.py).
     --repair: damaged discs that have recovery files (recovery.py) are repaired, then the library is checked again."""
     import fixity
-    roots = [ROOT, FIXED_ROOT, PATCHED_ROOT]
+    roots = [ROOT, FIXED_ROOT, PATCHED_ROOT, os.path.join(LIB, "movies")]
     res = fixity.check(roots, progress=lambda m: stage("library", m), quick=a.quick)
     repaired, unrepaired = [], []
     if getattr(a, "repair", False) and any(not x["ok"] for x in res["discs"]):
@@ -1265,7 +1265,12 @@ def cmd_health(a):
         applog(f"recheck of standard reads failed: {e!r}", "WARN")
     c = res["counts"]
     txt = (f"{res['checked']} disc folder(s) checked: " + ("every file unchanged" if not res["damaged"] else
-           f"{res['damaged']} damaged ({c['changed']} changed, {c['size']} different size, {c['missing']} missing): see LIBRARY_HEALTH.md"))
+           f"{res['damaged']} damaged ({c['changed']} changed, {c['size']} different size, {c['missing']} missing, "
+           f"{c['unreadable']} could not be checked): see LIBRARY_HEALTH.md"))
+    if res["incomplete"]:
+        txt += f"; {res['incomplete']} not a complete copy (parts of the disc could not be read)"
+    if res["record_damaged"]:
+        txt += f"; {res['record_damaged']} with a damaged record of the read"
     if repaired:
         txt += f"; repaired from recovery files: {', '.join(repaired)}"
     log_session("HEALTH " + txt)
