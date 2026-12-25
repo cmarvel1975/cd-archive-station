@@ -58,7 +58,7 @@ The detailed product requirements and staged delivery plan are in [docs/UNIVERSA
 | 🏛️ **Internet Archive Search** | Search archive.org by content (games, applications, operating systems, books, movies, music) and, for software, operating system. Books are found by topic or title (dogs, cats...) as PDF or EPUB. Big files come in parallel pieces from every archive.org server that has them. Each download is resumable, SHA-1 checked and virus checked, then goes into the right library: disc images into the Disc Library (filed like a downloaded game, ready for Mount & Play), books into the Book Library, MP4 videos into the Movie Library, music into the Audio Library. Downloads wait in a queue (Downloads page) and run one at a time, kept across restarts. Results mark what you already have (with an option to hide it), books can be previewed before downloading, results have page numbers, 25/50/100 per page, A to Z or most downloaded order, grouping by kind (technical readouts, rule books...) and copies of one title put together, and lending-only items and cracks are left out (shown dimmed on request, never downloaded). |
 | 📚 **Book Library** | Books downloaded from archive.org, with cover, author, year and topics. Search your books, read a PDF right in the app, open an EPUB in your PC's e-book reader, or turn an EPUB into a PDF with one click (uses the browser already on the PC). |
 | 🎵 **Audio Library** | Music downloaded from archive.org, one folder per artist and one per album inside it (audio/Artist/Album/01 - Title.mp3), with titles and track numbers from archive.org. Browse artists, then albums, play a song or a whole album in the app or open it in your music player. A whole collection (an archive.org item already sorted into artist and album folders) downloads in one click into one folder named after it, and opens folder by folder. |
-| 🎬 **Movies** | Home DVDs, VCDs and SVCDs to AV1 (or HEVC / H.264) MP4s; the main feature and its chapters come from the DVD's own menus. Encrypted (CSS) discs are refused. |
+| 🎬 **Movies** | Home DVDs, VCDs and SVCDs to AV1 (or HEVC / H.264) MP4s; the main feature and its chapters come from the DVD's own menus. CSS-protected DVDs can optionally use a user-supplied libdvdcss runtime for the MP4 access copy; the original is preserved first and unchanged. |
 | 📦 **Output choices** | Auto · ISO (+WAV) · BIN/CUE · ZIP |
 | 🖥️ **GUI** | Dark theme, live progress, speed, ETA, error tiles, disc map, inventory, archive browser. |
 | 🧾 **Records** | `INVENTORY.csv`, `ARCHIVAL_REPORT.md`, `SESSION_LOG.md`, `READ_REPORT.md`, `read_log.jsonl`, daily app logs. |
@@ -139,6 +139,27 @@ python cdarchive.py eject
 ```
 
 </details>
+
+## Optional CSS DVD access copies
+
+CD Archive Station does **not** bundle, download, or install libdvdcss. It is an optional, user-supplied
+GPL-licensed runtime used only to create a decrypted input for the MP4 access copy. The DVD's original/
+folder is copied first and remains the as-read preservation master; decryption writes separate files under
+access_source/. Read errors, retries, failed sector ranges, and SHA-256 hashes are recorded. An archive with
+substituted or unreadable source sectors is never described as clean or bit-perfect.
+
+- **Windows:** obtain a compatible libdvdcss-2.dll yourself and place it beside the app/executable, in its
+  tools/ directory, or on PATH. Or set the full DLL path in Movie Library → CSS settings.
+- **Debian / Ubuntu:** install the distribution's libdvd-pkg package (sudo apt install libdvd-pkg); follow
+  the package's setup prompt. The runtime library is normally libdvdcss.so.2.
+- **macOS:** install with brew install libdvdcss; the app checks Homebrew's /opt/homebrew/lib and
+  /usr/local/lib locations.
+- Any platform: set CDAS_LIBDVDCSS to an explicit library path, or use python cdarchive.py movie-css
+  --enable --library /full/path/to/library. Use --disable to turn the feature off.
+
+DVDCSS_METHOD (key, disc, title), DVDCSS_CACHE, and DVDCSS_VERBOSE can be set through the
+Movie Library controls or the process environment. No binary is copied into the MSI, PowerShell installer,
+or repository. See THIRD_PARTY_NOTICES.md for the licensing boundary.
 
 ## 🗺️ Roadmap
 
