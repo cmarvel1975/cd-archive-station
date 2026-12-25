@@ -154,7 +154,7 @@ substituted or unreadable source sectors is never described as clean or bit-perf
   the package's setup prompt. The runtime library is normally libdvdcss.so.2.
 - **macOS:** install with brew install libdvdcss; the app checks Homebrew's /opt/homebrew/lib and
   /usr/local/lib locations.
-- Any platform: set CDAS_LIBDVDCSS to an explicit library path, or use python cdarchive.py movie-css
+- Any platform: set CDAS_LIBDVDCSS to an explicit library path, or use python src/cdarchive.py movie-css
   --enable --library /full/path/to/library. Use --disable to turn the feature off.
 
 DVDCSS_METHOD (key, disc, title), DVDCSS_CACHE, and DVDCSS_VERBOSE can be set through the
