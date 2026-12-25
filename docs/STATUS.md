@@ -5,7 +5,7 @@ type can do and how it was proven) is in [ROADMAP.md](../ROADMAP.md); what chang
 [CHANGELOG.md](../CHANGELOG.md); how each piece of work was decided and checked is in
 [EXECUTION_LOG.md](EXECUTION_LOG.md).
 
-_Last updated: 2026-12-25, version 0.28.0 prepared (honest movie copies, movies in the health check); 0.27.2 is the released version until it is merged._
+_Last updated: 2026-12-25, version 0.28.0 (honest movie copies, movies in the health check), released and installed on DigiDesktop. Staff portal live at software.geneticrx.online._
 
 ## Where it runs
 

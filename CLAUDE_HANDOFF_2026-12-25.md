@@ -5,8 +5,8 @@ This replaces the first handoff of the same name, which described uncommitted wo
 
 ## State
 
-Version 0.28.0 is written, tested and pushed on the branch. It is not merged or released. Merging a VERSION change to main
-starts the release workflow, so merging is the owner's decision.
+Version 0.28.0 is merged (`fc9eb8a`, approved by the owner), released on 2026-12-25 and installed on DigiDesktop through the app's own
+update: version 0.28.0, one window, still activated. The Fedora PC was not updated in this work.
 
 ## What was inspected
 
@@ -95,7 +95,8 @@ an access control, so it was left out and nothing was put in its place. Encrypte
 ## Other known limits
 
 - No scratched DVD in a real drive has been used yet. Read errors were simulated.
-- `par2`, `chdman` and `genisoimage` were not installed on the test machines, so the tests that need them were skipped.
+- The tests that need `par2`, `chdman` or `genisoimage` were skipped in the full runs above. With the tools installed on Linux, the files that
+  hold them ran again: 87 passed, none skipped, exit 0. They have not run on Windows.
 - The PC's Python 3.14 and 3.15 have no pytest, so Windows was tested with 3.10 only.
 
 ## Owner's local clone
@@ -107,14 +108,19 @@ fast-forwarded from `73ad37f` to `f6f6764` (0.27.2). The working tree is clean.
 ## GitHub
 
 - Branch `claude/movie-read-records`: `cfada5e` (the feature), `3c0abba` (linked folders, wording, Windows tests), then documents.
-- Pull request: [112](https://github.com/cmarvel1975/cd-archive-station/pull/112), draft. GitHub refused a review request for `adachi-1999`, who is not a
-  collaborator there.
+- Pull request [112](https://github.com/cmarvel1975/cd-archive-station/pull/112), squash merged as `fc9eb8a`. The self-hosted test run passed on the
+  branch and again on main (run 51792340383). The Codex review did not run: its usage limit was reached.
+- Release run 51792340459 published v0.28.0 (MSI, fallback installer, .rpm, .deb) on GitHub and on the staff portal.
 - No issue was closed or changed; none were open. No force-push.
+
+## Health check on the released version
+
+Run on DigiDesktop with 0.28.0 on 2026-12-25 at 09:02 local time, reading every file: 44 disc folders, 191 files (47.5 GB) unchanged,
+0 changed, 0 missing. As read from the discs: 22 proven, 13 with parts not read or not proven, 9 with nothing recorded. The report names
+the 13.
 
 ## Next steps
 
-1. Owner: approve merging. That builds and publishes 0.28.0.
-2. Update DigiDesktop from Settings > Updates and check that the version reads 0.28.0.
-3. Run Library > health check once. It now includes movies and lists the discs worth keeping.
-4. Copy one scratched home-video DVD and compare the Movies page with its `recovery-manifest.json`. This is the missing real-disc proof.
-5. Put the 13 discs with unproven parts back in when convenient and use "Read damaged parts again".
+1. Copy one scratched home-video DVD and compare the Movies page with its `recovery-manifest.json`. This is the missing real-disc proof.
+2. Put the discs listed in LIBRARY_HEALTH.md back in when convenient and use "Read damaged parts again".
+3. Update the Fedora PC when it is next used.
