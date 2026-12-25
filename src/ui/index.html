@@ -407,7 +407,6 @@ td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 .verdict{border-radius:14px;padding:12px 14px;margin-top:14px;font-size:14.5px;border:1px solid var(--line)}
 .verdict.ok{background:var(--ok-bg);border-color:color-mix(in srgb,var(--ok) 35%,transparent)}
 .verdict.warn{background:var(--warn-bg);border-color:color-mix(in srgb,var(--warn) 35%,transparent)}
-.prot-area{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:10px}.prot-area span{flex:1 1 220px}
 .discbox{border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-top:14px;background:var(--panel2)}
 .discbox h3{font-size:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
@@ -938,6 +937,14 @@ body:not(.lx) .lx-only{display:none!important}
               <option value="av1" selected>AV1 · SVT-AV1 · smallest files, best picture for the size (recommended)</option><option value="hevc">HEVC (H.265) · x265 · small files, plays on most TVs</option><option value="h264">H.264 · x264 · biggest files, plays on every device</option></select></div>
             <div class="fone"><label class="f" for="mv-split">Split into smaller MP4 files (optional)</label><select class="in" id="mv-split">
               <option value="0" selected>Off · one continuous movie</option><option value="680">CD-R · about 680 MB per part</option><option value="1024">1 GB per part</option><option value="2048">2 GB per part</option><option value="4300">DVD-sized · about 4.3 GB per part</option></select></div>
+            <div class="card" style="margin-top:12px;padding:12px;background:var(--panel2)">
+              <label class="check" style="font-size:14px"><input type="checkbox" id="mv-css-enabled"> Enable optional CSS decryption with my own libdvdcss installation</label>
+              <div class="fone" style="margin-top:9px"><label class="f" for="mv-css-path">libdvdcss library path (optional)</label><input class="in" id="mv-css-path" placeholder="C:\Tools\libdvdcss-2.dll or /usr/lib/libdvdcss.so.2"></div>
+              <div class="frow" style="margin-top:9px"><div><label class="f" for="mv-css-method">CSS key method</label><select class="in" id="mv-css-method"><option value="key">key (default)</option><option value="disc">disc</option><option value="title">title</option></select></div>
+                <div><label class="f" for="mv-css-cache">CSS cache folder (optional)</label><input class="in" id="mv-css-cache" placeholder="Default libdvdcss cache"></div></div>
+              <label class="check" style="font-size:13px;margin-top:8px"><input type="checkbox" id="mv-css-verbose"> Verbose libdvdcss logging</label>
+              <p class="muted" style="font-size:12px;margin:8px 0 0">The original disc files are copied first and never decrypted or changed. CSS decryption is used only for a separate MP4 access-copy input. The GPL library is not included.</p>
+            </div>
             <p class="muted" style="font-size:13px;margin:10px 0 0">One continuous MP4 is the default. Optional splitting creates numbered MP4 parts. Original disc files are always retained unchanged.</p>
             <button class="btn primary" id="mv-go" style="width:100%;margin-top:14px">Create movie MP4</button>
             <div id="mv-goerr" role="alert" style="margin-top:10px"></div>
@@ -1106,6 +1113,16 @@ body:not(.lx) .lx-only{display:none!important}
         <label class="check" style="margin-bottom:14px" title="After a read, also save a MAME CHD next to the CUE/BIN: about half the size and opened directly by emulators. It is kept only when unpacking it gives back exactly the same bytes"><input type="checkbox" id="c-chd"> Also save a compact copy (CHD) for emulators</label>
         <div class="fone" style="margin-bottom:0px"><label class="f" for="c-rec" title="PAR2 recovery files saved next to each image: they repair damage to the saved files on disk (bit rot) without a second copy. 0 = off">Recovery files (% of the image, 0 = off)</label><input class="in" id="c-rec" type="number" min="0" max="30"></div>
       </div>
+      <div class="card glass"><h2>DVD movie access copies</h2>
+        <label class="check" style="margin-bottom:12px"><input type="checkbox" id="c-css-enabled"> Enable optional CSS decryption using my own libdvdcss installation</label>
+        <div class="fone"><label class="f" for="c-css-path">libdvdcss library path (optional)</label><input class="in" id="c-css-path" placeholder="C:\Tools\libdvdcss-2.dll or /usr/lib/libdvdcss.so.2"></div>
+        <div class="frow" style="grid-template-columns:1fr 1fr">
+          <div><label class="f" for="c-css-method">CSS key method</label><select class="in" id="c-css-method"><option value="key">key</option><option value="disc">disc</option><option value="title">title</option></select></div>
+          <div><label class="f" for="c-css-cache">CSS cache folder (optional)</label><input class="in" id="c-css-cache"></div>
+        </div>
+        <label class="check" style="margin-bottom:0"><input type="checkbox" id="c-css-verbose"> Verbose libdvdcss logging</label>
+        <p class="muted" style="font-size:12px;margin:10px 0 0">The library is GPL-licensed, supplied by you, and never included in the MIT application installers. The original DVD copy remains untouched.</p>
+      </div>
       <div class="card glass"><h2>The app</h2>
         <div class="fone" style="margin-bottom:14px"><label class="f" for="c-updh" title="The app looks for a new version when it opens and then every this many hours while it stays open. It never installs without your click. 0 = only when you press Check for updates">Check for updates every (hours, 0 = off)</label><input class="in" id="c-updh" type="number" min="0" max="168"></div>
         <label class="check" style="margin-bottom:0" title="When a task fails or the app crashes, the end of its log and of the app log go to the GeneticRX staff portal with this PC's activation, at most once a day per problem, so the problem can be diagnosed. Only the portal's admins can read them. User and PC names, home folders, addresses and keys are removed first."><input type="checkbox" id="c-preports"> Send problem reports to the staff portal</label>
@@ -1240,6 +1257,9 @@ function opResult(r) { return r.result !== undefined ? r.result : (r.message !==
 async function mvOp(body) { return opResult(await api('/api/movies', body)); }
 async function loadMovies() {
   let r; try { r = await mvOp({op:'list'}); } catch (e) { toast(e.message); return; }
+  try { const c = await mvOp({op:'css_settings'}); $('#mv-css-enabled').checked = !!c.enabled;
+    $('#mv-css-path').value = c.library_path || ''; $('#mv-css-method').value = c.method || 'key';
+    $('#mv-css-cache').value = c.cache || ''; $('#mv-css-verbose').checked = !!c.verbose; } catch (_) {}
   const sel = $('#mv-drive'), cur = sel.value;
   sel.innerHTML = (r.drives || []).map(d => `<option ${d === cur ? 'selected' : ''}>${esc(d)}</option>`).join('') || '<option value="">(no CD/DVD drive found)</option>';
   $('#mv-root').textContent = r.root;
@@ -1254,8 +1274,10 @@ async function loadMovies() {
   $('#mv-unf').innerHTML = unf.map(u => `<div class="mvitem"><div style="min-width:0"><b>${esc(u.title)}</b> <span class="muted">disc ${u.disc}</span>
       <div class="copies" style="margin-top:6px"><span class="cp original on">original · ${fmtB(u.size)}</span></div>
       <div class="muted" style="font-size:13px;margin-top:4px">${u.interrupted ? 'The copy of the disc was cut off. Put the disc in and read it again with disc number ' + u.disc + '.'
-        : (u.error ? 'Last try: ' + esc(u.error) + '. ' : '') + 'The movie can be made from the saved original: the disc is not needed.'}</div></div>
-      <div class="artacts">${u.interrupted ? '' : `<button class="btn" data-mvretry="${esc(u.package)}|${u.disc}" title="Make the MP4 again from the saved original, with the same quality and format as the first try" aria-label="Make the movie again from the saved original">Make the movie again</button>`}<button class="iconbtn" data-mvunfdel="${esc(u.package)}|${u.disc}" data-title="${esc(u.title)} disc ${u.disc}" title="Delete the saved original" aria-label="Delete the saved original of ${esc(u.title)} disc ${u.disc}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></div></div>`).join('');
+        : (u.error ? 'Last try: ' + esc(u.error) + '. ' : '') + (u.css_detected && !u.css_decryption_used
+          ? 'The original is saved. Insert this DVD again, enable libdvdcss in Settings, then retry the access copy.'
+          : 'The movie can be made from the saved original: the disc is not needed.')}</div></div>
+      <div class="artacts">${u.interrupted ? '' : `<button class="btn" data-mvretry="${esc(u.package)}|${u.disc}" title="${u.css_detected && !u.css_decryption_used ? 'Retry CSS decryption from the inserted DVD' : 'Make the MP4 again from the saved original'}" aria-label="Make the movie again">${u.css_detected && !u.css_decryption_used ? 'Retry CSS access copy' : 'Make the movie again'}</button>`}<button class="iconbtn" data-mvunfdel="${esc(u.package)}|${u.disc}" data-title="${esc(u.title)} disc ${u.disc}" title="Delete the saved original" aria-label="Delete the saved original of ${esc(u.title)} disc ${u.disc}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></div></div>`).join('');
   document.querySelectorAll('[data-mvretry]').forEach(b => b.onclick = async () => { const [package, disc] = b.dataset.mvretry.split('|'); b.disabled = true;
     try { await mvOp({op:'retry', package, disc}); MV.watch = true; } catch (x) { toast(x.message); b.disabled = false; } });
   document.querySelectorAll('[data-mvplay]').forEach(a => a.onclick = e => { e.preventDefault(); const [package, disc, file] = a.dataset.mvplay.split('|'); mvOp({op:'play', package, disc, file}).catch(x => toast(x.message)); });
@@ -1270,7 +1292,7 @@ async function loadMovies() {
 function mvShow(r) {
   if (!r || r.cancelled) return;
   MV.scan = r;
-  const kind = {dvd:'DVD-Video', dvdvr:'DVD recorder disc (not finalized)', vcd:'Video CD', svcd:'Super Video CD', files:'video files'}[r.kind] || r.kind;
+  const kind = {dvd:'DVD-Video', vcd:'Video CD', svcd:'Super Video CD', files:'video files'}[r.kind] || r.kind;
   $('#mv-found').innerHTML = `Found <b>${esc(kind)}</b> in <code>${esc(r.source)}</code>${r.whole_disc ? ' (the whole disc is copied as the original)' : ''}.`;
   // the main feature: the longest title by the DVD's own menus (IFO), else the biggest
   const big = r.items.find(i => i.main) || r.items.reduce((a, i) => i.size > a.size ? i : a, r.items[0]);
@@ -1305,7 +1327,9 @@ $('#mv-go').onclick = async () => {
   if (!items.length) { say('Tick at least one video.'); return; }
   if (!$('#mv-disc').value || Number($('#mv-disc').value) < 1) $('#mv-disc').value = MV.scan.next_disc || 1;
   btn.disabled = true; btn.textContent = 'Starting…';
-  try { await mvOp({op:'start', source:MV.scan.source, items, title:$('#mv-title').value, disc:$('#mv-disc').value, quality:$('#mv-quality').value, encoder:$('#mv-encoder').value, codec:$('#mv-codec').value, split_mb:Number($('#mv-split').value || 0)});
+  try { await mvOp({op:'start', source:MV.scan.source, items, title:$('#mv-title').value, disc:$('#mv-disc').value, quality:$('#mv-quality').value, encoder:$('#mv-encoder').value, codec:$('#mv-codec').value, split_mb:Number($('#mv-split').value || 0),
+    css_enabled:$('#mv-css-enabled').checked, css_library_path:$('#mv-css-path').value, css_method:$('#mv-css-method').value,
+    css_cache:$('#mv-css-cache').value, css_verbose:$('#mv-css-verbose').checked});
     MV.watch = true; $('#mv-setup').style.display = 'none'; toast('Movie started. Its progress shows above.'); }
   catch (e) { say(e.message); }
   finally { btn.disabled = false; btn.textContent = 'Create movie MP4'; }
@@ -1933,7 +1957,7 @@ new ResizeObserver(() => { const main = document.querySelector('main'); if (main
 
 
 /* status bar + home: everything running, on every page */
-const JOBTITLE = {identify:'Identifying the disc', image:'Reading the disc', refine:'Trying the damaged sectors again', protarea:'Finishing the copy protection area', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', musiccheck:'Checking the music tracks online', music:'Saving the music as FLAC', health:'Checking the library for damaged files', prove:'Re-checking saved discs', recovery:'Making recovery files', chd:'Making compact copies (CHD)', salvage:'Copying every file', eject:'Ejecting', finish:'Closing the game', report:'Updating reports'};
+const JOBTITLE = {identify:'Identifying the disc', image:'Reading the disc', refine:'Trying the damaged sectors again', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', musiccheck:'Checking the music tracks online', music:'Saving the music as FLAC', health:'Checking the library for damaged files', prove:'Re-checking saved discs', recovery:'Making recovery files', chd:'Making compact copies (CHD)', salvage:'Copying every file', eject:'Ejecting', finish:'Closing the game', report:'Updating reports'};
 function tasksOf(s) {
   const out = [], job = s.job || {}, p = s.progress, ia = s.ia || {}, q = (s.dlq || {}).counts || {}, mv = s.movie || {};
   if (job.running) out.push({id:'job', label:JOBTITLE[job.action] || 'Working', detail:p && p.text ? p.text : 'Starting…', pct:p && p.pct != null ? p.pct : null, view:'station'});
@@ -2115,7 +2139,7 @@ function render(s) {
   document.getElementById('app').classList.toggle('running', !!run);
   let title, sub;
   if (run) {
-    title = {identify:'Identifying the disc…', image:'Reading the disc', refine:'Trying the damaged sectors again', protarea:'Finishing the copy protection area', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', musiccheck:'Checking the music tracks online', music:'Saving the music as FLAC', health:'Checking the library for damaged files', prove:'Re-checking saved discs', recovery:'Making recovery files', chd:'Making compact copies (CHD)', salvage:'Copying every file', eject:'Ejecting…', finish:'Closing the game', report:'Updating reports'}[job.action] || 'Working…';
+    title = {identify:'Identifying the disc…', image:'Reading the disc', refine:'Trying the damaged sectors again', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', musiccheck:'Checking the music tracks online', music:'Saving the music as FLAC', health:'Checking the library for damaged files', prove:'Re-checking saved discs', recovery:'Making recovery files', chd:'Making compact copies (CHD)', salvage:'Copying every file', eject:'Ejecting…', finish:'Closing the game', report:'Updating reports'}[job.action] || 'Working…';
     const mm = txt.match(/^(.*?), pass (\d) of (\d) (\d+)%/);
     if (!mm && /^data track, reading/i.test(txt)) { sub = txt; }
     else sub = mm ? `Reading the ${mm[1].toLowerCase()} · pass ${mm[2]} of ${mm[3]} · ${mm[4]}%` : (txt || 'Starting…');
@@ -2665,14 +2689,10 @@ function mountCheckable(row, info, cs) {
   return !!(row && row.verification_status === 'COMPLETED_WITH_ERRORS' && cs.includes('original') && !info.verdict
     && /mount test/.test(row.notes || '') && !/mount test passed:/.test(row.notes || ''));
 }
-function protHtml(p, pkg, n) {
+function protHtml(p) {
   if (!p || !p.names || !p.names.length) return '';
   const how = p.markers && p.markers.length ? ` <span class="muted">(found by its files: ${p.markers.slice(0, 4).map(esc).join(', ')})</span>` : '';
-  const a = p.area, open = a && !a.complete;
-  const area = !a ? '' : open
-    ? `<div class="prot-area"><span>Protection area: ${(a.read + a.unreadable).toLocaleString()} of ${a.sectors.toLocaleString()} sectors read</span><button class="btn primary" ${act('doAction', 'protarea', pkg, String(n), {})} title="Read the rest of this disc's copy protection area (one to two hours with the disc in the drive). Only sectors that were never read are read; nothing else changes.">Finish the protection area</button></div>`
-    : `<div class="muted" style="margin-top:4px">Protection area: all ${a.sectors.toLocaleString()} sectors read; ${(a.unreadable + a.not_read).toLocaleString()} are unreadable on purpose and stored the way redump.org stores them.</div>`;
-  return `<div class="verdict ${p.dpm || open ? 'warn' : 'ok'}" style="font-size:13.5px"><b>Copy protection: ${p.names.map(esc).join(', ')}</b>${how}<br>${esc(p.kept)}${area}</div>`;
+  return `<div class="verdict ${p.dpm ? 'warn' : 'ok'}" style="font-size:13.5px"><b>Copy protection: ${p.names.map(esc).join(', ')}</b>${how}<br>${esc(p.kept)}</div>`;
 }
 function discBox(pkg, n, info, row) {
   const cs = Object.keys(info.copies || {}); const st = row ? row.verification_status : info.status;
@@ -2682,7 +2702,7 @@ function discBox(pkg, n, info, row) {
     ${row ? `<div class="muted" style="font-size:13px;margin-top:6px">${esc(row.image_format)} · ${fmtB(row.image_size_bytes)} · redump.org: ${esc(row.redump)}${info.recovered ? ` · ${info.recovered} sector(s) repaired by ECC/re-reads` : ''}</div>` : ''}
     ${v ? `<div class="verdict ${['VERIFIED', 'FILES_VERIFIED'].includes(st) ? 'ok' : 'warn'}" style="font-size:13.5px">${esc(v)}</div>` : ''}
     ${impactHtml(info.impact)}
-    ${protHtml(info.protection, pkg, n)}
+    ${protHtml(info.protection)}
     ${info.music ? `<div class="verdict ${info.music.all_matched ? 'ok' : 'warn'}" style="font-size:13.5px">${esc(info.music.summary || '')}</div>` : ''}
     ${info.flac ? `<div class="verdict ok" style="font-size:13.5px">${esc(info.flac.note || '')}</div>` : ''}
     ${diagnosisHtml(info.diagnosis)}
@@ -3277,6 +3297,11 @@ function fillSettings() {
   const virt = new Set(S.drive.virtual || []);
   $('#c-drive').innerHTML = [...ds].map(d => `<option value="${esc(d)}" ${d === c.drive ? 'selected' : ''}>${esc(d)}${virt.has(d) ? ' (virtual drive, for mounted images)' : ''}</option>`).join('');
   fillDriveCard(c.drive);
+  mvOp({op:'css_settings'}).then(x => {
+    $('#c-css-enabled').checked = !!x.enabled; $('#c-css-path').value = x.library_path || '';
+    $('#c-css-method').value = x.method || 'key'; $('#c-css-cache').value = x.cache || '';
+    $('#c-css-verbose').checked = !!x.verbose;
+  }).catch(() => {});
 }
 const DC_TIER = {archive:['b-ok','Archive-grade'], new:['b-ok','Archive-grade'], verify:['b-ok','Very good'], exact:['b-info','Good'], limited:['b-warn','Limited']};
 async function fillDriveCard(drive) {
@@ -3378,7 +3403,12 @@ function renderUpdate(u) {
   if (u.stage === 'installing' && !updClosing) { updClosing = true; toast(u.message); setTimeout(() => window.close(), 3500); }
   if (u.stage === 'error') $('#u-install').style.display = '';
 }
-$('#c-save').onclick = async () => { try { await api('/api/config', {library_root:$('#c-lib').value, drive:$('#c-drive').value, read_mode:$('#c-mode').value, read_plan:$('#c-plan').value, reread_minutes:$('#c-min').value, eject_after:$('#c-eject').checked, protection_scan:$('#c-prot').checked, auto_repair:$('#c-autorep').checked, chd_copy:$('#c-chd').checked, recovery_percent:$('#c-rec').value, update_check_hours:$('#c-updh').value, portal_reports:$('#c-preports').checked}); toast('Settings saved'); } catch (e) { toast(e.message); } };
+$('#c-save').onclick = async () => { try {
+  await api('/api/config', {library_root:$('#c-lib').value, drive:$('#c-drive').value, read_mode:$('#c-mode').value, read_plan:$('#c-plan').value, reread_minutes:$('#c-min').value, eject_after:$('#c-eject').checked, protection_scan:$('#c-prot').checked, auto_repair:$('#c-autorep').checked, chd_copy:$('#c-chd').checked, recovery_percent:$('#c-rec').value, update_check_hours:$('#c-updh').value, portal_reports:$('#c-preports').checked});
+  await mvOp({op:'save_css_settings', enabled:$('#c-css-enabled').checked, library_path:$('#c-css-path').value,
+    method:$('#c-css-method').value, cache:$('#c-css-cache').value, verbose:$('#c-css-verbose').checked});
+  toast('Settings saved');
+} catch (e) { toast(e.message); } };
 
 fit(); poll();
 if (location.hash) { const b = document.querySelector(`.nav[data-view="${location.hash.slice(1)}"]`); if (b) setTimeout(() => b.click(), 300); }
