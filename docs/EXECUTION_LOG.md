@@ -196,3 +196,8 @@ says so.
 - App: bugreport.send posts to the portal (no GitHub code left in bugreport.py); failed tasks worth a look and crashes go on their own when activated and Settings "Send problem reports to the staff portal" is on (default); app log tail included; GitHub token box, /api/token and the GitHub crash switch removed.
 - Tests: test_portal_reports (6) and test_bug_reports rewritten (failed first).
 
+## T-2026-12-25-06 Release 0.26.1 failed (run 51700327539) — fixed in 0.26.2
+- Cause: test_bad_reports_are_refused got BrokenPipeError on the runner (Python 3.14): the portal answered 400 to a 600 KB report without reading the body, then closed, while the client was still sending. Real bug for PCs sending a big report.
+- Fix: body_json reads away a body up to 4x the limit before answering; bigger ones close the connection. New test sends headers, waits, then the body: failed (BrokenPipeError) without the fix, passes with it.
+- 0.26.1 never published; version bumped to 0.26.2 so the release runs again.
+
