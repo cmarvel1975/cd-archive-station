@@ -1169,6 +1169,8 @@ def disc_info(pkg, disc):
         out["refinable"] = bool(str(r.get("engine", "")).startswith("deep") and r.get("bad_sectors")
                                 and (r.get("tracks") or [{}])[0].get("bad_count"))
         out["redump"] = {"game": r.get("redump_game"), "tracks": r.get("redump_tracks"), "exact": r.get("redump_exact")}
+        import protrecord
+        out["protection"] = protrecord.summary(r)
         import cdarchive
         out["rescan"] = cdarchive.rescan_reasons(r)
         out["seconds"] = r.get("seconds")

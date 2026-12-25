@@ -62,6 +62,7 @@ class Cli(unittest.TestCase):
             self.assertTrue(res["ok"])
             self.assertIn("Safe to unplug", res["summary"])
             self.assertTrue(os.path.isfile(os.path.join(drive, "CDArchiveVault", "books", "BattleTech", "tro.pdf")))
+            self.assertTrue(os.path.isfile(os.path.join(drive, "CDArchiveVault", "PROTECTION_REPORT.md")))
             self.assertEqual(self.run_cli("verify", "--to", drive)[0], 0)
             code, res, out = self.run_cli("restore", "--to", drive, "--count", "1")
             self.assertEqual(code, 0, out)
