@@ -3,8 +3,6 @@
 What it reads
 * DVD-Video   VIDEO_TS\\VTS_nn_k.VOB: one item per title set (the menus, VTS_nn_0 and VIDEO_TS.VOB, are kept
               in the original copy but not encoded).
-* DVD-VR      DVD_RTAV\\VR_MOVIE.VRO: a DVD recorder or camcorder disc that was never finalized (MPEG-2 like a
-              VOB; all recordings back to back).
 * VCD / SVCD  MPEGAV\\AVSEQnn.DAT, MPEG2\\AVSEQnn.MPG|DAT. Windows hands these Mode 2 Form 2 files over as
               RIFF/CDXA with raw 2352-byte sectors; the MPEG data is cut out of each sector before encoding.
 * Video files anything FFmpeg plays (MPG, VOB, AVI, MP4, MOV, MKV, WMV, ...) on a disc, in a folder, or a
@@ -16,8 +14,8 @@ What it writes, following the same rules as games (one original per disc, real t
     movies\\<Package>\\Disc_NN\\<Package>_Disc_NN.hashes.txt   SHA-256 of every file above
     movies\\<Package>\\Disc_NN\\movie.json, <Package>_Disc_NN.log
 
-Encrypted commercial DVDs (CSS) are not copied: the check looks at the MPEG scrambling flags and stops with a
-plain message. Nothing here decrypts or works around copy protection.
+CSS-protected DVDs are first preserved as-read. An optional user-supplied libdvdcss runtime may then create
+separate decrypted VOB inputs for the MP4 access copy; the preservation master is never decrypted or changed.
 """
 import datetime
 import hashlib
@@ -36,8 +34,7 @@ import tools
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 SECTOR = 2048
 VIDEO_EXT = (".mpg", ".mpeg", ".m1v", ".m2v", ".vob", ".dat", ".avi", ".mp4", ".m4v", ".mov", ".mkv", ".wmv",
-             ".asf", ".flv", ".3gp", ".ts", ".m2ts", ".mts", ".dv", ".webm", ".ogv", ".divx", ".rm", ".rmvb", ".mod", ".tod",
-             ".vro")
+             ".asf", ".flv", ".3gp", ".ts", ".m2ts", ".mts", ".dv", ".webm", ".ogv", ".divx", ".rm", ".rmvb", ".mod", ".tod")
 
 
 class Stopped(RuntimeError):
@@ -130,14 +127,6 @@ def scan(source):
             raise RuntimeError("This DVD has a VIDEO_TS folder but no video in it (not finalized?).")
         _describe_titles(vts, items)
         return {"source": source, "kind": "dvd", "label": label, "whole_disc": is_drive, "items": items}
-    rtav = _find(source, "DVD_RTAV")              # DVD recorder / camcorder disc never finalized (DVD-VR)
-    if rtav:
-        fs = [os.path.join(rtav, n) for n in sorted(os.listdir(rtav)) if n.lower().endswith(".vro")]
-        fs = [f for f in fs if _size(f)]
-        if fs:
-            return {"source": source, "kind": "dvdvr", "label": label, "whole_disc": is_drive,
-                    "items": [{"id": str(i + 1), "name": "All recordings (" + os.path.basename(f) + ")", "files": [f],
-                               "size": _size(f)} for i, f in enumerate(fs)]}
     for folder, kind in (("MPEGAV", "vcd"), ("MPEG2", "svcd")):
         d = _find(source, folder)
         if d:
@@ -203,8 +192,9 @@ def _scrambled(buf):
 
 SPOTS = 16                                     # sectors sampled per title-set file
 CSS_REFUSED = "This DVD is copy-protected (CSS), so the drive won't hand over its video. CD Archive Station " \
-              "doesn't remove copy protection, so it can't make an MP4 from this disc. Home-made DVDs and " \
-              "video files work."
+              "needs the optional, user-supplied libdvdcss runtime to make a separate MP4 access copy. " \
+              "The original is preserved first. Windows: place libdvdcss-2.dll beside the app, in tools/, or " \
+              "on PATH. Debian/Ubuntu: install libdvd-pkg. macOS: brew install libdvdcss."
 
 
 def _is_css_code(code):
@@ -268,9 +258,7 @@ def check_not_encrypted(vobs):
             if _scrambled(buf):
                 raise Encrypted(CSS_REFUSED)
     if tried and refused * 2 > tried:
-        raise Encrypted("The drive refuses to read most of this DVD's video, which is what a copy-protected (CSS) "
-                        "commercial DVD does. CD Archive Station doesn't remove copy protection, so it can't make an "
-                        "MP4 from this disc. If it is a home-made DVD, clean it and try again.")
+        raise Encrypted(CSS_REFUSED + " If this is a home-made DVD, clean it and try again.")
 
 
 # ---------------------------------------------------------------- copying with bad-sector tolerance
@@ -401,6 +389,20 @@ def copy_file(src, dst, progress=None, log=print, recovery_log=None, open_src=_o
                     _recovery_event(recovery_log, "sector_recovered", source=name, offset=off, length=n,
                                     attempts=1, retry="edges of a skipped area")
             bad -= len(got)
+            # Record only the sectors that remain blank after both edge-recovery passes.
+            failed = [off for off in range(start, end, SECTOR) if off not in got]
+            if failed:
+                range_start = previous = failed[0]
+                for off in failed[1:] + [None]:
+                    if off is not None and off == previous + SECTOR:
+                        previous = off
+                        continue
+                    final_length = min(size, previous + SECTOR) - range_start
+                    _recovery_event(recovery_log, "range_failed", source=name, offset=range_start,
+                                    length=final_length, replacement="zero_bytes",
+                                    unreadable_sectors=len(range(range_start, previous + 1, SECTOR)))
+                    if off is not None:
+                        range_start = previous = off
         fo.seek(0, os.SEEK_END)
     os.replace(dst + ".part", dst)
     try:
@@ -709,7 +711,8 @@ def next_disc(movies_root, package):
 
 
 def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=True, quality="best",
-           log=print, status=print, app_version="", encoder="auto", split_mb=0, codec="av1", stop=None):
+           log=print, status=print, app_version="", encoder="auto", split_mb=0, codec="av1", stop=None,
+           css_enabled=False, css_library_path=None, css_method=None, css_cache=None, css_verbose=None):
     """Copy and encode, always retaining originals. keep_original remains for API compatibility only.
 
     stop() is asked while the disc is copied; True ends the copy (Stopped) and the half copy is removed.
@@ -745,10 +748,16 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         log(m)
     L(f"CD Archive Station {app_version}: movie backup of {scan_result['source']} ({scan_result['kind']}) as {title} disc {disc}")
     original_complete = False
+    css_detected = False
     try:
-        if scan_result["kind"] in ("dvd", "dvdvr"):
+        if scan_result["kind"] == "dvd":
             status("Checking the disc…", 0)
-            check_not_encrypted([f for i in items for f in i["files"]])
+            try:
+                check_not_encrypted([f for i in items for f in i["files"]])
+            except Encrypted as exc:
+                css_detected = True
+                L("CSS-protected DVD detected; continuing with the read-only preservation copy first.")
+                L(str(exc))
         ff = tools.ffmpeg(log=lambda m: status(m, 0))
         # 1. the original: the whole disc as it is, or the picked files
         src_root = scan_result["source"] if os.path.isdir(scan_result["source"]) else os.path.dirname(scan_result["source"])
@@ -759,7 +768,7 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
                 files += [os.path.join(dp, f) for f in sorted(fs)]
         else:
             files = [f for i in items for f in i["files"]]
-            if scan_result["kind"] in ("dvd", "dvdvr"):   # keep the menus and IFO/BUP (VR_MANGR) too
+            if scan_result["kind"] == "dvd":       # keep the menus and IFO/BUP too, so the copy plays as a DVD
                 vts = os.path.dirname(items[0]["files"][0])
                 files = sorted({*files, *(os.path.join(vts, n) for n in os.listdir(vts))})
         orig = os.path.join(dest, "original")
@@ -781,12 +790,54 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
             copied[f] = target
         L(f"original: {len(files)} file(s), {total} bytes, {bad} unreadable sector(s)")
         original_complete = True
+        if scan_result["kind"] == "dvd" and not css_detected:
+            try:
+                check_not_encrypted([copied[f] for i in items for f in i["files"]])
+            except Encrypted as exc:
+                css_detected = True
+                L("CSS-protected DVD confirmed in the preserved copy.")
+                L(str(exc))
+        pending_items = [{"name": it["name"], "files": [_rel(copied[f], orig) for f in it["files"]],
+                          **({"chapters": it["chapters"], "seconds": it.get("seconds", 0)} if it.get("chapters") else {})}
+                         for it in items]
         pending = {"title": title, "package": package, "disc": disc, "kind": scan_result["kind"],
-                   "label": scan_result["label"], "source": scan_result["source"],
-                   "items": [{"name": it["name"], "files": [_rel(copied[f], orig) for f in it["files"]],
-                              **({"chapters": it["chapters"], "seconds": it.get("seconds", 0)} if it.get("chapters") else {})} for it in items],
+                   "label": scan_result["label"], "source": scan_result["source"], "items": pending_items,
                    "unreadable_sectors": bad, "quality": quality, "encoder": encoder, "split_mb": int(split_mb or 0),
-                   "codec": codec, "app_version": app_version}
+                   "codec": codec, "app_version": app_version, "css_detected": css_detected,
+                   "css_decryption_used": False}
+        _write_pending(dest, pending)  # the complete original is now durable, even if CSS access-copy setup fails
+        if css_detected:
+            if not css_enabled:
+                raise Encrypted(CSS_REFUSED + " The original files have been preserved. To make an access copy, "
+                                "enable optional libdvdcss in the Movie Library settings and supply the library.")
+            import dvdcss
+            lib, lib_path = dvdcss.load_library(css_library_path, app_dir=hostos.APP,
+                                                 helper_dir=tools.TOOLS)
+            device = dvdcss.device_for_source(scan_result["source"])
+            access_root = os.path.join(dest, "access_source")
+            os.makedirs(access_root, exist_ok=True)
+            css_hashes = []
+            with dvdcss.DvdCss(device, library=lib, library_path=lib_path, method=css_method,
+                               cache=css_cache, verbose=css_verbose) as css:
+                for item in items:
+                    decrypted = []
+                    for source_file in item["files"]:
+                        rel = os.path.relpath(source_file, src_root)
+                        target = os.path.join(access_root, rel)
+                        dvdcss.decrypt_file(css, source_file, target)
+                        css_hashes.append({"file": _rel(target, dest), "sha256": sha256(target),
+                                           "bytes": _size(target)})
+                        decrypted.append(_rel(target, access_root))
+                    item["files"] = decrypted
+            pending["items"] = [{"name": it["name"], "files": it["files"],
+                                 **({"chapters": it["chapters"], "seconds": it.get("seconds", 0)}
+                                    if it.get("chapters") else {})} for it in items]
+            pending["access_root"] = "access_source"
+            pending["css_decryption_used"] = True
+            pending["css_library"] = os.path.basename(lib_path)
+            pending["css_method"] = css_method or os.environ.get("DVDCSS_METHOD", "key")
+            pending["css_input_hashes"] = css_hashes
+            L(f"CSS decryption: {len(css_hashes)} VOB input file(s) decrypted with {os.path.basename(lib_path)}")
         _write_pending(dest, pending)
         meta = _make_movie(ff, dest, pending, L, status, app_version)
         return meta
@@ -886,6 +937,7 @@ def _guess_pending(dest, package, disc):
 def _make_movie(ff, dest, p, L, status, app_version):
     """The MP4, the hash list and movie.json from the original copy in dest/original, as p (pending.json) says."""
     orig = os.path.join(dest, "original")
+    input_root = os.path.join(dest, p.get("access_root") or "original")
     package, disc, title = p["package"], int(p["disc"]), p["title"]
     base = f"{package}_Disc_{disc:02d}"
     quality, encoder = p.get("quality") or "best", p.get("encoder") or "auto"
@@ -897,7 +949,7 @@ def _make_movie(ff, dest, p, L, status, app_version):
     outs, tmp, ins = [], [], []
     for it in items:
         for rel in it["files"]:
-            f = os.path.join(orig, *rel.split("/"))
+            f = os.path.join(input_root, *rel.split("/"))
             if not os.path.isfile(f):
                 raise RuntimeError(f"The saved original is missing {rel}.")
             if f.lower().endswith(".dat"):
@@ -936,15 +988,52 @@ def _make_movie(ff, dest, p, L, status, app_version):
             hl.append(f"{sha256(q)}  {rel}")
     with open(os.path.join(dest, base + ".hashes.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(hl) + "\n")
+    recovery_summary = {"retry_count": 0, "failed_sector_ranges": []}
+    try:
+        with open(os.path.join(dest, "recovery.jsonl"), encoding="utf-8") as recovery:
+            for line in recovery:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if event.get("event") in ("sector_recovered", "sector_substituted"):
+                    recovery_summary["retry_count"] += max(0, int(event.get("attempts", 1)) - 1)
+                if event.get("event") in ("sector_substituted", "range_failed"):
+                    recovery_summary["failed_sector_ranges"].append({
+                        "file": event.get("source"), "offset": event.get("offset"),
+                        "length": event.get("length"), "attempts": event.get("attempts", 0)})
+    except OSError:
+        pass
     meta = {"title": title, "package": package, "disc": disc, "kind": p["kind"],
             "source": p.get("source", ""), "label": p.get("label", ""), "movies": outs,
             "original_kept": True, "unreadable_sectors": bad,
             "integrity_status": "COMPLETED_WITH_READ_ERRORS" if bad else "COPIED_UNVERIFIED",
-            "recovery_log": "recovery.jsonl", "quality": quality,
+            "recovery_log": "recovery.jsonl", "recovery_summary": recovery_summary,
+            "css_detected": bool(p.get("css_detected")), "css_decryption_used": bool(p.get("css_decryption_used")),
+            "css_library": p.get("css_library"), "css_method": p.get("css_method"),
+            "css_input_hashes": p.get("css_input_hashes", []),
+            "file_hashes": [{"sha256": line[:64], "file": line[66:]} for line in hl],
+            "quality": quality,
             "encoder": encoder, "codec": made, "split_mb": split_mb,
             "created": datetime.datetime.now().isoformat(timespec="seconds"), "app_version": app_version}
     if p.get("retried"):
         meta["made_again_from_original"] = True
+    hash_path = os.path.join(dest, base + ".hashes.txt")
+    with open(hash_path, "a", encoding="utf-8", newline="\n") as hashes:
+        hashes.write(f"# css_detected: {str(meta['css_detected']).lower()}\n")
+        hashes.write(f"# css_decryption_used: {str(meta['css_decryption_used']).lower()}\n")
+        hashes.write(f"# retry_count: {recovery_summary['retry_count']}\n")
+        for failed in recovery_summary["failed_sector_ranges"]:
+            hashes.write("# failed_sector_range: " + json.dumps(failed, sort_keys=True) + "\n")
+        for item in meta["css_input_hashes"]:
+            hashes.write(f"# css_input_sha256: {item['sha256']}  {item['file']}\n")
+    L(f"recovery: {recovery_summary['retry_count']} retry attempt(s), "
+      f"{len(recovery_summary['failed_sector_ranges'])} failed range(s)")
+    L(f"CSS: detected={meta['css_detected']}, decryption_used={meta['css_decryption_used']}")
+    for line in hl:
+        L("SHA-256 " + line)
+    for failed in recovery_summary["failed_sector_ranges"]:
+        L("failed sector range: " + json.dumps(failed, sort_keys=True))
     with open(os.path.join(dest, "movie.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=1)
     try:
@@ -957,7 +1046,8 @@ def _make_movie(ff, dest, p, L, status, app_version):
 
 
 def retry(movies_root, package, disc, quality=None, encoder=None, split_mb=None, codec=None,
-          log=print, status=print, app_version=""):
+          log=print, status=print, app_version="", css_enabled=False, css_library_path=None,
+          css_method=None, css_cache=None, css_verbose=None):
     """Make the movie again from a saved original whose first movie failed: no disc needed, the original is only
     read. The first try's choices are kept unless new ones are given. Returns the movie.json dict."""
     disc = int(disc)
@@ -990,6 +1080,34 @@ def retry(movies_root, package, disc, quality=None, encoder=None, split_mb=None,
     L(f"CD Archive Station {app_version}: making the movie again from the saved original of {p['title']} disc {disc}"
       + (" (the first try's choices were not recorded: the main video was picked again)" if p.get("guessed") else ""))
     try:
+        if p.get("css_detected") and not p.get("css_decryption_used"):
+            if not css_enabled:
+                raise Encrypted(CSS_REFUSED + " Enable libdvdcss in Settings, insert the original DVD, and retry.")
+            import dvdcss
+            lib, lib_path = dvdcss.load_library(css_library_path, app_dir=hostos.APP, helper_dir=tools.TOOLS)
+            device = dvdcss.device_for_source(p.get("source") or "")
+            access_root = os.path.join(dest, "access_source")
+            hostos.rmtree(access_root, ignore_errors=True)
+            os.makedirs(access_root, exist_ok=True)
+            css_hashes = []
+            with dvdcss.DvdCss(device, library=lib, library_path=lib_path, method=css_method,
+                               cache=css_cache, verbose=css_verbose) as css:
+                for item in p.get("items", []):
+                    decrypted = []
+                    for rel in item.get("files", []):
+                        source_file = os.path.join(p["source"], *rel.split("/"))
+                        target = os.path.join(access_root, *rel.split("/"))
+                        dvdcss.decrypt_file(css, source_file, target)
+                        css_hashes.append({"file": _rel(target, dest), "sha256": sha256(target),
+                                           "bytes": _size(target)})
+                        decrypted.append(_rel(target, access_root))
+                    item["files"] = decrypted
+            p["access_root"] = "access_source"
+            p["css_decryption_used"] = True
+            p["css_library"] = os.path.basename(lib_path)
+            p["css_method"] = css_method or os.environ.get("DVDCSS_METHOD", "key")
+            p["css_input_hashes"] = css_hashes
+            L(f"CSS decryption retried from the inserted DVD using {os.path.basename(lib_path)}")
         _write_pending(dest, p)
         status("Starting FFmpeg…", 0.45)
         ff = tools.ffmpeg(log=lambda m: status(m, 0.45))
@@ -1019,6 +1137,8 @@ def unfinished(movies_root):
             p = _read_pending(dd) or {}
             out.append({"package": pk, "disc": int(n[5:]), "title": p.get("title") or pk.replace("_", " "),
                         "error": p.get("error", ""), "failed": p.get("failed", ""), "guessed": not p,
+                        "css_detected": bool(p.get("css_detected")),
+                        "css_decryption_used": bool(p.get("css_decryption_used")),
                         "interrupted": _interrupted(dd),
                         "size": sum(_size(os.path.join(a, f)) for a, _, fs in os.walk(od) for f in fs)})
     return out
