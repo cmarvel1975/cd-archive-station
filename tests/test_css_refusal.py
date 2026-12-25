@@ -78,15 +78,14 @@ class CssRefusalTests(unittest.TestCase):
 
 
 class ScanRefusalTests(unittest.TestCase):
-    def test_scanning_a_protected_dvd_says_so_at_once(self):
+    def test_scanning_a_protected_dvd_allows_preserve_first_workflow(self):
         import station_ui
         scan = {"source": "F:\\", "kind": "dvd", "label": "PEE_WEES", "whole_disc": True,
                 "items": [{"id": "VTS_01", "name": "Title set 1", "files": ["F:\\VIDEO_TS\\VTS_01_1.VOB"], "size": 1}]}
-        with patch.object(movies, "scan", return_value=scan), \
-             patch.object(movies, "check_not_encrypted", side_effect=movies.Encrypted(movies.CSS_REFUSED)):
-            ok, msg = station_ui.movie_op({"op": "scan", "source": "F:"})
-        self.assertFalse(ok)
-        self.assertIn("copy-protected", msg)
+        with patch.object(movies, "scan", return_value=scan):
+            ok, result = station_ui.movie_op({"op": "scan", "source": "F:"})
+        self.assertTrue(ok)
+        self.assertEqual(result["kind"], "dvd")
 
 
 if __name__ == "__main__":
