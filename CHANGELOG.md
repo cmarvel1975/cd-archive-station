@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.27.1] - 2026-12-25
+
+### Added
+- **Each disc says which copy protection it carries.** The disc details in the Disc Library now name the protection found (for example SafeDisc 2.80.010), how it was found (its files, such as SECDRV.SYS), and that the image keeps every byte as on the disc, the protection's own sectors included, with nothing removed or changed. For SecuROM and StarForce, which also check where sectors sit on the disc, it says to keep the original disc as well.
+- **PROTECTION_REPORT.md.** Before each vault copy the app writes a table of every disc, its protection and how it was found into the library, so the vault carries it too.
+
 ## [0.27.0] - 2026-12-25
 
 ### Added
