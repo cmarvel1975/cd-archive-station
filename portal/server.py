@@ -66,6 +66,8 @@ create table if not exists releases(product text not null, version text not null
 create table if not exists mirror(url text primary key, sha256 text not null, size integer not null,
   kind text not null, item text not null, version text not null, license text not null,
   source text not null default '', public integer not null default 0, added integer not null);
+create table if not exists ip_signups(id integer primary key, ip text not null, created integer not null,
+  expires integer not null, used integer, by_user integer);
 create table if not exists audit(id integer primary key, at integer not null, user_id integer, what text not null);
 """
 
@@ -215,6 +217,40 @@ class Store:
                  h(code), email, int(bool(admin)), now(), now() + INVITE_HOURS * 3600, by_user)
         self.log(by_user, f"invited {email}{' as admin' if admin else ''}")
         return code
+
+    # ---- a sign-up form an admin opens for one person's IP address, for one staff account
+    def open_signup(self, ip, minutes=30, by_user=None):
+        if not re.fullmatch(r"[0-9a-fA-F.:]{3,45}", ip or ""):
+            raise ValueError("That isn't an IP address.")
+        self.run("insert into ip_signups(ip, created, expires, by_user) values(?,?,?,?)", ip, now(),
+                 now() + int(minutes) * 60, by_user)
+        self.log(by_user, f"opened the sign-up form for {ip} for {int(minutes)} minutes")
+
+    def signup_for(self, ip):
+        return self.one("select * from ip_signups where ip=? and used is null and expires>? order by id desc", ip or "", now())
+
+    def close_signup(self, ip, by_user=None):
+        self.run("update ip_signups set used=? where ip=? and used is null", now(), ip)
+        self.log(by_user, f"closed the sign-up form for {ip}")
+
+    def signup(self, ip, name, email, pw):
+        row = self.signup_for(ip)
+        if not row:
+            raise LookupError("closed")
+        email = str(email or "").strip().lower()
+        if not re.fullmatch(r"[^@\s]{1,64}@[^@\s]{1,190}\.[A-Za-z]{2,24}", email):
+            raise ValueError("That isn't an email address.")
+        if self.one("select 1 from users where email=?", email):
+            raise ValueError("Someone already has an account with that email.")
+        name = str(name or "").strip()
+        if not 1 <= len(name) <= 80:
+            raise ValueError("Type your name.")
+        if len(pw) < 12:
+            raise ValueError("Use a password of at least 12 characters.")
+        uid = self.run("insert into users(email, name, pw, admin, created) values(?,?,?,0,?)", email, name, hash_pw(pw), now())
+        self.run("update ip_signups set used=? where id=?", now(), row["id"])
+        self.log(uid, f"made an account for {email} on the sign-up form opened for {ip}")
+        return uid
 
     def open_invite(self, code):
         return self.one("select * from invites where code=? and used is null and expires>?", h(code or ""), now())
@@ -767,7 +803,11 @@ class Portal(BaseHTTPRequestHandler):
             p = next((x for x in PRODUCTS if x["slug"] == m.group(1)), None)
             return self.send(200, product_page(p, u)) if p else self.send(404, page("Not found", "<h1>Not found</h1>", u))
         if path == "/login":
-            return self.send(200, login_form())
+            return self.send(200, login_form(signup=bool(S.signup_for(self.ip()))))
+        if path == "/signup":
+            if not S.signup_for(self.ip()):
+                return self.send(404, page("Not found", "<h1>Not found</h1>", u))
+            return self.send(200, signup_form())
         m = re.fullmatch(r"/invite/([A-Za-z0-9_\-]{20,60})", path)
         if m:
             inv = S.open_invite(m.group(1))
@@ -844,6 +884,20 @@ class Portal(BaseHTTPRequestHandler):
                 return self.send(403, login_form("That email and password don't match an active account."))
             return self.redirect("/portal", {"Set-Cookie": f"gs_s={sid}; Path=/; HttpOnly; Secure; SameSite=Lax; "
                                                            f"Max-Age={SESSION_DAYS * 86400}"})
+        if path == "/signup":
+            if not S.signup_for(self.ip()):
+                return self.send(404, page("Not found", "<h1>Not found</h1>"))
+            if not LOGIN_LIMIT.ok(self.ip()):
+                return self.send(429, "Too many tries", "text/plain")
+            try:
+                if d.get("password", "") != d.get("password2", ""):
+                    raise ValueError("The two passwords are not the same.")
+                S.signup(self.ip(), d.get("name", ""), d.get("email", ""), d.get("password", ""))
+            except ValueError as e:
+                return self.send(400, signup_form(str(e)))
+            except LookupError:
+                return self.send(404, page("Not found", "<h1>Not found</h1>"))
+            return self.redirect("/login?welcome=1")
         m = re.fullmatch(r"/invite/([A-Za-z0-9_\-]{20,60})", path)
         if m:
             if not LOGIN_LIMIT.ok(self.ip()):
@@ -951,11 +1005,23 @@ def upload_ok(stored, given):
     return hmac.compare_digest(given.encode(), stored.encode())
 
 
-def login_form(error=None):
-    return form_page("Staff sign in", """<form method="post" action="/login" class="stack">
+def login_form(error=None, signup=False):
+    extra = ('<p class="newkey"><b>New here?</b> An admin opened the sign-up form for you. '
+             '<a class="btn primary" href="/signup">Create your account</a></p>') if signup else ""
+    return form_page("Staff sign in", extra + """<form method="post" action="/login" class="stack">
 <label class="f">Email<input class="in" type="email" name="email" required autocomplete="username"></label>
 <label class="f">Password<input class="in" type="password" name="password" required autocomplete="current-password"></label>
 <button class="btn primary">Sign in</button></form><p class="muted">No account? Ask an admin for an invite.</p>""", error=error)
+
+
+def signup_form(error=None):
+    return form_page("Create your staff account", """<form method="post" action="/signup" class="stack">
+<label class="f">Your name<input class="in" name="name" required maxlength="80" autocomplete="name"></label>
+<label class="f">Email (you sign in with it)<input class="in" type="email" name="email" required autocomplete="email"></label>
+<label class="f">Password (12 characters or more)<input class="in" type="password" name="password" required minlength="12" autocomplete="new-password"></label>
+<label class="f">Password again<input class="in" type="password" name="password2" required minlength="12" autocomplete="new-password"></label>
+<button class="btn primary">Create my account</button></form>
+<p class="muted">This form works once, for you only, and closes when your account is made.</p>""", error=error)
 
 
 def invite_form(code, email, error=None):
@@ -980,11 +1046,26 @@ def main(argv=None):
     i.add_argument("--email", required=True)
     i.add_argument("--admin", action="store_true")
     i.add_argument("--host", default="software.geneticrx.online")
+    o = sub.add_parser("open-signup", help="open the sign-up form for one IP address, for one account")
+    o.add_argument("--data", required=True)
+    o.add_argument("--ip", required=True)
+    o.add_argument("--minutes", type=int, default=30)
+    c = sub.add_parser("close-signup", help="close the sign-up form for an IP address")
+    c.add_argument("--data", required=True)
+    c.add_argument("--ip", required=True)
     m = sub.add_parser("mirror", help="copy the helper programs in a list (portal/mirror.json) onto the portal")
     m.add_argument("--data", required=True)
     m.add_argument("--list", required=True)
     a = ap.parse_args(argv)
     S = Store(a.data)
+    if a.cmd == "open-signup":
+        S.open_signup(a.ip, a.minutes)
+        print(f"sign-up form open for {a.ip} for {a.minutes} minutes (one account): https://{Portal.host}/login")
+        return
+    if a.cmd == "close-signup":
+        S.close_signup(a.ip)
+        print(f"sign-up form closed for {a.ip}")
+        return
     if a.cmd == "mirror":
         with open(a.list, encoding="utf-8") as f:
             mirror_sync(S, json.load(f)["helpers"])
