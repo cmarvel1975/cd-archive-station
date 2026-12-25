@@ -21,7 +21,7 @@ What the app does today, and how far each part has been proven. "Real media" mea
 | Music tracks on CD (track-aware BIN/CUE, offset, Q subchannel, MusicBrainz names, FLAC copies proven lossless) | Supported | Tests + real media (mixed-mode game discs); FLAC export tests only |
 | Copy-protected game discs (SafeDisc, LaserLock areas read as the disc has them; no decryption) | Supported for reading | Real media (Mafia, SafeDisc 2.70) |
 | Multi-disc sets (guided "disc N of M", eject, set state) | Supported | Tests + real media |
-| DVD-Video access copies (AV1 / HEVC / H.264 from readable, unencrypted VOBs; main feature and chapters from the IFO) | Supported for unencrypted discs; CSS discs are refused | Tests + an authored DVD (dvdauthor) |
+| DVD-Video access copies (AV1 / HEVC / H.264; main feature and chapters from the IFO) | Supported for unencrypted discs; optional user-supplied libdvdcss runtime for CSS access copies (real CSS media validation pending) | Tests + an authored DVD (dvdauthor); mocked libdvdcss integration tests |
 | VCD / SVCD access copies | Partial | Tests only |
 | Patches per game (PCGamingWiki, soggi.org, Internet Archive; virus check; install on Windows or in Wine) | Supported | Tests + live lookups |
 | Import of downloaded images (CUE/BIN, ISO, CCD, MDS, NRG, ECM, CHD, archives) | Supported (not CDI/MDX/B5T) | Tests |
