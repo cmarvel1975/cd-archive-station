@@ -1,0 +1,273 @@
+"""Read DVD-Video file extents from a UDF 1.02/1.5 volume.
+
+This deliberately small reader supports the Type-1 partition map and recorded short
+allocation descriptors used by DVD-Video discs. It validates descriptor tags, CRCs,
+partition bounds, directory FIDs and file-entry lengths before exposing physical LBAs.
+Unsupported allocation descriptor forms raise UDFError; they are never guessed.
+"""
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass
+
+BLOCK_SIZE = 2048
+MAX_DESCRIPTORS = 4096
+
+
+class UDFError(RuntimeError):
+    """The volume cannot be mapped safely."""
+
+
+def _u16(b, o):
+    return struct.unpack_from("<H", b, o)[0]
+
+
+def _u32(b, o):
+    return struct.unpack_from("<I", b, o)[0]
+
+
+def _u64(b, o):
+    return struct.unpack_from("<Q", b, o)[0]
+
+
+def _crc16(data):
+    crc = 0
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xffff if crc & 0x8000 else (crc << 1) & 0xffff
+    return crc
+
+
+def _tag(block, expected_location=None):
+    if len(block) < 16:
+        raise UDFError("truncated descriptor tag")
+    ident, version, checksum = _u16(block, 0), _u16(block, 2), block[4]
+    if version not in (2, 3):
+        raise UDFError(f"unsupported descriptor version {version}")
+    if sum(block[i] for i in range(16) if i != 4) & 0xff != checksum:
+        raise UDFError("descriptor tag checksum mismatch")
+    crc_len, crc = _u16(block, 10), _u16(block, 8)
+    if crc_len > len(block) - 16:
+        raise UDFError("descriptor CRC length exceeds block")
+    if _crc16(block[16:16 + crc_len]) != crc:
+        raise UDFError("descriptor CRC mismatch")
+    location = _u32(block, 12)
+    if expected_location is not None and location != expected_location:
+        raise UDFError("descriptor tag location mismatch")
+    return ident
+
+
+def _decode_dstring(raw):
+    if not raw:
+        return ""
+    n = raw[-1]
+    raw = raw[:-1][:n] if n <= len(raw) - 1 else raw[:-1]
+    if not raw:
+        return ""
+    comp = raw[0]
+    try:
+        if comp == 8:
+            return raw[1:].decode("ascii", "strict").rstrip(" \x00")
+        if comp == 16:
+            return raw[1:].decode("utf-16-be", "strict").rstrip(" \x00")
+    except UnicodeDecodeError:
+        pass
+    raise UDFError("unsupported or invalid UDF d-string")
+
+
+@dataclass(frozen=True)
+class Extent:
+    lba: int
+    length: int
+
+
+@dataclass(frozen=True)
+class UDFFile:
+    path: str
+    size: int
+    extents: tuple[Extent, ...]
+    file_type: int
+
+
+class UDFVolume:
+    """Map paths in a UDF volume to physical 2048-byte device blocks.
+
+    reader(lba, count) must return exactly count * 2048 bytes. All LBAs returned
+    in UDFFile.extents are absolute device LBAs, not partition-relative locations.
+    """
+
+    def __init__(self, reader, device_blocks=None):
+        self.reader = reader
+        self.device_blocks = device_blocks
+        self.partition_start = None
+        self.partition_length = None
+        self.partition_number = None
+        self.root_icb = None
+        self.files = {}
+
+    def _blocks(self, lba, count=1):
+        if lba < 0 or count < 1 or (self.device_blocks is not None and lba + count > self.device_blocks):
+            raise UDFError("block range is outside the device")
+        data = self.reader(lba, count)
+        if len(data) != count * BLOCK_SIZE:
+            raise UDFError("short raw-device read")
+        return data
+
+    def _partition_lba(self, relative, count=1):
+        if relative < 0 or count < 1 or relative + count > self.partition_length:
+            raise UDFError("extent is outside the UDF partition")
+        lba = self.partition_start + relative
+        if self.device_blocks is not None and lba + count > self.device_blocks:
+            raise UDFError("extent is outside the device")
+        return lba
+
+    def _extent(self, raw):
+        length = _u32(raw, 0) & 0x3fffffff
+        etype = _u32(raw, 0) >> 30
+        location = _u32(raw, 4)
+        if etype != 0:
+            raise UDFError(f"unsupported allocation extent type {etype}")
+        if length == 0:
+            return None
+        if length % BLOCK_SIZE:
+            # A final extent may end mid-block; round only for bounds checking.
+            count = (length + BLOCK_SIZE - 1) // BLOCK_SIZE
+        else:
+            count = length // BLOCK_SIZE
+        return Extent(self._partition_lba(location, count), length)
+
+    def _file_entry(self, relative):
+        lba = self._partition_lba(relative)
+        block = self._blocks(lba)
+        ident = _tag(block, relative)
+        if ident not in (261, 266):
+            raise UDFError(f"ICB does not point to a File Entry or Extended File Entry ({ident})")
+        file_type = block[27]
+        flags = _u16(block, 34) & 7
+        info_len = _u64(block, 56) if ident == 261 else _u64(block, 56)
+        ea_len = _u32(block, 168) if ident == 261 else _u32(block, 208)
+        ad_len = _u32(block, 172) if ident == 261 else _u32(block, 212)
+        ad_start = 176 + ea_len if ident == 261 else 216 + ea_len
+        if ad_start + ad_len > BLOCK_SIZE:
+            raise UDFError("allocation descriptors exceed the file-entry block")
+        if flags != 0:
+            raise UDFError(f"unsupported allocation descriptor format {flags}")
+        if ad_len % 8:
+            raise UDFError("short allocation descriptor list has a partial entry")
+        ads = []
+        for off in range(ad_start, ad_start + ad_len, 8):
+            ex = self._extent(block[off:off + 8])
+            if ex:
+                ads.append(ex)
+        if sum(x.length for x in ads) < info_len:
+            raise UDFError("allocation descriptors do not cover the information length")
+        # Do not expose padding beyond informationLength.
+        left, clipped = info_len, []
+        for ex in ads:
+            if left <= 0:
+                break
+            n = min(ex.length, left)
+            clipped.append(Extent(ex.lba, n))
+            left -= n
+        return file_type, info_len, tuple(clipped)
+
+    def _read_file(self, entry):
+        _, size, extents = entry
+        chunks, remaining = [], size
+        for ex in extents:
+            count = (ex.length + BLOCK_SIZE - 1) // BLOCK_SIZE
+            data = self._blocks(ex.lba, count)
+            take = min(remaining, ex.length)
+            chunks.append(data[:take])
+            remaining -= take
+        if remaining:
+            raise UDFError("file extents ended before information length")
+        return b"".join(chunks)
+
+    def _directory(self, relative):
+        entry = self._file_entry(relative)
+        if entry[0] != 4:
+            raise UDFError("directory ICB is not a directory")
+        data = self._read_file(entry)
+        pos, out = 0, []
+        while pos + 38 <= len(data):
+            if not any(data[pos:]):
+                break
+            if _u16(data, pos) != 257:
+                raise UDFError("invalid File Identifier Descriptor in directory")
+            _tag(data[pos:pos + 16])
+            chars, name_len = data[pos + 18], data[pos + 19]
+            icb_len = _u32(data, pos + 20) & 0x3fffffff
+            icb_loc = _u32(data, pos + 24)
+            part_ref = _u16(data, pos + 28)
+            impl_len = _u16(data, pos + 36)
+            end = pos + 38 + impl_len + name_len
+            if end > len(data):
+                raise UDFError("directory FID exceeds directory data")
+            if part_ref != self.partition_number:
+                raise UDFError("FID refers to an unsupported partition")
+            if not chars & 0x08 and name_len:
+                name = _decode_dstring(data[pos + 38 + impl_len: end] + b"\x00")
+                out.append((name, icb_loc, bool(chars & 0x02)))
+            pos = (end + 3) & ~3
+        return out
+
+    def scan(self):
+        # Anchor Volume Descriptor Pointer is normally at block 256 for DVD-Video.
+        anchor = self._blocks(256)
+        if _tag(anchor, 256) != 2:
+            raise UDFError("UDF anchor descriptor not found at block 256")
+        main_len, main_lba = _u32(anchor, 16), _u32(anchor, 20)
+        if main_len < BLOCK_SIZE or main_len % BLOCK_SIZE or main_len // BLOCK_SIZE > MAX_DESCRIPTORS:
+            raise UDFError("invalid main volume descriptor sequence length")
+        desc_count = main_len // BLOCK_SIZE
+        pvd = lvd = part = None
+        for i in range(desc_count):
+            lba = main_lba + i
+            b = self._blocks(lba)
+            ident = _tag(b, lba)
+            if ident == 1:
+                pvd = b
+            elif ident == 5:
+                part = b
+            elif ident == 6:
+                lvd = b
+            elif ident == 8:
+                break
+        if part is None or lvd is None:
+            raise UDFError("required partition or logical volume descriptor is missing")
+        self.partition_number = _u16(part, 22)
+        self.partition_start, self.partition_length = _u32(part, 188), _u32(part, 192)
+        if not self.partition_length:
+            raise UDFError("empty UDF partition")
+        if _u32(lvd, 212) != BLOCK_SIZE:
+            raise UDFError("unsupported UDF logical block size")
+        fsd_len, fsd_rel = _u32(lvd, 248), _u32(lvd, 252)
+        if fsd_len < BLOCK_SIZE or fsd_len > 16 * BLOCK_SIZE:
+            raise UDFError("invalid File Set Descriptor extent")
+        fsd_lba = self._partition_lba(fsd_rel, (fsd_len + BLOCK_SIZE - 1) // BLOCK_SIZE)
+        fsd = self._blocks(fsd_lba, (fsd_len + BLOCK_SIZE - 1) // BLOCK_SIZE)
+        if _tag(fsd[:BLOCK_SIZE], fsd_rel) != 256:
+            raise UDFError("File Set Descriptor is missing or invalid")
+        self.root_icb = _u32(fsd, 404)
+        root_part = _u16(fsd, 408)
+        if root_part != self.partition_number:
+            raise UDFError("root directory refers to an unsupported partition")
+        self.files = {}
+        self._walk(self.root_icb, "")
+        return dict(self.files)
+
+    def _walk(self, icb, prefix):
+        if len(self.files) > 100000:
+            raise UDFError("UDF directory entry limit exceeded")
+        for name, child_icb, is_dir in self._directory(icb):
+            if name in ("", ".", "..") or "/" in name or "\\" in name:
+                raise UDFError("unsafe or invalid UDF path component")
+            path = f"{prefix}/{name}" if prefix else name
+            entry = self._file_entry(child_icb)
+            self.files[path] = UDFFile(path, entry[1], entry[2], entry[0])
+            if is_dir:
+                if entry[0] != 4:
+                    raise UDFError("directory FID points to a non-directory ICB")
+                self._walk(child_icb, path)
