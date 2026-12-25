@@ -10,6 +10,7 @@
 ### Added
 - **Finish the protection area.** A disc saved before this version with an unfinished protection area says so on its page ("590 of 10,000 sectors read"). With the disc in the drive, the Finish the protection area button reads only the sectors that were never read and writes them into the saved image and its ISO, then checks redump.org again. Sectors the drive can't read stay stored the way redump.org stores them. Nothing else changes.
 - PROTECTION_REPORT.md has a Protection area column and lists the discs that still need finishing.
+- **Home movies from DVD recorders and camcorders.** Add a movie disc now also finds discs that were never finalized, where the recordings sit in `DVD_RTAV\VR_MOVIE.VRO` (DVD-VR) instead of `VIDEO_TS`. As with every home disc, the original files are kept byte for byte (with `VR_MANGR.IFO`), and an MP4 is made that plays anywhere.
 
 ## [0.27.1] - 2026-12-25
 

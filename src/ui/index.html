@@ -1270,7 +1270,7 @@ async function loadMovies() {
 function mvShow(r) {
   if (!r || r.cancelled) return;
   MV.scan = r;
-  const kind = {dvd:'DVD-Video', vcd:'Video CD', svcd:'Super Video CD', files:'video files'}[r.kind] || r.kind;
+  const kind = {dvd:'DVD-Video', dvdvr:'DVD recorder disc (not finalized)', vcd:'Video CD', svcd:'Super Video CD', files:'video files'}[r.kind] || r.kind;
   $('#mv-found').innerHTML = `Found <b>${esc(kind)}</b> in <code>${esc(r.source)}</code>${r.whole_disc ? ' (the whole disc is copied as the original)' : ''}.`;
   // the main feature: the longest title by the DVD's own menus (IFO), else the biggest
   const big = r.items.find(i => i.main) || r.items.reduce((a, i) => i.size > a.size ? i : a, r.items[0]);
