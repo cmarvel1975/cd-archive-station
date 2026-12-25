@@ -38,3 +38,25 @@ sudo -u software-portal python3 /opt/software-portal/server.py invite --data /va
 
 The nginx vhost for the reverse proxy is `deploy/software.geneticrx.online.conf` (certificate by certbot's
 webroot, as for the other GeneticRX sites). Tests: `python3 -m pytest tests/test_staff_portal.py`.
+
+## Backups
+
+`software-portal-backup.timer` (portal/deploy) runs `server.py backup` every night at 04:30 server time: a copy of
+`portal.db` made with SQLite's online backup while the portal keeps running, checked (integrity_check and the same
+row counts in every table), mode 600, in `/var/backups/software-portal/portal-<date>.db` with a `.sha256` file;
+the newest 14 are kept. Setup (as root, once):
+
+    install -d -o software-portal -g software-portal -m 700 /var/backups/software-portal
+    cp portal/deploy/software-portal-backup.* /etc/systemd/system/ && systemctl daemon-reload
+    systemctl enable --now software-portal-backup.timer
+
+Restore: stop `software-portal`, check the copy (`sha256sum -c portal-<date>.db.sha256`), copy it over
+`/var/lib/software-portal/portal.db` (owner software-portal, mode 600; remove any `portal.db-wal`/`-shm`), start it.
+These copies stay on the portal server; copy them off with the other backups ("copy the backups").
+
+## Two-step sign-in
+
+Optional for each person (never forced): My portal > Two-step sign-in. Standard TOTP (RFC 6238, works with any
+authenticator app on a phone or a PC) plus ten one-time recovery codes. Lost both? On the server:
+
+    runuser -u software-portal -- python3 /opt/software-portal/server.py reset-2fa --data /var/lib/software-portal --email <address>

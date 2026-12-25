@@ -19,6 +19,7 @@ Python standard library only. Keys, tokens, sessions and invite codes are stored
 as scrypt. Run: python3 portal/server.py serve --data /var/lib/software-portal --port 8813 --listen 10.36.12.2
 """
 import argparse
+import base64
 import hashlib
 import hmac
 import html
@@ -27,6 +28,7 @@ import os
 import re
 import secrets
 import sqlite3
+import struct
 import sys
 import threading
 import time
@@ -79,6 +81,30 @@ create table if not exists audit(id integer primary key, at integer not null, us
 
 def h(s):
     return hashlib.sha256(s.encode()).hexdigest()
+
+
+def b32(raw):
+    return base64.b32encode(raw).decode().rstrip("=")
+
+
+def new_totp_secret():
+    return b32(secrets.token_bytes(20))
+
+
+def totp(secret, t, digits=6, step=30):
+    """RFC 6238 time-based one-time code (SHA-1), as every authenticator app makes it."""
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8), casefold=True)
+    mac = hmac.new(key, struct.pack(">Q", int(t) // step), hashlib.sha1).digest()
+    o = mac[-1] & 15
+    return str((struct.unpack(">I", mac[o:o + 4])[0] & 0x7FFFFFFF) % 10 ** digits).zfill(digits)
+
+
+def totp_ok(secret, code, t=None):
+    code = re.sub(r"\s", "", code or "")
+    if not re.fullmatch(r"\d{6}", code):
+        return False
+    t = time.time() if t is None else t
+    return any(hmac.compare_digest(totp(secret, t + d * 30), code) for d in (-1, 0, 1))
 
 
 def now():
@@ -189,6 +215,10 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("pragma journal_mode=wal")
         self.db.executescript(SCHEMA)
+        cols = {r[1] for r in self.db.execute("pragma table_info(users)")}
+        for c in ("totp", "totp_new", "recovery"):           # two-step sign-in (added 12-25)
+            if c not in cols:
+                self.db.execute(f"alter table users add column {c} text")
         try:
             os.chmod(os.path.join(data, "portal.db"), 0o600)
         except OSError:
@@ -284,6 +314,83 @@ class Store:
                  now() + SESSION_DAYS * 86400)
         self.run("delete from sessions where expires<?", now())
         return sid
+
+    # ---- two-step sign-in
+    def check_pw_only(self, email, pw):
+        u = self.one("select * from users where email=?", (email or "").strip().lower())
+        if not u or u["disabled"] or not check_pw(pw or "", u["pw"]):
+            return None
+        return u
+
+    def new_session(self, uid):
+        sid, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
+        self.run("insert into sessions(id, user_id, csrf, expires) values(?,?,?,?)", h(sid), uid, csrf,
+                 now() + SESSION_DAYS * 86400)
+        self.run("delete from sessions where expires<?", now())
+        return sid
+
+    def pending_login(self, uid):
+        tok = secrets.token_urlsafe(32)
+        with self.lock:
+            PENDING[h(tok)] = (uid, time.time() + 300)
+            for k in [k for k, v in PENDING.items() if v[1] < time.time()]:
+                PENDING.pop(k, None)
+        return tok
+
+    def finish_login(self, tok, code):
+        """The second step: a code from the authenticator, or one unused recovery code. Returns a session id."""
+        with self.lock:
+            v = PENDING.get(h(tok or ""))
+        if not v or v[1] < time.time():
+            return None
+        u = self.one("select * from users where id=? and disabled=0", v[0])
+        if not u or not u["totp"]:
+            return None
+        ok = totp_ok(u["totp"], code)
+        if not ok:
+            rec = json.loads(u["recovery"] or "[]")
+            c = h(re.sub(r"[^a-z0-9]", "", (code or "").lower()))
+            if c in rec:
+                rec.remove(c)
+                self.run("update users set recovery=? where id=?", json.dumps(rec), u["id"])
+                self.log(u["id"], f"two-step sign-in with a recovery code ({len(rec)} left)")
+                ok = True
+        if not ok:
+            return None
+        with self.lock:
+            PENDING.pop(h(tok), None)
+        return self.new_session(u["id"])
+
+    def start_2fa(self, uid):
+        sec = new_totp_secret()
+        self.run("update users set totp_new=? where id=?", sec, uid)
+        return sec
+
+    def confirm_2fa(self, uid, code):
+        u = self.one("select * from users where id=?", uid)
+        if not u or not u["totp_new"] or not totp_ok(u["totp_new"], code):
+            return None
+        codes = [secrets.token_hex(4) for _ in range(10)]
+        codes = [c[:4] + "-" + c[4:] for c in codes]
+        self.run("update users set totp=totp_new, totp_new=null, recovery=? where id=?",
+                 json.dumps([h(c.replace("-", "")) for c in codes]), uid)
+        self.log(uid, "turned on two-step sign-in")
+        return codes
+
+    def stop_2fa(self, uid, code):
+        u = self.one("select * from users where id=?", uid)
+        if not u or not u["totp"] or not totp_ok(u["totp"], code):
+            return False
+        self.run("update users set totp=null, totp_new=null, recovery=null where id=?", uid)
+        self.log(uid, "turned off two-step sign-in")
+        return True
+
+    def reset_2fa(self, email):
+        u = self.one("select * from users where email=?", email.strip().lower())
+        if not u:
+            raise LookupError(email)
+        self.run("update users set totp=null, totp_new=null, recovery=null where id=?", u["id"])
+        self.log(u["id"], "two-step sign-in cleared from the server (reset-2fa)")
 
     def session(self, sid):
         if not sid:
@@ -491,6 +598,8 @@ PRODUCTS = [
                               "multi-server downloads."),
          ("Play and share", "Mounts and plays games (DOSBox and Wine helpers included) and shares a library with "
                             "invited friends, straight from PC to PC."),
+         ("Off-site vault", "Copies the whole library to an external disk, a NAS or a synced cloud folder, checks every "
+                            "file after writing it, keeps older versions and never deletes anything."),
      ]},
     {"slug": "dead-zombie-mining-co", "name": "Dead Zombie Mining Co.", "brand": "dzmc", "logo": "/static/dzmc-logo.svg",
      "tag": "Our own mining pool, with desktop apps for Windows, Linux and macOS.",
@@ -530,13 +639,39 @@ def page(title, body, user=None, brand="cdas"):
 </body></html>"""
 
 
+STEPS = [("Get an invite", "An admin sends you a one-time link. There is no public sign-up."),
+         ("Sign in and make your key", "Choose a password, turn on two-step sign-in if you like, and make an activation "
+                                       "key. One key works on up to 3 PCs."),
+         ("Download and activate", "Install the app, paste the key once, and updates arrive from here by themselves.")]
+
+
+def steps_html():
+    return '<ol class="steps3">' + "".join(
+        f'<li class="step"><span class="n" aria-hidden="true">{i}</span><h3>{esc(a)}</h3><p>{esc(b)}</p></li>'
+        for i, (a, b) in enumerate(STEPS, 1)) + "</ol>"
+
+
+TRUST = [("Staff only", "Accounts come from an admin's invite; activation keys are tied to a person and can be turned off."),
+         ("Checked downloads", "Every file is listed with its SHA-256, and the apps check each update before installing it."),
+         ("Updates to activated PCs only", "The update feed answers only PCs with a working activation."),
+         ("Safer sign-in", "Passwords are stored as scrypt hashes, tries are rate limited, and two-step sign-in is one click away.")]
+
+
 def home_page(user):
     cards = "".join(f"""<a class="pcard" data-brand="{p['brand']}" href="/software/{p['slug']}">
 <img src="{p['logo']}" alt="" width="44" height="44"><span class="pname">{esc(p['name'])}</span><span class="ptag">{esc(p['tag'])}</span><span class="go">Read more</span></a>"""
                     for p in PRODUCTS)
-    return page("Our software", f"""<section class="hero"><h1>The software we build and use</h1>
-<p class="lead">Everything here is made in-house for our own work. Staff can sign in to download it and get an
-activation key; nothing is sold or sent outside the company.</p></section><section class="grid">{cards}</section>""", user)
+    go = ('<a class="btn primary" href="/portal">Open my portal</a>' if user else
+          '<a class="btn primary" href="/login">Staff sign in</a>')
+    trust = "".join(f'<div class="tr"><h3>{esc(a)}</h3><p>{esc(b)}</p></div>' for a, b in TRUST)
+    return page("Our software", f"""<section class="hero home"><p class="kicker">GeneticRX Software</p>
+<h1>The software we build and use</h1>
+<p class="lead">Everything here is made in-house for our own work: preserving our discs and media, running our mining
+pool and our game world. Staff sign in to download it and get an activation key; nothing is sold or sent outside the
+company.</p><p class="ctas">{go}<a class="btn" href="/software/{PRODUCT}">About CD Archive Station</a></p></section>
+<section aria-labelledby="h-sw"><h2 id="h-sw" class="sec">Our software</h2><div class="grid">{cards}</div></section>
+<section aria-labelledby="h-how"><h2 id="h-how" class="sec">How staff get it</h2>{steps_html()}</section>
+<section aria-labelledby="h-trust"><h2 id="h-trust" class="sec">Built to be trusted</h2><div class="trust">{trust}</div></section>""", user)
 
 
 def product_page(p, user):
@@ -548,8 +683,10 @@ def product_page(p, user):
     elif p.get("link"):
         extra = f'<p class="cta"><a class="btn" href="{esc(p["link"][1])}" rel="noopener">Open {esc(p["link"][0])}</a></p>'
     logo = f'<img src="{p["logo"]}" alt="" width="72" height="72">' if p["logo"] else '<span class="mono" aria-hidden="true"></span>'
+    how = f'<section aria-labelledby="h-how"><h2 id="h-how" class="sec">How staff get it</h2>{steps_html()}</section>' \
+        if p["slug"] == PRODUCT else ""
     return page(p["name"], f"""<section class="hero prod" data-brand="{p['brand']}">{logo}<div><h1>{esc(p['name'])}</h1>
-<p class="lead">{esc(p['tag'])}</p></div></section><section class="feats">{pts}</section>{extra}""", user, p["brand"])
+<p class="lead">{esc(p['tag'])}</p></div></section><section class="feats">{pts}</section>{extra}{how}""", user, p["brand"])
 
 
 def form_page(title, inner, user=None, error=None):
@@ -561,7 +698,7 @@ def fmt_t(t):
     return time.strftime("%Y-%m-%d %H:%M", time.gmtime(t)) + " UTC" if t else "never"
 
 
-def portal_page(S, user, new_key_text=None, error=None):
+def portal_page(S, user, new_key_text=None, error=None, notice=None):
     rel = S.latest()
     if rel:
         files = json.loads(rel["files"])
@@ -584,6 +721,17 @@ def portal_page(S, user, new_key_text=None, error=None):
                     f'<input type="hidden" name="id" value="{a["id"]}"><button class="btn danger small">Remove</button></form></td></tr>'
                     for a in acts) or '<tr><td colspan="4" class="muted">No PC is activated with your keys.</td></tr>'
     err = f'<p class="err" role="alert">{esc(error)}</p>' if error else ""
+    if notice:
+        err += f'<p class="newkey" role="status">{esc(notice)}</p>'
+    on = S.one("select totp from users where id=?", user["id"])["totp"]
+    tok = f'<input type="hidden" name="csrf" value="{esc(user["csrf"])}">'
+    twostep = (f'<p><b>On.</b> Signing in asks for a code from your authenticator after your password.</p>'
+               f'<form method="post" action="/portal/2fa/off" class="row">{tok}<label class="f">Code to turn it off'
+               f'<input class="in" name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>'
+               f'<button class="btn danger">Turn off</button></form>') if on else \
+        (f'<p class="muted">Off. With it on, a stolen password is not enough to sign in: you also type a code from an '
+         f'authenticator app on your phone or PC.</p><form method="post" action="/portal/2fa/start">{tok}'
+         f'<button class="btn primary">Turn on two-step sign-in</button></form>')
     body = f"""<section class="hero"><h1>Hello, {esc(user['name'])}</h1><p class="lead">Download CD Archive Station,
 then start it and paste your activation key. Updates come from here by themselves once a PC is activated.</p></section>
 {err}{shown}<section class="card"><h2>Download CD Archive Station</h2>{dl}
@@ -593,7 +741,8 @@ then start it and paste your activation key. Updates come from here by themselve
 <tbody>{krows}</tbody></table><form method="post" action="/portal/new-key"><input type="hidden" name="csrf" value="{esc(user['csrf'])}">
 <button class="btn primary">Make a new key</button></form><p class="muted">One key works on up to {MAX_MACHINES} PCs.</p></section>
 <section class="card"><h2>My PCs</h2><table><thead><tr><th>PC</th><th>Version</th><th>Last check</th><th><span class="vh">Remove</span></th></tr></thead>
-<tbody>{arows}</tbody></table><p class="muted">Remove a PC you no longer use to free its place. It stops at its next check.</p></section>"""
+<tbody>{arows}</tbody></table><p class="muted">Remove a PC you no longer use to free its place. It stops at its next check.</p></section>
+<section class="card"><h2>Two-step sign-in</h2>{twostep}</section>"""
     return page("My portal", body, user)
 
 
@@ -739,6 +888,8 @@ class Limiter:
 
 
 LOGIN_LIMIT = Limiter(10)
+CODE_LIMIT = Limiter(6)
+PENDING = {}                  # second-step tokens: hash -> (user id, expires), five minutes
 REPORT_LIMIT = Limiter(30)
 REPORT_MAX = 512 * 1024
 ACTIVATE_LIMIT = Limiter(20)
@@ -957,9 +1108,21 @@ class Portal(BaseHTTPRequestHandler):
         if path == "/login":
             if not LOGIN_LIMIT.ok(self.ip()):
                 return self.send(429, login_form("Too many tries. Wait a minute and try again."))
-            sid = S.login(d.get("email", ""), d.get("password", ""))
-            if not sid:
+            u = S.check_pw_only(d.get("email", ""), d.get("password", ""))
+            if not u:
                 return self.send(403, login_form("That email and password don't match an active account."))
+            if u["totp"]:
+                return self.send(200, code_form(S.pending_login(u["id"])))
+            sid = S.new_session(u["id"])
+            return self.redirect("/portal", {"Set-Cookie": f"gs_s={sid}; Path=/; HttpOnly; Secure; SameSite=Lax; "
+                                                           f"Max-Age={SESSION_DAYS * 86400}"})
+        if path == "/login/code":
+            if not CODE_LIMIT.ok(self.ip()):
+                return self.send(429, code_form(d.get("pending", ""), "Too many tries. Wait a minute and try again."))
+            sid = S.finish_login(d.get("pending", ""), d.get("code", ""))
+            if not sid:
+                return self.send(403, code_form(d.get("pending", ""), "That code didn't work. Codes change every 30 "
+                                                "seconds: type the one showing now. If this keeps failing, sign in again."))
             return self.redirect("/portal", {"Set-Cookie": f"gs_s={sid}; Path=/; HttpOnly; Secure; SameSite=Lax; "
                                                            f"Max-Age={SESSION_DAYS * 86400}"})
         if path == "/signup":
@@ -994,6 +1157,20 @@ class Portal(BaseHTTPRequestHandler):
         if path == "/logout":
             S.logout(self.sid())
             return self.redirect("/", {"Set-Cookie": "gs_s=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"})
+        if path == "/portal/2fa/start":
+            return self.send(200, twostep_page(u, S.start_2fa(u["id"])))
+        if path == "/portal/2fa/confirm":
+            codes = S.confirm_2fa(u["id"], d.get("code", ""))
+            if not codes:
+                fresh = S.one("select totp_new from users where id=?", u["id"])["totp_new"]
+                return self.send(400, twostep_page(u, fresh, error="That code didn't match. Check the phone or PC clock "
+                                                   "and type the code showing now.") if fresh else
+                                 portal_page(S, u, error="Start again: press Turn on two-step sign-in."))
+            return self.send(200, recovery_page(u, codes))
+        if path == "/portal/2fa/off":
+            if not S.stop_2fa(u["id"], d.get("code", "")):
+                return self.send(400, portal_page(S, u, error="To turn two-step sign-in off, type a code from your authenticator."))
+            return self.send(200, portal_page(S, self.S.session(self.sid()), notice="Two-step sign-in is off."))
         if path == "/portal/new-key":
             return self.send(200, portal_page(S, u, new_key_text=S.make_key(u["id"])))
         if path == "/portal/remove-pc":
@@ -1111,6 +1288,37 @@ def login_form(error=None, signup=False):
 <button class="btn primary">Sign in</button></form><p class="muted">No account? Ask an admin for an invite.</p>""", error=error)
 
 
+def code_form(pending, error=None):
+    return form_page("Two-step sign-in", f"""<form method="post" action="/login/code" class="stack">
+<input type="hidden" name="pending" value="{esc(pending)}">
+<label class="f">Code from your authenticator app (or a recovery code)<input class="in" name="code" required
+autocomplete="one-time-code" inputmode="text" maxlength="12" autofocus></label>
+<button class="btn primary">Sign in</button></form>""", error=error)
+
+
+def twostep_page(user, secret, error=None):
+    grouped = " ".join(secret[i:i + 4] for i in range(0, len(secret), 4))
+    uri = (f"otpauth://totp/{urllib.parse.quote('CD Archive Station staff:' + user['email'])}?secret={secret}"
+           f"&issuer={urllib.parse.quote('CD Archive Station staff')}")
+    return form_page("Turn on two-step sign-in", f"""<ol class="steps">
+<li>Open an authenticator app. Any one works: on a phone (Google Authenticator, Microsoft Authenticator, 2FAS) or on
+a PC (KeePassXC, Bitwarden, 1Password).</li>
+<li>Add an account by typing this key (time-based):<br><code class="key">{esc(grouped)}</code><br>
+<span class="muted">Or open this link on a device whose authenticator handles it: <a href="{esc(uri)}">add to authenticator</a></span></li>
+<li>Type the 6-digit code it shows:</li></ol>
+<form method="post" action="/portal/2fa/confirm" class="stack"><input type="hidden" name="csrf" value="{esc(user['csrf'])}">
+<label class="f">Code<input class="in" name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>
+<button class="btn primary">Turn it on</button></form>""", user, error=error)
+
+
+def recovery_page(user, codes):
+    items = "".join(f"<li><code>{esc(c)}</code></li>" for c in codes)
+    return form_page("Two-step sign-in is on", f"""<p>From now on, signing in asks for a code from your authenticator
+after your password.</p><div class="newkey" role="status"><p><b>Recovery codes.</b> Write these down or print this
+page now: they are shown only once. Each one signs you in once if the authenticator is lost.</p>
+<ul class="files">{items}</ul></div><p><a class="btn primary" href="/portal">Back to my portal</a></p>""", user)
+
+
 def signup_form(error=None):
     return form_page("Create your staff account", """<form method="post" action="/signup" class="stack">
 <label class="f">Your name<input class="in" name="name" required maxlength="80" autocomplete="name"></label>
@@ -1127,6 +1335,48 @@ def invite_form(code, email, error=None):
 <label class="f">Password (12 characters or more)<input class="in" type="password" name="password" required minlength="12" autocomplete="new-password"></label>
 <label class="f">Password again<input class="in" type="password" name="password2" required minlength="12" autocomplete="new-password"></label>
 <button class="btn primary">Create my account</button></form>""", error=error)
+
+
+def backup(data, to, keep=14, stamp=None):
+    """A consistent copy of portal.db made with SQLite's online backup (safe while the portal runs), checked with
+    integrity_check and row counts, readable by the portal account only, newest `keep` kept."""
+    os.makedirs(to, mode=0o700, exist_ok=True)
+    stamp = stamp or time.strftime("%Y%m%d-%H%M")
+    dest = os.path.join(to, f"portal-{stamp}.db")
+    tmp = dest + ".part"
+    src = sqlite3.connect(os.path.join(data, "portal.db"))
+    try:
+        old = os.umask(0o077)
+        try:
+            out = sqlite3.connect(tmp)
+        finally:
+            os.umask(old)
+        with out:
+            src.backup(out)
+        tables = [r[0] for r in src.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%'")]
+        want = {t: src.execute(f'select count(*) from "{t}"').fetchone()[0] for t in tables}
+        ok = out.execute("pragma integrity_check").fetchone()[0]
+        got = {t: out.execute(f'select count(*) from "{t}"').fetchone()[0] for t in tables}
+        out.close()
+    finally:
+        src.close()
+    if ok != "ok" or got != want:
+        os.remove(tmp)
+        raise SystemExit(f"backup check failed: integrity {ok}, rows {got} != {want}")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, dest)
+    h = hashlib.sha256(open(dest, "rb").read()).hexdigest()
+    with open(dest + ".sha256", "w", encoding="utf-8") as f:
+        f.write(f"{h}  {os.path.basename(dest)}\n")
+    os.chmod(dest + ".sha256", 0o600)
+    olds = sorted(x for x in os.listdir(to) if x.startswith("portal-") and x.endswith(".db"))
+    for x in olds[:-keep] if keep > 0 else []:
+        for y in (x, x + ".sha256"):
+            try:
+                os.remove(os.path.join(to, y))
+            except OSError:
+                pass
+    return {"path": dest, "sha256": h, "rows": got}
 
 
 def main(argv=None):
@@ -1158,7 +1408,18 @@ def main(argv=None):
     r.add_argument("--open", action="store_true", help="only reports not marked fixed")
     r.add_argument("--since", type=int, default=0, help="unix time: only reports seen since then")
     r.add_argument("--limit", type=int, default=50)
+    z = sub.add_parser("reset-2fa", help="turn off someone's two-step sign-in (lost authenticator and codes)")
+    z.add_argument("--data", required=True)
+    z.add_argument("--email", required=True)
+    b = sub.add_parser("backup", help="checked copy of the portal database (nightly timer); keeps the newest --keep")
+    b.add_argument("--data", required=True)
+    b.add_argument("--to", required=True)
+    b.add_argument("--keep", type=int, default=14)
     a = ap.parse_args(argv)
+    if a.cmd == "backup":
+        r = backup(a.data, a.to, a.keep)
+        print(json.dumps({"path": r["path"], "sha256": r["sha256"], "rows": r["rows"]}))
+        return
     S = Store(a.data)
     if a.cmd == "reports":
         print(json.dumps([{"id": x["id"], "title": x["title"], "kind": x["kind"], "action": x["action"],
@@ -1166,6 +1427,10 @@ def main(argv=None):
                            "first": x["at"], "last": x["last_at"], "fixed": bool(x["resolved"]),
                            "fingerprint": x["fingerprint"], "body": x["body"]}
                           for x in S.reports(a.open, a.since, a.limit)], indent=1))
+        return
+    if a.cmd == "reset-2fa":
+        S.reset_2fa(a.email)
+        print(f"two-step sign-in turned off for {a.email}; they sign in with their password and can turn it on again")
         return
     if a.cmd == "open-signup":
         S.open_signup(a.ip, a.minutes)

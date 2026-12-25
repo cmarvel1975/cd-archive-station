@@ -1,0 +1,9 @@
+[Unit]
+Description=Staff portal database backup (checked copy, newest 14 kept)
+
+[Service]
+Type=oneshot
+User=software-portal
+Group=software-portal
+WorkingDirectory=/opt/software-portal
+ExecStart=/usr/bin/python3 /opt/software-portal/server.py backup --data /var/lib/software-portal --to /var/backups/software-portal --keep 14
