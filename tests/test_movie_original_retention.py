@@ -112,6 +112,16 @@ class MovieOriginalRetentionTests(unittest.TestCase):
         self.assertFalse((disc / "movie.json").exists())
         self.assertTrue((disc / "Family_Video_Disc_01.log").is_file())
 
+    def test_missing_ffmpeg_does_not_prevent_preservation_master(self):
+        with patch.object(movies.tools, "ffmpeg", side_effect=RuntimeError("FFmpeg unavailable")):
+            with self.assertRaisesRegex(RuntimeError, "FFmpeg unavailable"):
+                movies.backup(self.scan, ["1"], str(self.library), "Family Video",
+                              quality="best", log=lambda _: None, status=lambda *_: None)
+        original = self.library / "Family_Video" / "Disc_01" / "original" / self.source.name
+        self.assertTrue(original.is_file())
+        self.assertEqual(original.read_bytes(), self.source.read_bytes())
+        self.assertTrue((original.parents[1] / "pending.json").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()
