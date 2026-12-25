@@ -105,6 +105,24 @@ class DvdCssLoaderTests(unittest.TestCase):
 
 
 class DvdCssMovieIntegrationTests(unittest.TestCase):
+    def test_cli_movie_css_command_persists_runtime_settings(self):
+        import json
+        import cdarchive
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as temp:
+            config_path = str(Path(temp) / "config.json")
+            args = SimpleNamespace(enabled=True, library="/opt/libdvdcss.so.2", method="title",
+                                   cache="/tmp/css-cache", verbose=True, quiet=False)
+            with patch.object(cdarchive, "CONFIG", config_path), \
+                 patch.object(cdarchive.hostos, "read_config", return_value={}):
+                cdarchive.cmd_movie_css(args)
+            saved = json.loads(Path(config_path).read_text(encoding="utf-8"))
+            self.assertTrue(saved["movie_css_enabled"])
+            self.assertEqual(saved["movie_css_library_path"], "/opt/libdvdcss.so.2")
+            self.assertEqual(saved["movie_css_method"], "title")
+            self.assertEqual(saved["movie_css_cache"], "/tmp/css-cache")
+            self.assertEqual(saved["movie_css_verbose"], 1)
+
     def test_gui_settings_endpoint_persists_css_toggle_and_library_path(self):
         import station_ui
         config = {}
