@@ -23,7 +23,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.27.2"
+APP_VERSION = "0.28.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -2920,6 +2920,20 @@ def _next_disc(title):
     return movies.next_disc(movies_root(), movies.safe_package(title)) if title else 1
 
 
+def movie_gaps(meta):
+    """What the saved original of a movie lacks, in words for the person; "" when nothing is known to be missing."""
+    bad, lost, changed = (meta.get("unreadable_sectors") or 0, meta.get("not_copied") or 0,
+                          len(meta.get("original_changed") or []))
+    out = ""
+    if bad or lost:
+        parts = ([f"{bad:,} spot(s) could not be read and are blank"] if bad else []) + \
+                ([f"{lost} file(s) or folder(s) could not be copied"] if lost else [])
+        out += " This is not a complete copy: " + " and ".join(parts) + ". Keep the disc."
+    if changed:
+        out += f" {changed} file(s) of the saved original changed since the disc was copied: see the log."
+    return out
+
+
 def movie_op(d):
     import movies
     op = d.get("op")
@@ -2945,6 +2959,8 @@ def movie_op(d):
                                    "discs": [{"disc": x["disc"], "movies": x["meta"].get("movies", []),
                                               "kind": x["meta"].get("kind"), "created": x["meta"].get("created"),
                                               "unreadable": x["meta"].get("unreadable_sectors", 0),
+                                              "not_copied": x["meta"].get("not_copied", 0),
+                                              "original_changed": len(x["meta"].get("original_changed") or []),
                                               "codec": movies.CODECS.get(x["meta"].get("codec") or "h264", {}).get("label", ""),
                                               "original": bool(x["original_dir"]), "sizes": x["sizes"]}
                                              for x in p["discs"]]} for p in lib],
@@ -2997,7 +3013,7 @@ def movie_op(d):
             split_mb = 0
         if split_mb not in (0, 680, 1024, 2048, 4300):
             return False, "Choose one of the supported split sizes."
-        MOVIE_STATE.update(stage="working", message="Starting…", fraction=0, title=title, source=r["source"])
+        MOVIE_STATE.update(stage="working", message="Starting…", fraction=0, title=title, source=r["source"], warn=False)
         MOVIE_STOP.clear()
 
         def run():
@@ -3009,10 +3025,9 @@ def movie_op(d):
                                      app_version=APP_VERSION, encoder=encoder, split_mb=split_mb, codec=codec,
                                      stop=MOVIE_STOP.is_set)
                 n = len(meta["movies"])
-                MOVIE_STATE.update(stage="done", fraction=1, package=meta["package"],
-                                   message=f"{meta['title']} disc {meta['disc']} saved: {n} movie{'s' if n != 1 else ''}"
-                                   + (f". {meta['unreadable_sectors']} unreadable spot(s) on the disc were filled with blanks"
-                                      if meta["unreadable_sectors"] else "") + ".")
+                gaps = movie_gaps(meta)
+                MOVIE_STATE.update(stage="done", fraction=1, package=meta["package"], warn=bool(gaps),
+                                   message=f"{meta['title']} disc {meta['disc']} saved: {n} movie{'s' if n != 1 else ''}.{gaps}")
             except movies.Stopped as e:
                 MOVIE_STATE.update(stage="stopped", message=str(e))
             except Exception as e:                       # noqa: BLE001  shown to the user
@@ -3042,7 +3057,7 @@ def movie_op(d):
         encoder = d.get("encoder") if d.get("encoder") in ("auto", "gpu", "cpu") else None
         codec = d.get("codec") if d.get("codec") in movies.CODECS else None
         title = next((u["title"] for u in movies.unfinished(movies_root()) if u["package"] == pkg and u["disc"] == disc), pkg)
-        MOVIE_STATE.update(stage="working", message="Starting…", fraction=0, title=title, source="")
+        MOVIE_STATE.update(stage="working", message="Starting…", fraction=0, title=title, source="", warn=False)
 
         def again():
             try:
@@ -3050,9 +3065,10 @@ def movie_op(d):
                                     log=lambda m: None, status=lambda m, f: MOVIE_STATE.update(message=m, fraction=f),
                                     app_version=APP_VERSION)
                 n = len(meta["movies"])
-                MOVIE_STATE.update(stage="done", fraction=1, package=meta["package"],
+                gaps = movie_gaps(meta)
+                MOVIE_STATE.update(stage="done", fraction=1, package=meta["package"], warn=bool(gaps),
                                    message=f"{meta['title']} disc {meta['disc']} saved from its original: "
-                                           f"{n} movie{'s' if n != 1 else ''}.")
+                                           f"{n} movie{'s' if n != 1 else ''}.{gaps}")
             except Exception as e:                       # noqa: BLE001  shown to the user
                 MOVIE_STATE.update(stage="error", message=str(e))
         threading.Thread(target=again, daemon=True).start()
@@ -3153,7 +3169,9 @@ def share_catalogue(hidden=None):
             movie_size = x["sizes"].get("movie", 0)
             if movie_size <= 0:
                 continue
-            discs.append({"disc": x["disc"], "status": "COMPLETED", "verdict": "Movie MP4 ready",
+            gaps = movie_gaps(meta)
+            discs.append({"disc": x["disc"], "status": "COMPLETED_WITH_ERRORS" if gaps else "COMPLETED",
+                          "verdict": "Movie MP4 ready." + gaps if gaps else "Movie MP4 ready",
                           "redump": None, "copies": {"movie": x["movie_dir"]},
                           "sizes": {"movie": movie_size}})
         if discs:

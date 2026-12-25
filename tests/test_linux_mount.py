@@ -217,7 +217,7 @@ class ImageForTests(unittest.TestCase):
 class WorkDirTests(unittest.TestCase):
     def test_linux_work_folders_live_in_the_cache_not_tmp(self):
         with patch.object(hostos, "LINUX", True), patch.dict(os.environ, {"XDG_CACHE_HOME": "/home/u/.cache"}):
-            self.assertEqual(hostos.cache_dir(), "/home/u/.cache/cd-archive-station")
+            self.assertEqual(hostos.cache_dir(), os.path.join("/home/u/.cache", "cd-archive-station"))
 
     def test_repair_uses_the_work_dir(self):
         import repair

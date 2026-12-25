@@ -122,4 +122,4 @@ def fixity_listed(ddir):
 
 def _matches(ddir, name, size, sha):
     p = os.path.join(ddir, name)
-    return os.path.isfile(p) and os.path.getsize(p) == size and fixity.sha256(p) == sha
+    return os.path.isfile(p) and size in (None, os.path.getsize(p)) and fixity.sha256(p) == sha

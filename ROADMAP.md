@@ -48,10 +48,10 @@ What the app does today, and how far each part has been proven. "Real media" mea
 
 ### Phase 2 — Integrity and damage-recovery foundation
 - [x] Add structured JSONL recovery records for each failed read range/sector, retry, and substitution decision.
-- [ ] Record expected/actual size, SHA-256, per-file bad-sector counts, and whole-disc integrity status.
+- [x] Record expected/actual size, SHA-256, per-file bad-sector counts, and whole-disc integrity status. (0.28.0: `recovery-manifest.json`, checked by the library health check.)
 - [x] Propagate COMPLETED_WITH_READ_ERRORS whenever bytes are substituted or unrecovered.
 - [x] Keep partial results and diagnostics when safe; never label a damaged copy VERIFIED.
-- [ ] Add deterministic tests for transient and persistent read failures, offsets, output size, manifest consistency, and temporary-file cleanup.
+- [x] Add deterministic tests for transient and persistent read failures, offsets, output size, manifest consistency, and temporary-file cleanup. (test_movie_bad_areas, test_movie_honest_copy, test_readrecord.)
 - [x] Ensure encode failure never deletes the preserved original; allow retry from the retained archive without requiring the disc again where feasible. (0.16.17: Movies "Not finished" box with "Make the movie again"; a new read never replaces a waiting original.)
 
 ### Phase 3 — Universal disc identification

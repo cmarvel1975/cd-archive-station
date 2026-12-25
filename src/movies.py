@@ -14,7 +14,12 @@ What it writes, following the same rules as games (one original per disc, real t
     movies\\<Package>\\Disc_NN\\original\\               the disc's files exactly as read
     movies\\<Package>\\Disc_NN\\movie\\<Package>_Disc_NN.mp4    (or numbered parts when splitting is enabled)
     movies\\<Package>\\Disc_NN\\<Package>_Disc_NN.hashes.txt   SHA-256 of every file above
+    movies\\<Package>\\Disc_NN\\recovery-manifest.json   what the disc gave: per file, every range that could not be read
+    movies\\<Package>\\Disc_NN\\recovery.jsonl           the same, step by step while the disc was read
     movies\\<Package>\\Disc_NN\\movie.json, <Package>_Disc_NN.log
+
+Unreadable sectors are stored as zeros and always counted as lost, never as saved. The checksums prove that the saved
+files did not change later; nothing here claims that they equal the disc.
 
 Encrypted commercial DVDs (CSS) are not copied: the check looks at the MPEG scrambling flags and stops with a
 plain message. Nothing here decrypts or works around copy protection.
@@ -31,6 +36,7 @@ import subprocess
 import time
 
 import dvdifo
+import readrecord
 import tools
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -313,7 +319,7 @@ def _open_src(path):
     return open(path, "rb", buffering=0)
 
 
-def copy_file(src, dst, progress=None, log=print, recovery_log=None, open_src=_open_src):
+def copy_file(src, dst, progress=None, log=print, recovery_log=None, open_src=_open_src, record=None):
     """Copy src to dst, recording failed ranges, retries and zero substitutions in JSONL.
 
     A short bad patch is read sector by sector, 3 tries each. After BAD_RUN failed sectors in a row the copy
@@ -322,9 +328,12 @@ def copy_file(src, dst, progress=None, log=print, recovery_log=None, open_src=_o
     try a sector, until BAD_RUN fail in a row; the middle of a long bad area stays zeros.
 
     Returns the number of unreadable sectors (zeros in dst). The destination is always the expected source size.
+    record (a dict) gets what recovery-manifest.json keeps: bytes, unreadable_sectors, unreadable_ranges
+    ([{offset, length}]) and recovered_sectors (read after a failed try).
     """
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    size, bad = _size(src), 0
+    size, bad = os.path.getsize(src), 0            # an unknown size is an error, not an empty file
+    lost, recovered = [], 0                        # [start, end) ranges that stay zeros; sectors saved by a retry
     chunk = 1024 * 1024
     name = os.path.basename(src)
     _recovery_event(recovery_log, "file_started", source=name, expected_bytes=size)
@@ -372,11 +381,13 @@ def copy_file(src, dst, progress=None, log=print, recovery_log=None, open_src=_o
                 if data is None:
                     bad += 1
                     run += 1
+                    lost.append((pos, pos + n))
                     _recovery_event(recovery_log, "sector_substituted", source=name, offset=pos, length=n,
                                     attempts=3, replacement="zero_bytes", error=err)
                     put(zero[:n])
                 else:
                     run = 0
+                    recovered += 1
                     _recovery_event(recovery_log, "sector_recovered", source=name, offset=pos, length=n,
                                     attempts=attempts)
                     put(data)
@@ -401,7 +412,11 @@ def copy_file(src, dst, progress=None, log=print, recovery_log=None, open_src=_o
                     _recovery_event(recovery_log, "sector_recovered", source=name, offset=off, length=n,
                                     attempts=1, retry="edges of a skipped area")
             bad -= len(got)
+            recovered += len(got)
+            lost += [(off, min(off + SECTOR, size)) for off in range(start, end, SECTOR) if off not in got]
         fo.seek(0, os.SEEK_END)
+        fo.flush()
+        os.fsync(fo.fileno())                      # on the disk before it gets its real name
     os.replace(dst + ".part", dst)
     try:
         shutil.copystat(src, dst)
@@ -409,8 +424,18 @@ def copy_file(src, dst, progress=None, log=print, recovery_log=None, open_src=_o
     except OSError:
         pass
     actual = _size(dst)
+    if record is not None:
+        ranges = []
+        for start, end in sorted(lost):
+            if ranges and ranges[-1]["offset"] + ranges[-1]["length"] == start:
+                ranges[-1]["length"] += end - start
+            else:
+                ranges.append({"offset": start, "length": end - start})
+        record.update(bytes=size, unreadable_sectors=bad, unreadable_ranges=ranges, recovered_sectors=recovered)
     _recovery_event(recovery_log, "file_completed", source=name, expected_bytes=size,
                     actual_bytes=actual, unreadable_sectors=bad, size_matches=(actual == size))
+    if actual != size:
+        raise RuntimeError(f"{name} was not written completely ({actual:,} of {size:,} bytes). Check the library's disk.")
     if bad:
         log(f"  {name}: {bad} unreadable sector(s) written as zeros")
     return bad
@@ -708,6 +733,74 @@ def next_disc(movies_root, package):
     return max(nums, default=0) + 1
 
 
+def _leads_off(path, root):
+    """True for a link whose target is not on the disc."""
+    if not os.path.islink(path):
+        return False
+    real, top = os.path.realpath(path), os.path.realpath(root)
+    try:
+        return os.path.commonpath([real, top]) != top
+    except ValueError:                             # another drive (Windows)
+        return True
+
+
+def _source_problem(path, root):
+    """"" when the disc lets this file be opened, else why not (3 tries, like a sector). A link that leads off the disc
+    is not followed: on Linux a disc can carry one to any file of this computer."""
+    if _leads_off(path, root):
+        return "a link that points outside the disc"
+    why = ""
+    for _ in range(3):
+        try:
+            os.path.getsize(path)
+            with _open_src(path):
+                return ""
+        except OSError as e:
+            why = e.strerror or str(e)
+        time.sleep(0.2)
+    return why
+
+
+def _copy_folders(folders, src_root, orig):
+    """The disc's folders, empty ones too (a DVD's AUDIO_TS), with the disc's dates. Dates are a nicety: a file system
+    that refuses them does not fail the copy."""
+    for d in folders:
+        target = os.path.join(orig, os.path.relpath(d, src_root))
+        os.makedirs(target, exist_ok=True)
+    for d in sorted(folders, key=len, reverse=True):
+        try:
+            st = os.stat(d)
+            os.utime(os.path.join(orig, os.path.relpath(d, src_root)), ns=(st.st_atime_ns, st.st_mtime_ns))
+        except OSError:
+            pass
+
+
+def _modified(path):
+    try:
+        t = datetime.datetime.fromtimestamp(os.path.getmtime(path), datetime.timezone.utc)
+        return t.isoformat(timespec="seconds")
+    except (OSError, OverflowError, ValueError):
+        return ""
+
+
+def _discard_copy(dest, base, fresh):
+    """Remove a copy that did not finish: an incomplete original is not an archive. A disc folder that was already
+    there keeps everything this copy did not write."""
+    if fresh:
+        hostos.rmtree(dest, ignore_errors=True)
+        try:
+            os.rmdir(os.path.dirname(dest))
+        except OSError:
+            pass
+        return
+    hostos.rmtree(os.path.join(dest, "original"), ignore_errors=True)
+    for n in (COPYING, "recovery.jsonl", readrecord.NAME, base + ".hashes.txt"):
+        try:
+            os.remove(os.path.join(dest, n))
+        except OSError:
+            pass
+
+
 def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=True, quality="best",
            log=print, status=print, app_version="", encoder="auto", split_mb=0, codec="av1", stop=None):
     """Copy and encode, always retaining originals. keep_original remains for API compatibility only.
@@ -733,8 +826,8 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         if not _interrupted(dest):
             raise RuntimeError(f"{title} disc {disc} has a saved original from a try that did not finish. Use \"Make the movie "
                                "again\" on it in the list (no disc needed), or pick another disc number.")
-        hostos.rmtree(waiting)                   # a copy cut off half way is no archive: the disc is read again
     items = [i for i in scan_result["items"] if i["id"] in set(item_ids)] or scan_result["items"]
+    fresh = not os.path.exists(dest)
     os.makedirs(dest, exist_ok=True)
     logf = open(os.path.join(dest, base + ".log"), "a", encoding="utf-8")
 
@@ -743,6 +836,7 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         logf.write(line + "\n")
         logf.flush()
         log(m)
+    started = False                              # True from the first change to what the disc folder holds
     L(f"CD Archive Station {app_version}: movie backup of {scan_result['source']} ({scan_result['kind']}) as {title} disc {disc}")
     original_complete = False
     try:
@@ -752,10 +846,18 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         ff = tools.ffmpeg(log=lambda m: status(m, 0))
         # 1. the original: the whole disc as it is, or the picked files
         src_root = scan_result["source"] if os.path.isdir(scan_result["source"]) else os.path.dirname(scan_result["source"])
+        folders, unlisted, linked = [], [], []
         if scan_result["whole_disc"]:
             files = []
-            for dp, dns, fs in os.walk(src_root):
+            for dp, dns, fs in os.walk(src_root, onerror=unlisted.append):
                 dns.sort()
+                for d in [os.path.join(dp, d) for d in dns]:
+                    if not os.path.islink(d):
+                        folders.append(d)
+                    elif _leads_off(d, src_root):
+                        linked.append({"path": _rel(d, src_root), "error": "a link that points outside the disc"})
+                    else:                            # what it shows is copied under its real name
+                        L(f"  {_rel(d, src_root)} is a link to another folder of the disc: not copied twice")
                 files += [os.path.join(dp, f) for f in sorted(fs)]
         else:
             files = [f for i in items for f in i["files"]]
@@ -767,7 +869,20 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         total = sum(_size(f) for f in files) or 1
         done = [0]
         bad = 0
-        copied = {}
+        copied, records, not_copied = {}, [], []
+        unlisted = [{"path": _rel(e.filename or src_root, src_root), "error": e.strerror or str(e)} for e in unlisted] + linked
+        for u in unlisted:
+            L(f"  folder {u['path']} can't be read ({u['error']}): whatever it holds is not in the copy")
+        needed = {f for i in items for f in i["files"]}
+        files += sorted(needed - set(files))     # in a folder that can't be listed any more: still try them
+        started = True
+        if os.path.isdir(waiting):
+            hostos.rmtree(waiting)               # a copy cut off half way is no archive: the disc is read again
+        for n in ("recovery.jsonl", readrecord.NAME, base + ".hashes.txt"):
+            if os.path.exists(os.path.join(dest, n)):
+                os.remove(os.path.join(dest, n))
+        readrecord.write_atomic(os.path.join(dest, COPYING), "The disc is being copied. If this file is still here, "
+                                                             "the copy was cut off.\n")
 
         def prog(n):
             if stop and stop():
@@ -777,15 +892,37 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         for f in copy_order(files):              # the movie first, the DVD menus last
             rel = os.path.relpath(f, src_root)
             target = os.path.join(orig, rel)
-            bad += copy_file(f, target, prog, L, recovery_log=recovery_log)
+            why = _source_problem(f, src_root)
+            if why:
+                _recovery_event(recovery_log, "file_not_copied", source=os.path.basename(f), error=why)
+                L(f"  {rel} can't be opened on the disc ({why}): it is not in the copy")
+                if f in needed:
+                    raise RuntimeError(f"{os.path.basename(f)} can't be opened on the disc ({why}), so the movie can't "
+                                       "be made. Clean the disc and try again.")
+                not_copied.append({"path": _rel(f, src_root), "error": why})
+                continue
+            record = {"path": _rel(f, src_root), "modified": _modified(f)}
+            bad += copy_file(f, target, prog, L, recovery_log=recovery_log, record=record)
             copied[f] = target
-        L(f"original: {len(files)} file(s), {total} bytes, {bad} unreadable sector(s)")
+            records.append(record)
+        _copy_folders(folders, src_root, orig)
+        L(f"original: {len(records)} of {len(files)} file(s), {total} bytes, {bad} unreadable sector(s)")
         original_complete = True
+        os.remove(os.path.join(dest, COPYING))
+        for n, record in enumerate(records, 1):
+            status(f"Writing checksums of the saved copy: file {n} of {len(records)}", 0.45)
+            record["sha256"] = sha256(os.path.join(orig, *record["path"].split("/")))
+        manifest = readrecord.build(records, not_copied, unlisted, kind=scan_result["kind"], label=scan_result["label"],
+                                    source=scan_result["source"], app_version=app_version,
+                                    created=datetime.datetime.now().isoformat(timespec="seconds"))
+        readrecord.write(dest, manifest)
+        _write_hashes(dest, base, {"original/" + x["path"]: x["sha256"] for x in records})
         pending = {"title": title, "package": package, "disc": disc, "kind": scan_result["kind"],
                    "label": scan_result["label"], "source": scan_result["source"],
                    "items": [{"name": it["name"], "files": [_rel(copied[f], orig) for f in it["files"]],
                               **({"chapters": it["chapters"], "seconds": it.get("seconds", 0)} if it.get("chapters") else {})} for it in items],
-                   "unreadable_sectors": bad, "quality": quality, "encoder": encoder, "split_mb": int(split_mb or 0),
+                   "unreadable_sectors": bad, "not_copied": len(not_copied) + len(unlisted),
+                   "quality": quality, "encoder": encoder, "split_mb": int(split_mb or 0),
                    "codec": codec, "app_version": app_version}
         _write_pending(dest, pending)
         meta = _make_movie(ff, dest, pending, L, status, app_version)
@@ -796,28 +933,40 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
             if original_complete:
                 _keep_original(dest, str(e), L)
             else:
-                hostos.rmtree(dest, ignore_errors=True)  # incomplete original copy is not a valid archive
-                try:
-                    os.rmdir(os.path.dirname(dest))
-                except OSError:
-                    pass
+                logf.close()                     # Windows can't delete an open file
+                if started or fresh:
+                    _discard_copy(dest, base, fresh)
         raise
     finally:
         logf.close()
 
 
+COPYING = "copying.tmp"       # there only while the disc is copied: still there later = the copy was cut off
 PENDING = "pending.json"      # a saved original whose movie is not made yet: what the first try chose, and why it failed
 
 
 def _rel(path, root):
-    return os.path.relpath(path, root).replace("\\", "/")
+    return os.path.relpath(path, root).replace(os.sep, "/")
 
 
 def _write_pending(dest, data):
-    tmp = os.path.join(dest, PENDING + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1)
-    os.replace(tmp, os.path.join(dest, PENDING))
+    readrecord.write_atomic(os.path.join(dest, PENDING), json.dumps(data, indent=1))
+
+
+def _write_hashes(dest, base, known):
+    """<base>.hashes.txt in sha256sum form: {relative path: sha256} (known) plus every other file in the disc folder
+    that is not a log or a working record. A file in known keeps the checksum given, so one that was damaged or went
+    missing since it was copied shows up in the library health check instead of being signed off again."""
+    rows = dict(known)
+    for dp, dns, fs in os.walk(dest):
+        dns.sort()
+        for f in fs:
+            rel = _rel(os.path.join(dp, f), dest)
+            if rel in rows or rel.endswith((".log", ".hashes.txt")) or \
+                    rel in ("movie.json", PENDING, COPYING) or ("/" not in rel and rel.endswith(".tmp")):
+                continue
+            rows[rel] = sha256(os.path.join(dp, f))
+    readrecord.write_atomic(os.path.join(dest, base + ".hashes.txt"), "".join(f"{h}  {n}\n" for n, h in sorted(rows.items())))
 
 
 def _read_pending(dest):
@@ -830,10 +979,12 @@ def _read_pending(dest):
 
 
 def _interrupted(dest):
-    """True when the copy of the disc was cut off (the PC went off): no record of a finished copy and a half
-    written file in the original."""
+    """True when the copy of the disc was cut off (the PC went off): no record of a finished copy, and the mark of
+    a running copy or a half written file (versions before 0.28 left no mark)."""
     if _read_pending(dest):
         return False
+    if os.path.exists(os.path.join(dest, COPYING)):
+        return True
     return any(n.endswith(".part") for _, _, fs in os.walk(os.path.join(dest, "original")) for n in fs)
 
 
@@ -859,6 +1010,33 @@ def _keep_original(dest, error, L):
     L("Original disc files retained: use \"Make the movie again\" to make the movie from them without the disc.")
 
 
+def _logged_errors(path):
+    """(unreadable sectors, True) from a recovery.jsonl; (0, False) when it says nothing about any file. Each
+    file's own total and the single events are both counted and the higher one is used: never fewer than happened."""
+    totals = events = 0
+    seen = False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                    kind = e.get("event")
+                    if kind == "file_completed":
+                        totals += int(e.get("unreadable_sectors") or 0)
+                    elif kind == "sector_substituted":
+                        events += 1
+                    elif kind == "range_skipped":
+                        events += -(-int(e.get("length") or 0) // SECTOR)
+                    elif kind == "sector_recovered" and e.get("retry"):
+                        events -= 1                      # inside a skipped range, read on the way back
+                    seen = seen or kind in ("file_completed", "sector_substituted", "range_skipped")
+                except (ValueError, TypeError, AttributeError):
+                    pass
+    except OSError:
+        pass
+    return max(totals, events, 0), seen
+
+
 def _guess_pending(dest, package, disc):
     """A saved original from before 0.16.17, which wrote down nothing: what a new scan of the copy finds. A DVD
     gets its main feature (what the app ticks first), other discs all their videos."""
@@ -867,18 +1045,18 @@ def _guess_pending(dest, package, disc):
     items = r["items"]
     if r["kind"] == "dvd":
         items = [next((i for i in items if i.get("main")), None) or max(items, key=lambda i: i["size"])]
-    bad = 0
     try:
-        with open(os.path.join(dest, "recovery.jsonl"), encoding="utf-8") as f:
-            for line in f:
-                try:
-                    bad += json.loads(line).get("event") == "sector_substituted"
-                except ValueError:
-                    pass
-    except OSError:
-        pass
+        m = readrecord.load(dest)
+    except readrecord.Invalid:
+        m = None
+    bad, known = _logged_errors(os.path.join(dest, "recovery.jsonl"))
+    lost = 0
+    if m:                                            # both kept a count: the higher one, never fewer than happened
+        bad, known = max(bad, m["unreadable_sector_count"]), True
+        lost = len(m["not_copied"]) + len(m["unlisted_folders"])
     return {"title": package.replace("_", " "), "package": package, "disc": disc, "kind": r["kind"],
-            "label": r["label"], "source": orig, "guessed": True, "unreadable_sectors": bad,
+            "label": r["label"], "source": orig, "guessed": True,
+            "unreadable_sectors": bad, "not_copied": lost, "read_recorded": known,
             "items": [{"name": it["name"], "files": [_rel(f, orig) for f in it["files"]],
                        **({"chapters": it["chapters"], "seconds": it.get("seconds", 0)} if it.get("chapters") else {})} for it in items]}
 
@@ -925,28 +1103,38 @@ def _make_movie(ff, dest, p, L, status, app_version):
     for temp_file in tmp:
         os.remove(temp_file)
     status("Writing the hash list…", 0.97)
-    hl = []
-    for dp, dns, fs in os.walk(dest):
-        dns.sort()
-        for f in sorted(fs):
-            q = os.path.join(dp, f)
-            rel = _rel(q, dest)
-            if rel.endswith((".log", ".hashes.txt")) or rel in ("movie.json", PENDING, PENDING + ".tmp"):
-                continue
-            hl.append(f"{sha256(q)}  {rel}")
-    with open(os.path.join(dest, base + ".hashes.txt"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(hl) + "\n")
+    known, changed = {}, []
+    try:
+        manifest = readrecord.load(dest)
+    except readrecord.Invalid as e:
+        manifest = None
+        L(f"{readrecord.NAME} can't be used: {e}")
+    if manifest:
+        known = {"original/" + x["path"]: x["sha256"] for x in manifest["files"] if x.get("sha256")}
+        if p.get("retried"):                         # time has passed since the copy: is it still what was saved?
+            for rel, want in sorted(known.items()):
+                f = os.path.join(dest, *rel.split("/"))
+                if not os.path.isfile(f) or sha256(f) != want:
+                    changed.append(rel)
+                    L(f"  {rel} changed or went missing since it was copied from the disc")
+    _write_hashes(dest, base, known)
+    lost = int(p.get("not_copied") or 0)
+    integrity = readrecord.READ_ERRORS if bad or lost else \
+        "NOT_RECORDED" if p.get("read_recorded") is False else readrecord.UNVERIFIED
     meta = {"title": title, "package": package, "disc": disc, "kind": p["kind"],
             "source": p.get("source", ""), "label": p.get("label", ""), "movies": outs,
             "original_kept": True, "unreadable_sectors": bad,
-            "integrity_status": "COMPLETED_WITH_READ_ERRORS" if bad else "COPIED_UNVERIFIED",
+            "not_copied": lost, "integrity_status": integrity, "source_equivalence_verified": False,
             "recovery_log": "recovery.jsonl", "quality": quality,
             "encoder": encoder, "codec": made, "split_mb": split_mb,
             "created": datetime.datetime.now().isoformat(timespec="seconds"), "app_version": app_version}
     if p.get("retried"):
         meta["made_again_from_original"] = True
-    with open(os.path.join(dest, "movie.json"), "w", encoding="utf-8") as f:
-        json.dump(meta, f, indent=1)
+    if manifest:
+        meta["recovery_manifest"] = readrecord.NAME
+    if changed:
+        meta["original_changed"] = changed
+    readrecord.write_atomic(os.path.join(dest, "movie.json"), json.dumps(meta, indent=1))
     try:
         os.remove(os.path.join(dest, PENDING))
     except OSError:

@@ -19,7 +19,7 @@ class StateDirTests(unittest.TestCase):
     def test_installed_copy_uses_xdg_config(self):
         with patch.object(hostos, "LINUX", True):
             d = hostos.state_dir("/opt/cd-archive-station", env={"XDG_CONFIG_HOME": "/home/u/.config"}, writable=False)
-        self.assertEqual(d, "/home/u/.config/cd-archive-station")
+        self.assertEqual(d, os.path.join("/home/u/.config", "cd-archive-station"))
 
     def test_source_checkout_keeps_its_folder(self):
         with patch.object(hostos, "LINUX", True):
@@ -168,7 +168,9 @@ class SgIoTests(unittest.TestCase):
     def test_permission_message_names_the_cdrom_group(self):
         def deny(*a):
             raise PermissionError(13, "Permission denied")
-        with patch.object(scsi, "_k32", None), patch.object(scsi.os, "open", deny):
+        # O_NONBLOCK does not exist on Windows; faking it lets this Linux path be checked there too.
+        with patch.object(scsi, "_k32", None), patch.object(scsi.os, "open", deny), \
+                patch.object(scsi.os, "O_NONBLOCK", 0x800, create=True):
             with self.assertRaises(OSError) as e:
                 scsi.Drive("/dev/sr0")
         self.assertIn("cdrom", str(e.exception))
@@ -197,6 +199,7 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(hostos.linux_window_command("u", which={"xdg-open": "/usr/bin/xdg-open"}.get),
                          ["/usr/bin/xdg-open", "u"])
 
+    @unittest.skipIf(os.name == "nt", "fcntl locks exist on Linux only; Windows never calls this")
     def test_one_copy_lock(self):
         with tempfile.TemporaryDirectory() as d:
             lock = os.path.join(d, "app.lock")
