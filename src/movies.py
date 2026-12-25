@@ -3,6 +3,8 @@
 What it reads
 * DVD-Video   VIDEO_TS\\VTS_nn_k.VOB: one item per title set (the menus, VTS_nn_0 and VIDEO_TS.VOB, are kept
               in the original copy but not encoded).
+* DVD-VR      DVD_RTAV\\VR_MOVIE.VRO: a DVD recorder or camcorder disc that was never finalized (MPEG-2 like a
+              VOB; all recordings back to back).
 * VCD / SVCD  MPEGAV\\AVSEQnn.DAT, MPEG2\\AVSEQnn.MPG|DAT. Windows hands these Mode 2 Form 2 files over as
               RIFF/CDXA with raw 2352-byte sectors; the MPEG data is cut out of each sector before encoding.
 * Video files anything FFmpeg plays (MPG, VOB, AVI, MP4, MOV, MKV, WMV, ...) on a disc, in a folder, or a
@@ -34,7 +36,8 @@ import tools
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 SECTOR = 2048
 VIDEO_EXT = (".mpg", ".mpeg", ".m1v", ".m2v", ".vob", ".dat", ".avi", ".mp4", ".m4v", ".mov", ".mkv", ".wmv",
-             ".asf", ".flv", ".3gp", ".ts", ".m2ts", ".mts", ".dv", ".webm", ".ogv", ".divx", ".rm", ".rmvb", ".mod", ".tod")
+             ".asf", ".flv", ".3gp", ".ts", ".m2ts", ".mts", ".dv", ".webm", ".ogv", ".divx", ".rm", ".rmvb", ".mod", ".tod",
+             ".vro")
 
 
 class Stopped(RuntimeError):
@@ -127,6 +130,14 @@ def scan(source):
             raise RuntimeError("This DVD has a VIDEO_TS folder but no video in it (not finalized?).")
         _describe_titles(vts, items)
         return {"source": source, "kind": "dvd", "label": label, "whole_disc": is_drive, "items": items}
+    rtav = _find(source, "DVD_RTAV")              # DVD recorder / camcorder disc never finalized (DVD-VR)
+    if rtav:
+        fs = [os.path.join(rtav, n) for n in sorted(os.listdir(rtav)) if n.lower().endswith(".vro")]
+        fs = [f for f in fs if _size(f)]
+        if fs:
+            return {"source": source, "kind": "dvdvr", "label": label, "whole_disc": is_drive,
+                    "items": [{"id": str(i + 1), "name": "All recordings (" + os.path.basename(f) + ")", "files": [f],
+                               "size": _size(f)} for i, f in enumerate(fs)]}
     for folder, kind in (("MPEGAV", "vcd"), ("MPEG2", "svcd")):
         d = _find(source, folder)
         if d:
@@ -735,7 +746,7 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
     L(f"CD Archive Station {app_version}: movie backup of {scan_result['source']} ({scan_result['kind']}) as {title} disc {disc}")
     original_complete = False
     try:
-        if scan_result["kind"] == "dvd":
+        if scan_result["kind"] in ("dvd", "dvdvr"):
             status("Checking the disc…", 0)
             check_not_encrypted([f for i in items for f in i["files"]])
         ff = tools.ffmpeg(log=lambda m: status(m, 0))
@@ -748,7 +759,7 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
                 files += [os.path.join(dp, f) for f in sorted(fs)]
         else:
             files = [f for i in items for f in i["files"]]
-            if scan_result["kind"] == "dvd":       # keep the menus and IFO/BUP too, so the copy plays as a DVD
+            if scan_result["kind"] in ("dvd", "dvdvr"):   # keep the menus and IFO/BUP (VR_MANGR) too
                 vts = os.path.dirname(items[0]["files"][0])
                 files = sorted({*files, *(os.path.join(vts, n) for n in os.listdir(vts))})
         orig = os.path.join(dest, "original")

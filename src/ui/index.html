@@ -407,6 +407,7 @@ td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 .verdict{border-radius:14px;padding:12px 14px;margin-top:14px;font-size:14.5px;border:1px solid var(--line)}
 .verdict.ok{background:var(--ok-bg);border-color:color-mix(in srgb,var(--ok) 35%,transparent)}
 .verdict.warn{background:var(--warn-bg);border-color:color-mix(in srgb,var(--warn) 35%,transparent)}
+.prot-area{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:10px}.prot-area span{flex:1 1 220px}
 .discbox{border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-top:14px;background:var(--panel2)}
 .discbox h3{font-size:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
@@ -1269,7 +1270,7 @@ async function loadMovies() {
 function mvShow(r) {
   if (!r || r.cancelled) return;
   MV.scan = r;
-  const kind = {dvd:'DVD-Video', vcd:'Video CD', svcd:'Super Video CD', files:'video files'}[r.kind] || r.kind;
+  const kind = {dvd:'DVD-Video', dvdvr:'DVD recorder disc (not finalized)', vcd:'Video CD', svcd:'Super Video CD', files:'video files'}[r.kind] || r.kind;
   $('#mv-found').innerHTML = `Found <b>${esc(kind)}</b> in <code>${esc(r.source)}</code>${r.whole_disc ? ' (the whole disc is copied as the original)' : ''}.`;
   // the main feature: the longest title by the DVD's own menus (IFO), else the biggest
   const big = r.items.find(i => i.main) || r.items.reduce((a, i) => i.size > a.size ? i : a, r.items[0]);
@@ -1932,7 +1933,7 @@ new ResizeObserver(() => { const main = document.querySelector('main'); if (main
 
 
 /* status bar + home: everything running, on every page */
-const JOBTITLE = {identify:'Identifying the disc', image:'Reading the disc', refine:'Trying the damaged sectors again', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', musiccheck:'Checking the music tracks online', music:'Saving the music as FLAC', health:'Checking the library for damaged files', prove:'Re-checking saved discs', recovery:'Making recovery files', chd:'Making compact copies (CHD)', salvage:'Copying every file', eject:'Ejecting', finish:'Closing the game', report:'Updating reports'};
+const JOBTITLE = {identify:'Identifying the disc', image:'Reading the disc', refine:'Trying the damaged sectors again', protarea:'Finishing the copy protection area', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', musiccheck:'Checking the music tracks online', music:'Saving the music as FLAC', health:'Checking the library for damaged files', prove:'Re-checking saved discs', recovery:'Making recovery files', chd:'Making compact copies (CHD)', salvage:'Copying every file', eject:'Ejecting', finish:'Closing the game', report:'Updating reports'};
 function tasksOf(s) {
   const out = [], job = s.job || {}, p = s.progress, ia = s.ia || {}, q = (s.dlq || {}).counts || {}, mv = s.movie || {};
   if (job.running) out.push({id:'job', label:JOBTITLE[job.action] || 'Working', detail:p && p.text ? p.text : 'Starting…', pct:p && p.pct != null ? p.pct : null, view:'station'});
@@ -2114,7 +2115,7 @@ function render(s) {
   document.getElementById('app').classList.toggle('running', !!run);
   let title, sub;
   if (run) {
-    title = {identify:'Identifying the disc…', image:'Reading the disc', refine:'Trying the damaged sectors again', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', musiccheck:'Checking the music tracks online', music:'Saving the music as FLAC', health:'Checking the library for damaged files', prove:'Re-checking saved discs', recovery:'Making recovery files', chd:'Making compact copies (CHD)', salvage:'Copying every file', eject:'Ejecting…', finish:'Closing the game', report:'Updating reports'}[job.action] || 'Working…';
+    title = {identify:'Identifying the disc…', image:'Reading the disc', refine:'Trying the damaged sectors again', protarea:'Finishing the copy protection area', repair:'Repairing from other copies', patch:'Building the patched copy', extract:'Copying files out of the image', musiccheck:'Checking the music tracks online', music:'Saving the music as FLAC', health:'Checking the library for damaged files', prove:'Re-checking saved discs', recovery:'Making recovery files', chd:'Making compact copies (CHD)', salvage:'Copying every file', eject:'Ejecting…', finish:'Closing the game', report:'Updating reports'}[job.action] || 'Working…';
     const mm = txt.match(/^(.*?), pass (\d) of (\d) (\d+)%/);
     if (!mm && /^data track, reading/i.test(txt)) { sub = txt; }
     else sub = mm ? `Reading the ${mm[1].toLowerCase()} · pass ${mm[2]} of ${mm[3]} · ${mm[4]}%` : (txt || 'Starting…');
@@ -2664,10 +2665,14 @@ function mountCheckable(row, info, cs) {
   return !!(row && row.verification_status === 'COMPLETED_WITH_ERRORS' && cs.includes('original') && !info.verdict
     && /mount test/.test(row.notes || '') && !/mount test passed:/.test(row.notes || ''));
 }
-function protHtml(p) {
+function protHtml(p, pkg, n) {
   if (!p || !p.names || !p.names.length) return '';
   const how = p.markers && p.markers.length ? ` <span class="muted">(found by its files: ${p.markers.slice(0, 4).map(esc).join(', ')})</span>` : '';
-  return `<div class="verdict ${p.dpm ? 'warn' : 'ok'}" style="font-size:13.5px"><b>Copy protection: ${p.names.map(esc).join(', ')}</b>${how}<br>${esc(p.kept)}</div>`;
+  const a = p.area, open = a && !a.complete;
+  const area = !a ? '' : open
+    ? `<div class="prot-area"><span>Protection area: ${(a.read + a.unreadable).toLocaleString()} of ${a.sectors.toLocaleString()} sectors read</span><button class="btn primary" ${act('doAction', 'protarea', pkg, String(n), {})} title="Read the rest of this disc's copy protection area (one to two hours with the disc in the drive). Only sectors that were never read are read; nothing else changes.">Finish the protection area</button></div>`
+    : `<div class="muted" style="margin-top:4px">Protection area: all ${a.sectors.toLocaleString()} sectors read; ${(a.unreadable + a.not_read).toLocaleString()} are unreadable on purpose and stored the way redump.org stores them.</div>`;
+  return `<div class="verdict ${p.dpm || open ? 'warn' : 'ok'}" style="font-size:13.5px"><b>Copy protection: ${p.names.map(esc).join(', ')}</b>${how}<br>${esc(p.kept)}${area}</div>`;
 }
 function discBox(pkg, n, info, row) {
   const cs = Object.keys(info.copies || {}); const st = row ? row.verification_status : info.status;
@@ -2677,7 +2682,7 @@ function discBox(pkg, n, info, row) {
     ${row ? `<div class="muted" style="font-size:13px;margin-top:6px">${esc(row.image_format)} · ${fmtB(row.image_size_bytes)} · redump.org: ${esc(row.redump)}${info.recovered ? ` · ${info.recovered} sector(s) repaired by ECC/re-reads` : ''}</div>` : ''}
     ${v ? `<div class="verdict ${['VERIFIED', 'FILES_VERIFIED'].includes(st) ? 'ok' : 'warn'}" style="font-size:13.5px">${esc(v)}</div>` : ''}
     ${impactHtml(info.impact)}
-    ${protHtml(info.protection)}
+    ${protHtml(info.protection, pkg, n)}
     ${info.music ? `<div class="verdict ${info.music.all_matched ? 'ok' : 'warn'}" style="font-size:13.5px">${esc(info.music.summary || '')}</div>` : ''}
     ${info.flac ? `<div class="verdict ok" style="font-size:13.5px">${esc(info.flac.note || '')}</div>` : ''}
     ${diagnosisHtml(info.diagnosis)}
