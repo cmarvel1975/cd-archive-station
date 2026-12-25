@@ -141,14 +141,14 @@ class UDFVolume:
         lba = self._partition_lba(relative)
         block = self._blocks(lba)
         ident = _tag(block, relative)
-        if ident not in (261, 266):
+        if ident != 261:
             raise UDFError(f"ICB does not point to a File Entry or Extended File Entry ({ident})")
         file_type = block[27]
         flags = _u16(block, 34) & 7
-        info_len = _u64(block, 56) if ident == 261 else _u64(block, 56)
-        ea_len = _u32(block, 168) if ident == 261 else _u32(block, 208)
-        ad_len = _u32(block, 172) if ident == 261 else _u32(block, 212)
-        ad_start = 176 + ea_len if ident == 261 else 216 + ea_len
+        info_len = _u64(block, 56)
+        ea_len = _u32(block, 168)
+        ad_len = _u32(block, 172)
+        ad_start = 176 + ea_len
         if ad_start + ad_len > BLOCK_SIZE:
             raise UDFError("allocation descriptors exceed the file-entry block")
         if flags != 0:
@@ -197,8 +197,11 @@ class UDFVolume:
             if _u16(data, pos) != 257:
                 raise UDFError("invalid File Identifier Descriptor in directory")
             _tag(data[pos:])
-            name_len, chars = data[pos + 18], data[pos + 19]
-            icb_len = _u32(data, pos + 20) & 0x3fffffff
+            chars, name_len = data[pos + 18], data[pos + 19]
+            icb_raw_len = _u32(data, pos + 20)
+            icb_len = icb_raw_len & 0x3fffffff
+            if icb_raw_len >> 30 != 0 or icb_len < BLOCK_SIZE:
+                raise UDFError("unsupported or invalid FID ICB extent")
             icb_loc = _u32(data, pos + 24)
             part_ref = _u16(data, pos + 28)
             impl_len = _u16(data, pos + 36)
