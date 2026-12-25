@@ -28,6 +28,17 @@ at the link given.
 | **DXVK** | Direct3D on Vulkan under Wine | zlib | https://github.com/doitsujin/dxvk |
 | **DirectX 9 runtime (June 2010)** | Old games on Windows | Microsoft redistributable licence | Microsoft Download Center (not open source) |
 
+## Optional user-supplied runtime libraries
+
+| Library | Used for | Licence | Source / distribution |
+|---|---|---|---|
+| **libdvdcss** (not bundled or downloaded) | Optional CSS decryption for separate DVD movie access-copy inputs; loaded dynamically at runtime through ctypes | GPL (libdvdcss project licence; consult the exact version's licence when obtaining it) | https://code.videolan.org/videolan/libdvdcss |
+
+CD Archive Station's MIT release contains no libdvdcss binary. Users obtain and install the library themselves.
+The MSI and PowerShell installer do not include it. Dynamically loading a GPL library does not itself establish
+that every distribution arrangement is legally separate; anyone redistributing a combined application/runtime
+must review the applicable GPL terms and obtain legal advice where needed.
+
 ## Online data the app reads
 
 | Service | Used for | Terms |
