@@ -5,7 +5,7 @@ type can do and how it was proven) is in [ROADMAP.md](../ROADMAP.md); what chang
 [CHANGELOG.md](../CHANGELOG.md); how each piece of work was decided and checked is in
 [EXECUTION_LOG.md](EXECUTION_LOG.md).
 
-_Last updated: 2026-12-25 08:xx UTC, version 0.27.2 (protection areas read to the end). Staff portal live at software.geneticrx.online; DigiDesktop on 0.27.1 and activated._
+_Last updated: 2026-12-25, version 0.28.0 prepared (honest movie copies, movies in the health check); 0.27.2 is the released version until it is merged._
 
 ## Where it runs
 
@@ -42,9 +42,12 @@ _Last updated: 2026-12-25 08:xx UTC, version 0.27.2 (protection areas read to th
 - **Vault (0.27.0):** a proven second copy of the library on an external disk, NAS share or synced cloud folder,
   with SHA-256 after writing, older versions kept, nothing deleted, a 30-day re-check and a restore test.
 
+- **Movie copies say what they lack (0.28.0):** each movie disc has a recovery-manifest.json with every unreadable
+  range, and the library health check covers movies. It reports "unchanged since saved" and "read completely" apart.
+
 ## Quality
 
-- About 1,150 automated tests in 125 files; GitHub Actions runs them on every pull request and before every
+- About 1,360 automated tests in 146 files; GitHub Actions runs them on every pull request and before every
   release, on the project's own self-hosted runner.
 - Accessibility: axe-core finds 0 violations on 13 screens in dark and light themes (2026-12-24).
 - Security: local server needs the loopback address and a per-run token, and the app page runs only its own script (nonce CSP, 0.25.4); guest server has a strict CSP,
@@ -52,6 +55,9 @@ _Last updated: 2026-12-25 08:xx UTC, version 0.27.2 (protection areas read to th
 
 ## Known gaps
 
+- **libdvdcss runtime plugin: requested, not implemented.** It would decrypt CSS discs, which this project does not do.
+  Encrypted DVDs are detected and refused; nothing is saved from them.
+- Movie read-error handling is proven with simulated errors and real FFmpeg runs, not yet with a scratched DVD in a drive.
 - Audio CD as its own media type, Blu-ray, DVD-Audio, sessions after the first on CD-Extra.
 - Video preview of resolution, frame rate and codec before encoding.
 - Vault straight to cloud storage (rclone) and an online vault server for authorized downloads (owner, 12-25: later).
