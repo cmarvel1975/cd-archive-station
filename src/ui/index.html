@@ -445,6 +445,11 @@ pre.big .e{color:var(--bad)} pre.big .w{color:var(--warn)} pre.big .k{color:var(
 .rprog{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:12.5px;height:18px;font-variant-numeric:tabular-nums}
 .rprog .bar{flex:0 0 160px;height:6px;border-radius:6px;background:var(--todo);overflow:hidden}
 .rprog .bar i{display:block;height:100%;border-radius:6px;background:var(--fill);transition:width .8s ease}
+.vaadd{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px}.vaadd .in{flex:1 1 260px;min-width:0}
+.varow{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer}
+.varow.on{border-color:var(--brand,var(--accent));background:color-mix(in srgb,var(--accent) 7%,transparent)}
+.varow.off{opacity:.6;cursor:not-allowed}
+.varow small{display:block}
 .shclear{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px;font-size:12.5px}
 .mvbar{height:8px;border-radius:8px;background:var(--todo);overflow:hidden;margin-top:12px}
 .mvbar i{display:block;height:100%;width:0;border-radius:8px;background:var(--fill);transition:width .6s ease}
@@ -596,6 +601,7 @@ body:not(.lx) .lx-only{display:none!important}
     <button class="nav" data-view="movies"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Movie Library</button>
     <button class="nav" data-view="books"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0-2 2z"/><path d="M4 20a2 2 0 0 0 2 2h13v-4"/><path d="M9 7h6M9 10.5h4"/></svg>Book Library</button>
     <button class="nav" data-view="audio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>Audio Library</button>
+    <button class="nav" data-view="vault"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5V7M15.5 12H17M12 15.5V17M8.5 12H7M7 20v1.5M17 20v1.5"/></svg>Vault<span class="navbadge" id="vaultbadge" style="display:none" title="The vault check is due" aria-label="The vault check is due">!</span></button>
     <div class="navgroup" aria-hidden="true">Play</div>
     <button class="nav" data-view="play"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="5" width="19" height="13" rx="2.5"/><path d="M10 9l5 2.5-5 2.5z" fill="currentColor"/><path d="M8 21h8"/></svg>Mount &amp; Play</button>
     <div class="navgroup" aria-hidden="true">Friends</div>
@@ -1038,6 +1044,30 @@ body:not(.lx) .lx-only{display:none!important}
     </section>
 
     <!-- LOGS -->
+    <section class="view" id="v-vault">
+      <div class="top"><div><h1>Vault</h1><p>A second, proven copy of your whole library on another disk or storage place, to keep away from this PC.</p></div>
+        <button class="iconbtn" id="va-refresh" title="Refresh the list of disks" aria-label="Refresh the list of disks"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg></button></div>
+      <div class="stack">
+      <div class="card glass" id="va-lib" role="status">Loading…</div>
+      <div class="card glass"><h2>Where the vault goes</h2>
+        <p class="muted" style="font-size:13px;margin:0 0 10px">Plug in an external hard drive, or add a NAS share, a web disk or a Dropbox / OneDrive folder. The library's own disk can't be used: losing that disk would lose both copies.</p>
+        <div id="va-drives" class="muted">Looking for disks…</div>
+        <div class="vaadd"><input class="in" id="va-path" placeholder="Or type a folder, like \\nas\backups" aria-label="Vault folder, like a NAS share" title="Vault folder: a NAS share like \\nas\backups, a mapped drive, or a synced cloud folder">
+          <button class="btn" id="va-add">Add folder</button>
+          <button class="iconbtn" id="va-pick" title="Pick a folder with the folder picker" aria-label="Pick a folder with the folder picker"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg></button></div>
+      </div>
+      <div class="card glass" id="va-card" style="display:none"><h2>Vault on <span id="va-name"></span></h2>
+        <div id="va-status" class="muted"></div>
+        <div class="mvbar" id="va-bar" style="display:none" aria-hidden="true"><i id="va-bari"></i></div>
+        <div id="va-prog" class="muted" style="font-size:13px;margin-top:8px;word-break:break-all" role="status" aria-live="polite"></div>
+        <div class="acts"><button class="btn primary" id="va-copy" title="Copy new and changed files to the vault; each one is read back and must match its SHA-256">Copy to vault</button>
+          <button class="btn" id="va-verify" title="Read every file in the vault again and compare it with its SHA-256">Check the vault</button>
+          <button class="btn" id="va-restore" title="Copy a few files back from the vault, including a disc image, and compare them">Restore test</button>
+          <button class="btn danger" id="va-stop" style="display:none" title="Stop; files already copied stay in the vault and the next copy goes on from there">Stop</button></div>
+      </div>
+      </div>
+    </section>
+
     <section class="view" id="v-logs">
       <div class="top"><div><h1>Logs</h1><p>Everything the station did, and every step of every read.</p></div>
         <div style="display:flex;gap:10px"><select class="in" id="lg-pick" style="width:320px" aria-label="Disc whose logs to show" title="Disc whose logs to show"></select><button class="iconbtn" id="lg-refresh" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg></button><button class="iconbtn" id="lg-open" title="Open the logs folder" aria-label="Open the logs folder"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button></div></div>
@@ -1189,6 +1219,7 @@ document.querySelectorAll('.nav').forEach(b => b.onclick = () => {
   if (b.dataset.view === 'books') loadBooks();
   if (b.dataset.view === 'audio') loadAudio();
   if (b.dataset.view === 'net') loadNet(true);
+  if (b.dataset.view === 'vault') loadVault();
   refit();
 });
 
@@ -1968,7 +1999,87 @@ async function poll() {
 let wasRun = false;
 const baseTitle = document.title;
 window.addEventListener('focus', () => { document.title = baseTitle; });
+/* vault: a proven second copy of the library on another disk (vault.py) */
+const VA = {data: null, pick: null, err: ''};
+const vaWhen = t => t ? new Date(t * 1000).toLocaleString() : 'never';
+async function loadVault() {
+  try { VA.data = await api('/api/vault'); VA.err = ''; } catch (e) { VA.err = e.message; }
+  drawVault();
+}
+function drawVault() {
+  const v = VA.data, box = $('#va-drives');
+  if (!v) { box.textContent = VA.err || 'Looking for disks…'; return; }
+  const need = v.library.bytes;
+  $('#va-lib').innerHTML = `<b>Library</b> <span class="muted">${esc(v.library_root)} · ${v.library.files.toLocaleString()} files · ${fmtB(need)} to keep safe</span>`;
+  if (!VA.pick) VA.pick = v.chosen;
+  const ds = v.drives;
+  if (!ds.length) box.innerHTML = '<span class="muted">No other disk found. Plug in an external hard drive, then press Refresh, or add a NAS or cloud folder below.</span>';
+  else box.innerHTML = ds.map(d => {
+    const have = d.vault.exists ? d.vault.bytes : 0, short = need - have - d.free;
+    const why = d.library_disk ? 'The library is on this disk: not off-site' : short > 0 ? `Too small: needs ${fmtB(short)} more` : '';
+    const kind = {removable: 'Removable disk', disk: 'Disk', network: 'Network drive', folder: 'Folder'}[d.kind] || 'Disk';
+    return `<div class="varow${VA.pick === d.path && !why ? ' on' : ''}${why ? ' off' : ''}" role="radio" tabindex="0" aria-checked="${VA.pick === d.path && !why}" aria-disabled="${!!why}" data-vpath="${esc(d.path)}" title="${esc(why || 'Use this for the vault')}">
+      <span class="dot ${why ? 'warn' : d.vault.exists ? 'ok' : ''}" aria-hidden="true"></span>
+      <div><b>${esc(d.path)}</b> ${esc(d.label)} <small class="muted">${kind} · ${fmtB(d.free)} free of ${fmtB(d.total)}${d.vault.exists ? ` · vault here: ${d.vault.files.toLocaleString()} files, ${fmtB(d.vault.bytes)}` : ''}${why ? ' · ' + esc(why) : ''}</small></div>
+      ${d.kind === 'folder' ? `<button class="iconbtn" data-vforget="${esc(d.path)}" title="Forget this folder (nothing is deleted)" aria-label="Forget this folder"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>` : '<span></span>'}</div>`;
+  }).join('');
+  box.querySelectorAll('[data-vpath]').forEach(r => {
+    const go = () => { if (r.classList.contains('off')) { toast(r.title); return; } VA.pick = r.dataset.vpath; drawVault(); };
+    r.onclick = e => { if (!e.target.closest('[data-vforget]')) go(); };
+    r.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
+  });
+  box.querySelectorAll('[data-vforget]').forEach(b => b.onclick = async () => { await api('/api/vault', {op: 'forget', path: b.dataset.vforget}); if (VA.pick === b.dataset.vforget) VA.pick = null; loadVault(); });
+  const d = ds.find(x => x.path === VA.pick && !x.library_disk);
+  $('#va-card').style.display = d ? '' : 'none';
+  let due = ds.some(x => x.vault.exists && x.vault.verify_due);
+  $('#vaultbadge').style.display = due ? '' : 'none';
+  if (typeof S !== 'undefined' && S) vaultTick(S);
+  if (!d) return;
+  $('#va-name').textContent = d.path + (d.label ? ' (' + d.label + ')' : '');
+  const st = d.vault;
+  if (!st.exists) $('#va-status').innerHTML = `No vault on this disk yet. <b>Copy to vault</b> copies ${fmtB(need)} and checks every file; that can take a few hours the first time.`;
+  else {
+    const lc = st.last_copy || {}, lv = st.last_verify, lr = st.last_restore;
+    $('#va-status').innerHTML = `<div>${st.files.toLocaleString()} files, ${fmtB(st.bytes)}. Last copy ${vaWhen(lc.at)}${lc.errors ? ` with ${lc.errors} problem(s)` : ''}.</div>
+      <div>Last full check ${vaWhen(lv && lv.at)}${lv ? (lv.bad || lv.missing ? `: <b style="color:var(--bad)">${lv.bad} changed, ${lv.missing} missing</b>` : ': every file matched') : ''}${st.verify_due ? ` · <b style="color:var(--warn)">a check is due (every ${v.verify_days} days)</b>` : ''}.</div>
+      <div>Last restore test ${vaWhen(lr && lr.at)}${lr ? (lr.failed ? `: <b style="color:var(--bad)">${lr.failed} of ${lr.tested} failed</b>` : `: ${lr.tested} files came back identical`) : ''}.</div>`;
+  }
+  $('#va-verify').disabled = $('#va-restore').disabled = !st.exists;
+}
+function vaultTick(s) {
+  const j = s.job || {}, mine = j.action === 'vault' && (!(j.meta || {}).drive || j.meta.drive === VA.pick), run = j.action === 'vault' && j.running, p = s.progress;
+  if (!$('#va-card')) return;
+  $('#va-stop').style.display = run ? '' : 'none';
+  ['#va-copy', '#va-verify', '#va-restore'].forEach(id => { const b = $(id); if (run || j.running) b.disabled = true; else if (id === '#va-copy') b.disabled = false; });
+  const bar = $('#va-bar');
+  if (run && p && p.base === 'vault') {
+    bar.style.display = ''; $('#va-bari').style.width = (p.pct || 0) + '%'; $('#va-prog').textContent = p.text;
+  } else if (run) { bar.style.display = ''; $('#va-prog').textContent = 'Starting…'; }
+  else {
+    bar.style.display = 'none';
+    if (mine && j.result && j.result.summary) $('#va-prog').textContent = j.result.summary;
+    else if (j.running) $('#va-prog').textContent = 'Another task is running; the vault buttons wait for it.';
+    else if (!mine) $('#va-prog').textContent = '';
+    if (VA.wasRun) { VA.wasRun = false; loadVault(); }
+  }
+  if (run) VA.wasRun = true;
+}
+async function vaultRun(op) {
+  if (!VA.pick) { toast('Pick the vault disk first.'); return; }
+  try { await api('/api/run', {action: 'vault', op, drive: VA.pick}); toast({copy: 'Copying to the vault…', verify: 'Checking the vault…', restore: 'Restore test started…'}[op]); $('#va-prog').textContent = 'Starting…'; }
+  catch (e) { toast(e.message); }
+}
+$('#va-copy').onclick = () => vaultRun('copy');
+$('#va-verify').onclick = () => vaultRun('verify');
+$('#va-restore').onclick = () => vaultRun('restore');
+$('#va-stop').onclick = async () => { try { await api('/api/cancel', {}); toast('Stopping: files already copied stay in the vault'); } catch (e) { toast(e.message); } };
+$('#va-refresh').onclick = () => { VA.data = null; drawVault(); loadVault(); };
+$('#va-add').onclick = async () => { const p = $('#va-path').value.trim(); if (!p) { toast('Type a folder first, like \\\\nas\\backups'); $('#va-path').focus(); return; }
+  try { const r = await api('/api/vault', {op: 'add', path: p}); VA.pick = r.path; $('#va-path').value = ''; loadVault(); } catch (e) { toast(e.message); } };
+$('#va-pick').onclick = async () => { try { const r = await api('/api/vault', {op: 'pick'}); if (r.path) { VA.pick = r.path; loadVault(); } } catch (e) { toast(e.message); } };
+
 function render(s) {
+  vaultTick(s);
   { const j = s.job || {};
     if (wasRun && !j.running && j.action && !['identify', 'eject'].includes(j.action) && !document.hasFocus())
       document.title = (j.cancelled ? '■ Stopped' : j.exit === 0 ? '✓ Done' : '⚠ Error') + ' · ' + baseTitle;

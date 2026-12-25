@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.27.0] - 2026-12-25
+
+### Added
+- **Vault: a proven off-site copy of the whole library.** A new Vault page copies everything in the library folder (discs, books, music, movies, records) to an external hard drive, a NAS share such as `\\nas\backups`, a mounted web disk, or a Dropbox / OneDrive folder. Every file is read back from the vault after it is written and must match its SHA-256 before it counts. Later copies only copy what is new or changed. The page lists each disk with its size and free space, says when one is too small, and refuses the library's own disk, because losing that disk would lose both copies. It shows progress while it works and says when the disk is safe to unplug.
+- The vault never makes things worse. A disc image in the library that no longer matches the checksum taken when it was read (bit rot) never replaces the vault's good copy: the copy says so instead. A file that was changed keeps its older version under `_older\<date>`. A file deleted from the library stays in the vault.
+- **Check the vault** reads every vault file again (due every 30 days; the Vault menu item shows a mark when it is due). **Restore test** copies a few files back, always including a disc image, and compares them.
+- The vault carries its own `SHA256SUMS.txt` and a `README.txt` on how to restore, so it can be checked and restored without the app (`sha256sum -c SHA256SUMS.txt`).
+
 ## [0.26.2] - 2026-12-25
 
 ### Fixed

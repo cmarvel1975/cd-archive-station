@@ -201,3 +201,9 @@ says so.
 - Fix: body_json reads away a body up to 4x the limit before answering; bigger ones close the connection. New test sends headers, waits, then the body: failed (BrokenPipeError) without the fix, passes with it.
 - 0.26.1 never published; version bumped to 0.26.2 so the release runs again.
 
+
+## T-2026-12-25-07 Off-site vault (owner, 03:31-03:39 UTC: "valid off site backup ... near exact"; on a disk, not the USB key; Windows first; any remote storage later) — 0.27.0
+- Decision: copy the library as plain files (not an archive format) to `<target>/CDArchiveVault/`, with SHA-256 checked after writing and a vault-own SHA256SUMS.txt. Why: restores need no app and no special tool; the 130 GB library fits an external disk; a NAS share or synced cloud folder is just another folder. Direct cloud APIs (rclone) are the next step; paid storage is the owner's call.
+- Safety rules in vault.py: written to `.vaultpart` then renamed (a pulled cable never leaves half a file under the real name); a library image that fails its own read-time checksum never replaces the vault copy; changed files keep the old version in `_older/<date>/`; nothing is ever deleted from the vault; space is checked before copying; the library's own disk is refused (not off-site).
+- Tests: test_vault (16) and test_vault_app (6, including the real cdarchive.py vault copy/verify/restore on a second file system); written first, failed on the missing module.
+- Chromium (/tmp/rb/vault.js, mock /api) at 1440 and 390: library disk and too-small USB stick shown greyed with the reason, picking a disk shows its card, Copy to vault posts {action: vault, op: copy, drive}, progress bar and text while running, Stop shown, result and "check due" mark after; adding \\nas\backups by typing; no overlaps, no sideways scroll, every icon button has a tooltip and label, no page errors.

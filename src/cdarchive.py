@@ -39,7 +39,7 @@ def ensure_redumper():
         REDUMPER = tools.redumper()
     return REDUMPER
 REDUMPER_VER = "redumper b779"
-APP_VERSION = "0.26.2"
+APP_VERSION = "0.27.0"
 
 
 def library_root(c):
@@ -1273,6 +1273,60 @@ def cmd_health(a):
     stage("library", txt)
     print("RESULT", json.dumps({"summary": txt, "damaged": res["damaged"], "checked": res["checked"],
                                 "repaired": repaired, "not_repaired": unrepaired}), flush=True)
+
+
+def cmd_vault(a):
+    """Off-site vault on another disk (vault.py): copy (new and changed files, each proven after writing),
+    verify (re-read every vault file) or restore (copy a few back and compare)."""
+    import vault
+
+    def gb(n):
+        return f"{n / 1024 ** 3:,.1f} GB"
+
+    def say(d):
+        if d.get("stage") in ("copy", "verify") and d.get("total"):
+            pct = int(100 * d["done"] / d["total"]) if d["total"] else 100
+            word = "Copying to the vault" if d["stage"] == "copy" else "Checking the vault"
+            stage("vault", f"{word}: {pct}% ({gb(d['done'])} of {gb(d['total'])}, file {d['n']} of {d['of']}) "
+                           f"{d.get('file', '')}"[:300])
+
+    try:
+        if a.op == "copy":
+            stage("vault", "Looking at what is new or changed since the last copy")
+            r = vault.copy(LIB, a.to, progress=say)
+            bad = r["errors"]
+            txt = (f"Vault copy {'stopped' if r['stopped'] else 'finished'}: {r['copied']} file(s) copied and proven "
+                   f"({gb(r['bytes'])}), {r['unchanged']} already in the vault")
+            if bad:
+                txt += f"; {len(bad)} problem(s): " + " | ".join(bad[:5])
+            if r["only_in_vault"]:
+                txt += f"; {len(r['only_in_vault'])} file(s) no longer in the library are kept in the vault"
+            if not bad and not r["stopped"]:
+                txt += ". Safe to unplug the vault disk."
+        elif a.op == "verify":
+            r = vault.verify(a.to, progress=say)
+            bad = r["bad"] + r["missing"]
+            txt = (f"Vault check: {r['checked']} file(s) read back, " + ("every one matches its SHA-256" if not bad else
+                   f"{len(r['bad'])} changed and {len(r['missing'])} missing ({', '.join(bad[:5])}): run Copy to vault "
+                   "to replace them from the library"))
+        else:
+            stage("vault", "Restore test: copying files back from the vault and comparing them")
+            r = vault.restore_test(a.to, os.path.join(LIB, ".vault-restore-test"), count=a.count)
+            bad = r["failed"]
+            txt = (f"Restore test: {r['tested']} file(s) copied back from the vault, " +
+                   ("all identical" if not bad else f"{len(bad)} did not match: {', '.join(bad[:5])}"))
+    except vault.VaultError as e:
+        stage("vault", str(e))
+        print("ERROR", e, flush=True)
+        print("RESULT", json.dumps({"summary": str(e), "ok": False}), flush=True)
+        sys.exit(2)
+    log_session("VAULT " + txt)
+    applog(txt, "WARN" if bad else "INFO")
+    stage("vault", txt)
+    print(txt, flush=True)
+    print("RESULT", json.dumps({"summary": txt, "ok": not bad}), flush=True)
+    if bad:
+        sys.exit(1)
 
 
 def cmd_recovery(a):
@@ -3124,6 +3178,9 @@ def main():
     hc = sp.add_parser("health", help="check every saved file against its checksums (bit rot)")
     hc.add_argument("--quick", action="store_true", help="compare file sizes only")
     hc.add_argument("--repair", action="store_true", help="repair damaged discs from their recovery files")
+    va_ = sp.add_parser("vault", help="off-site vault on another disk: copy, verify or restore test")
+    va_.add_argument("op", choices=["copy", "verify", "restore"]); va_.add_argument("--to", required=True)
+    va_.add_argument("--count", type=int, default=5)
     rc_ = sp.add_parser("recovery", help="make PAR2 recovery files for a saved disc (or --all that have none)")
     rc_.add_argument("--package"); rc_.add_argument("--disc", type=int); rc_.add_argument("--all", action="store_true")
     mu_ = sp.add_parser("music", help="save the music tracks of a saved disc as FLAC files, proven lossless")
@@ -3146,7 +3203,7 @@ def main():
     fn = {"status": cmd_status, "wait": cmd_wait, "inspect": cmd_inspect, "image": cmd_image,
      "finish": cmd_finish, "set": cmd_set, "adopt": cmd_adopt, "salvage": cmd_salvage, "standard": cmd_standard, "fill": cmd_fill,
      "deep": cmd_deep, "refine": cmd_refine, "prove": cmd_prove, "mountcheck": cmd_mountcheck, "repair": cmd_repair, "patch": cmd_patch, "extract": cmd_extract, "report": cmd_report, "eject": cmd_eject, "move": cmd_move,
-     "musiccheck": cmd_musiccheck, "music": cmd_music, "health": cmd_health, "recovery": cmd_recovery, "chd": cmd_chd, "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
+     "musiccheck": cmd_musiccheck, "music": cmd_music, "health": cmd_health, "vault": cmd_vault, "recovery": cmd_recovery, "chd": cmd_chd, "redump-update": lambda a: print("redump datfile:", redump.update())}[a.c]
     code = 0
     if a.c in AWAKE_COMMANDS:
         keep_awake()

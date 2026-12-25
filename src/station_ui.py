@@ -23,7 +23,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.26.2"
+APP_VERSION = "0.27.0"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -425,7 +425,7 @@ class DriveWatch(threading.Thread):
 
 DONE_TITLES = {"image": "Disc read", "mountcheck": "Check against the disc", "refine": "Second try at damaged sectors", "repair": "Repair", "salvage": "File copy", "patch": "Patched copy",
                "extract": "File copy", "musiccheck": "Music track check", "music": "Music saved as FLAC", "health": "Library health check",
-               "recovery": "Recovery files", "chd": "Compact copies", "prove": "Re-check of saved discs"}
+               "vault": "Vault", "recovery": "Recovery files", "chd": "Compact copies", "prove": "Re-check of saved discs"}
 
 
 def done_message(action, code, stopped, meta):
@@ -765,6 +765,75 @@ def disc_folder():
     return letter[:2] + "\\"
 
 
+_VAULT_CACHE = {"t": 0, "lib": None}
+
+
+def vault_view():
+    """Disks the vault can go on (size, free space, the vault found on each) and the library's size."""
+    import vault
+    lib = library_root()
+    if time.time() - _VAULT_CACHE["t"] > 120 or _VAULT_CACHE.get("root") != lib:
+        _VAULT_CACHE.update(t=time.time(), root=lib, lib=vault.library_size(lib) if os.path.isdir(lib) else
+                            {"files": 0, "bytes": 0})
+    try:
+        ds = vault.drives(lib, extra=[x for x in (cfg().get("vault_folders") or []) if os.path.isdir(x)])
+    except Exception as e:                        # noqa: BLE001  a drive that vanishes mid-listing
+        ds, err = [], str(e)
+    else:
+        err = None
+    return {"drives": ds, "library": _VAULT_CACHE["lib"], "library_root": lib, "chosen": cfg().get("vault_drive"),
+            "verify_days": vault.VERIFY_DAYS, "error": err}
+
+
+def vault_folder_op(d):
+    """POST /api/vault: add a vault folder by hand (a NAS share like \\\\nas\\backups, a mounted web disk, a
+    Dropbox/OneDrive folder) by typing it (op add) or with the folder picker (op pick)."""
+    op = d.get("op")
+    if op == "pick":
+        path = pick_path(folder=True)
+        if not path:
+            return 200, {"ok": True, "cancelled": True}
+    elif op == "add":
+        path = str(d.get("path", "")).strip().strip('"')
+    elif op == "forget":
+        c = cfg()
+        c["vault_folders"] = [x for x in (c.get("vault_folders") or []) if x != d.get("path")]
+        save_cfg(c)
+        return 200, {"ok": True}
+    else:
+        return 400, {"error": "unknown op"}
+    if not path or not os.path.isdir(path):
+        return 409, {"ok": False, "message": "That folder can't be opened from this PC. For a NAS, type its share "
+                                             "like \\\\nas\\backups and make sure Windows can open it in File Explorer."}
+    c = cfg()
+    c["vault_folders"] = ([path] + [x for x in (c.get("vault_folders") or []) if x != path])[:8]
+    c["vault_drive"] = path
+    save_cfg(c)
+    _VAULT_CACHE["t"] = 0
+    return 200, {"ok": True, "path": path}
+
+
+def vault_action(d):
+    import vault
+    op, drive = str(d.get("op", "")), str(d.get("drive", "")).strip()
+    if op not in ("copy", "verify", "restore"):
+        return False, "Unknown vault step."
+    if not drive or not os.path.isdir(drive):
+        return False, "Pick the vault disk first (plug it in, then press Refresh)."
+    lib = library_root()
+    if op == "copy" and vault.same_disk(drive, lib):
+        return False, ("That is the library's own disk, so it isn't an off-site copy. Plug in a separate external "
+                       "hard drive and pick it.")
+    if op != "copy" and not vault.status(drive)["exists"]:
+        return False, "There is no vault on that disk yet: press Copy to vault first."
+    c = cfg()
+    c["vault_drive"] = drive
+    if not any(os.path.normcase(drive) == os.path.normcase(x["path"]) for x in vault._listing()):
+        c["vault_folders"] = ([drive] + [x for x in (c.get("vault_folders") or []) if x != drive])[:8]
+    save_cfg(c)
+    return JOB.start("vault", ["vault", op, "--to", drive], {"title": "Vault", "drive": drive})
+
+
 def run_action(d):
     """Translate an interface action into a cdarchive.py command line."""
     a = d.get("action")
@@ -870,6 +939,8 @@ def run_action(d):
     if a == "health":
         return JOB.start("health", ["health"] + (["--quick"] if d.get("quick") else []) + (["--repair"] if d.get("repair") else []),
                          {"title": "Library"})
+    if a == "vault":
+        return vault_action(d)
     if a == "prove":
         if d.get("all") or not (pkg and disc.isdigit()):
             return JOB.start("prove", ["prove", "--all"], {"title": "Library"})
@@ -4109,6 +4180,8 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, home_summary())
         if u.path == "/api/library":
             return self._send(200, library())
+        if u.path == "/api/vault":
+            return self._send(200, vault_view())
         if u.path == "/api/health":
             import fixity
             return self._send(200, fixity.last(library_root()))
@@ -4187,6 +4260,8 @@ class H(BaseHTTPRequestHandler):
             return self._send(403, {"error": "locked", "locked": True, "message": "Activate this PC first."})
         if p == "/api/report":
             return self._send(*report_problem(d))
+        if p == "/api/vault":
+            return self._send(*vault_folder_op(d))
         if p == "/api/run":
             ok, msg = run_action(d)
             return self._send(200 if ok else 409, {"ok": ok, "message": msg})
