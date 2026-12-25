@@ -68,6 +68,11 @@ create table if not exists mirror(url text primary key, sha256 text not null, si
   source text not null default '', public integer not null default 0, added integer not null);
 create table if not exists ip_signups(id integer primary key, ip text not null, created integer not null,
   expires integer not null, used integer, by_user integer);
+create table if not exists reports(id integer primary key, at integer not null, last_at integer not null,
+  count integer not null default 1, activation_id integer not null, user_id integer not null, machine_name text not null,
+  version text not null, action text not null, kind text not null, fingerprint text not null, title text not null,
+  body text not null, resolved integer, resolved_by integer);
+create index if not exists reports_open on reports(activation_id, fingerprint, resolved);
 create table if not exists audit(id integer primary key, at integer not null, user_id integer, what text not null);
 """
 
@@ -341,6 +346,32 @@ class Store:
             raise ValueError("Not your PC.")
         self.run("update activations set revoked=? where id=? and revoked is null", now(), act_id)
         self.log(user["id"], f"removed PC activation {act_id}")
+
+    # ---- problem reports from activated PCs (the app scrubs names, folders and keys out first)
+    def add_report(self, a, d):
+        title = re.sub(r"[\x00-\x1f]", " ", str(d.get("title") or "")).strip()[:200]
+        body = str(d.get("body") or "")
+        if not title or len(body.encode()) > REPORT_MAX:
+            raise ValueError("A report needs a title, and at most 512 KB of text.")
+        fp = re.sub(r"[^0-9a-f]", "", str(d.get("fingerprint") or "").lower())[:40] or h(title)[:12]
+        kind = d.get("kind") if d.get("kind") in ("crash", "task", "manual", "log") else "task"
+        action = re.sub(r"[^\w\-]", "", str(d.get("action") or ""))[:40]
+        version = re.sub(r"[^\w.\-]", "", str(d.get("version") or a["app_version"] or ""))[:20]
+        old = self.one("select id from reports where activation_id=? and fingerprint=? and resolved is null",
+                       a["id"], fp)
+        if old:
+            self.run("update reports set count=count+1, last_at=?, body=?, title=?, version=? where id=?",
+                     now(), body, title, version, old["id"])
+            return old["id"], False
+        rid = self.run("insert into reports(at, last_at, activation_id, user_id, machine_name, version, action, kind, "
+                       "fingerprint, title, body) values(?,?,?,?,?,?,?,?,?,?,?)", now(), now(), a["id"], a["uid"],
+                       a["machine_name"], version, action, kind, fp, title, body)
+        return rid, True
+
+    def reports(self, open_only=False, since=0, limit=200):
+        return self.q("select r.*, u.name person from reports r join users u on u.id=r.user_id where r.last_at>=? "
+                      + ("and r.resolved is null " if open_only else "") + "order by r.last_at desc limit ?",
+                      int(since), int(limit))
 
     # ---- releases
     def rel_dir(self, product, version):
@@ -655,7 +686,8 @@ f'''<form method="post" action="/admin/revoke-key"><input type="hidden" name="cs
     shown = (f'<div class="newkey" role="status"><p>Send this invite link to the person (it works once, for '
              f'{INVITE_HOURS} hours):</p><code class="key">{esc(invite_link)}</code></div>') if invite_link else ""
     err = f'<p class="err" role="alert">{esc(error)}</p>' if error else ""
-    body = f"""<section class="hero"><h1>Admin</h1></section>{err}{shown}
+    nrep = S.one("select count(*) c from reports where resolved is null")["c"]
+    body = f"""<section class="hero"><h1>Admin</h1><p><a href="/admin/reports">Problem reports from the PCs</a> ({nrep} open)</p></section>{err}{shown}
 <section class="card"><h2>Invite someone</h2><form method="post" action="/admin/invite" class="row">
 <input type="hidden" name="csrf" value="{esc(user['csrf'])}"><label class="f">Email<input class="in" type="email" name="email" required autocomplete="off"></label>
 <label class="check"><input type="checkbox" name="admin" value="1"> Admin</label><button class="btn primary">Make invite link</button></form></section>
@@ -665,6 +697,31 @@ f'''<form method="post" action="/admin/revoke-key"><input type="hidden" name="cs
 <section class="card"><h2>Published versions</h2><table><thead><tr><th>Software</th><th>Version</th><th>Published</th><th>Files</th></tr></thead><tbody>{rrows}</tbody></table></section>
 <section class="card"><h2>Recent activity</h2><table><thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead><tbody>{lrows}</tbody></table></section>"""
     return page("Admin", body, user)
+
+
+def reports_page(S, user):
+    rows = S.reports(limit=300)
+    tr = "".join(f"""<tr><td>{fmt_t(r['last_at'])}</td><td><a href="/admin/reports/{r['id']}">{esc(r['title'])}</a></td>
+<td>{esc(r['kind'])}</td><td>{esc(r['machine_name'])}<div class="muted">{esc(r['person'])}</div></td><td>{esc(r['version'])}</td>
+<td>{r['count']}</td><td>{'Fixed' if r['resolved'] else 'Open'}</td></tr>""" for r in rows) or \
+        '<tr><td colspan="7" class="muted">No problem reports yet.</td></tr>'
+    body = f"""<section class="hero"><h1>Problem reports</h1><p>Sent by activated PCs when a task fails or the app crashes.
+User and PC folders, addresses and keys are removed on the PC before sending. On the server, <code>server.py reports</code>
+prints them as JSON.</p></section>
+<section class="card"><table><thead><tr><th>Last seen</th><th>Problem</th><th>Kind</th><th>PC</th><th>Version</th><th>Times</th><th>State</th></tr></thead>
+<tbody>{tr}</tbody></table></section>"""
+    return page("Problem reports", body, user)
+
+
+def report_page(S, user, r):
+    fix = "" if r["resolved"] else f"""<form method="post" action="/admin/reports/{r['id']}/fixed"><input type="hidden" name="csrf" value="{esc(user['csrf'])}">
+<button class="btn">Mark as fixed</button></form>"""
+    body = f"""<section class="hero"><h1>{esc(r['title'])}</h1><p><a href="/admin/reports">All problem reports</a></p></section>
+<section class="card"><p>{esc(r['machine_name'])} ({esc(r['person'])}) · version {esc(r['version'])} · {esc(r['kind'])} · task {esc(r['action'])}
+· seen {r['count']} time{'s' if r['count'] != 1 else ''} · first {fmt_t(r['at'])} · last {fmt_t(r['last_at'])}
+· {'fixed' if r['resolved'] else 'open'} · fingerprint <code>{esc(r['fingerprint'])}</code></p>{fix}
+<pre class="notes">{esc(r['body'])}</pre></section>"""
+    return page(r["title"][:60], body, user)
 
 
 # ---------------------------------------------------------------- HTTP
@@ -682,6 +739,8 @@ class Limiter:
 
 
 LOGIN_LIMIT = Limiter(10)
+REPORT_LIMIT = Limiter(30)
+REPORT_MAX = 512 * 1024
 ACTIVATE_LIMIT = Limiter(20)
 MIRROR_LIMIT = Limiter(120)
 CSP = ("default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; "
@@ -832,6 +891,16 @@ class Portal(BaseHTTPRequestHandler):
             if not u["admin"]:
                 return self.send(403, page("Not allowed", "<h1>Admins only</h1>", u))
             return self.send(200, admin_page(S, u))
+        m = re.fullmatch(r"/admin/reports(?:/(\d{1,12}))?", path)
+        if m:
+            if not u:
+                return self.redirect("/login")
+            if not u["admin"]:
+                return self.send(403, page("Not allowed", "<h1>Admins only</h1>", u))
+            if not m.group(1):
+                return self.send(200, reports_page(S, u))
+            r = S.one("select r.*, u.name person from reports r join users u on u.id=r.user_id where r.id=?", int(m.group(1)))
+            return self.send(200, report_page(S, u, r)) if r else self.send(404, page("Not found", "<h1>Not found</h1>", u))
         return self.send(404, page("Not found", "<h1>Not found</h1>", u))
 
     def mirror(self):
@@ -943,6 +1012,11 @@ class Portal(BaseHTTPRequestHandler):
         if path == "/admin/revoke-key":
             S.revoke_key(int(d.get("id", "0")), u["id"])
             return self.redirect("/admin")
+        m = re.fullmatch(r"/admin/reports/(\d{1,12})/fixed", path)
+        if m:
+            S.run("update reports set resolved=?, resolved_by=? where id=? and resolved is null", now(), u["id"], int(m.group(1)))
+            S.log(u["id"], f"marked problem report {m.group(1)} fixed")
+            return self.redirect("/admin/reports")
         return self.send(404, page("Not found", "<h1>Not found</h1>", u))
 
     def api_post(self, path):
@@ -967,6 +1041,20 @@ class Portal(BaseHTTPRequestHandler):
                                                              "get a new key from the staff portal."})
             return self.js(200, {"ok": True, "name": a["name"], "key": "CDAS-…" + a["last4"],
                                  "check_hours": CHECK_HOURS, "grace_days": GRACE_DAYS})
+        if path == "/api/v1/report":
+            a = S.activation(self.bearer())
+            if not a:
+                return self.js(401, {"ok": False, "message": "This PC isn't activated."})
+            if not REPORT_LIMIT.ok(a["id"]):
+                return self.js(429, {"ok": False, "message": "Too many reports from this PC. Wait a minute."})
+            d = self.body_json(REPORT_MAX + 65536)
+            if not isinstance(d, dict):
+                return self.js(400, {"ok": False, "message": "bad request (or over 512 KB)"})
+            try:
+                rid, new = S.add_report(a, d)
+            except ValueError as e:
+                return self.js(400, {"ok": False, "message": str(e)})
+            return self.js(200, {"ok": True, "id": rid, "new": new})
         if path == "/api/v1/deactivate":
             a = S.activation(self.bearer())
             if a:
@@ -1056,8 +1144,20 @@ def main(argv=None):
     m = sub.add_parser("mirror", help="copy the helper programs in a list (portal/mirror.json) onto the portal")
     m.add_argument("--data", required=True)
     m.add_argument("--list", required=True)
+    r = sub.add_parser("reports", help="print problem reports from the PCs as JSON (for diagnosing)")
+    r.add_argument("--data", required=True)
+    r.add_argument("--open", action="store_true", help="only reports not marked fixed")
+    r.add_argument("--since", type=int, default=0, help="unix time: only reports seen since then")
+    r.add_argument("--limit", type=int, default=50)
     a = ap.parse_args(argv)
     S = Store(a.data)
+    if a.cmd == "reports":
+        print(json.dumps([{"id": x["id"], "title": x["title"], "kind": x["kind"], "action": x["action"],
+                           "pc": x["machine_name"], "person": x["person"], "version": x["version"], "count": x["count"],
+                           "first": x["at"], "last": x["last_at"], "fixed": bool(x["resolved"]),
+                           "fingerprint": x["fingerprint"], "body": x["body"]}
+                          for x in S.reports(a.open, a.since, a.limit)], indent=1))
+        return
     if a.cmd == "open-signup":
         S.open_signup(a.ip, a.minutes)
         print(f"sign-up form open for {a.ip} for {a.minutes} minutes (one account): https://{Portal.host}/login")

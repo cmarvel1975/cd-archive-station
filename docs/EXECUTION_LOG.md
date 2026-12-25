@@ -177,3 +177,22 @@ says so.
 - Fix: albums (audio/<Artist>/<Album>) and collections (audio/<Collection>) offered as copy "audio"; friend side accepts audio names (each part = audiolib.clean), files them into its Audio Library (record required, never overwrites), have_local knows them; audio downloads may be up to 512 GB (RAP US ~76 GB; discs stay 10 GB). Friends search shows Album / Collection / Music.
 - Tests: test_share_audio_library (6, failed first); share/network suites 56 passed. Chromium Friends search 1440/390: rows read "Album | Music", "Collection | Music", no sideways scroll, no page errors.
 - Also staff portal: IP-only one-time sign-up (open-signup); Shbour signed up from it and was made admin at the owner's request (audit kept).
+
+## T-2026-12-25-02 Friends saw about one title each (owner, 00:27 UTC) — in 0.26.1
+- Cause (DigiDesktop /api/share, 0.25.5): 1 package offered, 18 hidden; share_catalogue offered only VERIFIED/REPAIRED/PROTECTED/FILES_VERIFIED discs, so IMPORTED and COMPLETED_WITH_ERRORS discs never showed, and audio was not offered at all.
+- Decision: offer every read disc of a closed game with its real status (badge: Added, Has errors). Why: the owner asked to see everything they are authorized for; the status keeps it honest and "Verified only" still filters. FAILED discs and open games stay out.
+- Tests: WholeLibrary in test_share_audio_library (failed first).
+
+## T-2026-12-25-03 Folder browser for Friends' Libraries (owner, 00:28 UTC: "the search sucks ... file browser with each category as the root ... or a drop list that filters")
+- Both done: category roots + friend's folders from the package path (books/<Folder>/..., audio/<Artist>/<Album>), breadcrumb, type drop-down, search inside the folder. Phone layout: Copy/Size/Status columns fold away.
+- Chromium (/tmp/rb/browse.js, mock /api) 1440 + 390: root shows 4 category folders, Books > BattleTech > 2 books, Music > 2Pac + RAP US, search + Clear; no sideways scroll; no page errors.
+
+## T-2026-12-25-04 Invite codes: never expire, edit, new code, revoke (owner, 00:29 UTC)
+- share.Share.edit_invite / new_code; expires None = never (share.expired()); days 0..365; revoked invites can't be edited back. UI: edit opens in the invite row; new code and revoke need a second press.
+- Tests: test_share_invite_edit (7, failed first). Chromium: editor, save, new code shown once, revoke; calls checked.
+
+## T-2026-12-25-05 Problem reports to the portal, GitHub reporting removed (owner, 00:31 and 00:37 UTC)
+- Portal: reports table, POST /api/v1/report (activation Bearer, 512 KB, 30/min per PC, repeats count up while open), Admin > Problem reports (+ Mark as fixed), `server.py reports [--open] [--since] [--limit]` prints JSON for AI diagnosis.
+- App: bugreport.send posts to the portal (no GitHub code left in bugreport.py); failed tasks worth a look and crashes go on their own when activated and Settings "Send problem reports to the staff portal" is on (default); app log tail included; GitHub token box, /api/token and the GitHub crash switch removed.
+- Tests: test_portal_reports (6) and test_bug_reports rewritten (failed first).
+

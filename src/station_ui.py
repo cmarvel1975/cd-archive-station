@@ -573,8 +573,8 @@ class Job:
         return lines[start:][-300:]
 
     def _problem_report(self, action, code, stopped):
-        """A failed task can be reported to GitHub; an app crash (a Python traceback) is sent on its own when
-        Settings has a GitHub token and "Send crash reports" is on."""
+        """A failed task worth a look (and any app crash) is sent to the staff portal on its own, with the end of
+        the app log, when this PC is activated and Settings' "Send problem reports" is on (the default)."""
         import bugreport
         self.info.pop("report", None)
         if stopped or code == 0:
@@ -582,25 +582,25 @@ class Job:
         lines = self.job_lines()
         crash = bugreport.has_crash(lines)
         found = job_diagnosis(self.info.get("meta"), lines)
-        r = bugreport.build(action, APP_VERSION, lines, note=diagnosis_note(found), meta=self.info.get("meta"))
+        r = bugreport.build(action, APP_VERSION, lines, note=diagnosis_note(found), meta=self.info.get("meta"),
+                            app_log=app_log_tail())
         disc_task = action in ("image", "refine", "repair")       # the disc's diagnosis speaks for these only
         worth = crash or (any(f["report"] for f in found) or not found if disc_task
                           else action not in ("identify", "eject", "finish"))
         self.info["report"] = {"crash": crash, "fingerprint": r["fingerprint"], "title": r["title"],
                                "kinds": sorted({f["kind"] for f in found}), "worth": worth}
-        tok = github_token()
-        if not (crash and tok and cfg().get("auto_report", False)):      # off until switched on in Settings
+        tok = get_secret(activation.TOKEN_NAME)
+        if not (worth and tok and cfg().get("portal_reports", True)):
             return
         info = self.info
         info["report"]["sending"] = True
 
         def go():
             try:
-                out = bugreport.send(cfg().get("update_repo") or UPDATE_REPO, r, tok, STATE)
-                if out.get("url"):
-                    info.setdefault("report", {})["url"] = out["url"]
-                    self.log.append(f"< problem report: {out['url']}" + (" (already reported today)" if out.get("skipped") else ""))
-            except Exception as e:                   # noqa: BLE001 (no network, token without issue rights)
+                out = bugreport.send(activation.portal(cfg()), r, tok, STATE)
+                info.setdefault("report", {})["sent"] = True
+                self.log.append("< problem report sent to the staff portal" + (" (already sent today)" if out.get("skipped") else ""))
+            except Exception as e:                   # noqa: BLE001 (no network, activation turned off)
                 info.setdefault("report", {})["error"] = str(e)[:200]
                 applog_ui(f"problem report not sent: {e}")
             finally:
@@ -1243,7 +1243,7 @@ def state():
                                                "chd_copy": bool(c.get("chd_copy", False)),
                                                "update_check_hours": c.get("update_check_hours", UPDATE_EVERY_H),
                                                "github_token_set": bool(c.get("github_token_dpapi") or c.get("github_token")),
-                                               "auto_report": c.get("auto_report", False),
+                                               "portal_reports": c.get("portal_reports", True),
                                                "virustotal_key_set": has_secret(c, "virustotal_key"),
                                                "update_repo": c.get("update_repo") or UPDATE_REPO},
             "activation": activation_status(), "update": dict(UPDATE), "update_auto": {k: AUTO_UPDATE.get(k) for k in ("checked", "latest", "newer", "name", "url", "notes")},
@@ -3629,10 +3629,24 @@ def diagnosis_note(found):
     return (diagnose.summary(found) + ". " + " ".join(f["cause"] for f in found)) if found else ""
 
 
+def app_log_tail(n=200):
+    """The last lines of today's app log (yesterday's too, just after midnight), for a problem report."""
+    try:
+        import cdarchive
+        d = cdarchive.APPLOG_DIR
+        files = sorted(f for f in os.listdir(d) if re.fullmatch(r"cdas-\d{8}\.log", f))[-2:]
+        lines = []
+        for f in files:
+            with open(os.path.join(d, f), encoding="utf-8", errors="replace") as fh:
+                lines += fh.read().splitlines()
+        return lines[-n:]
+    except Exception:                                # noqa: BLE001 no log yet
+        return []
+
+
 def report_problem(d):
-    """Report the last failed task. {"preview": true} returns exactly what would be sent (scrubbed), so the
-    person sees it first; {"send": true} files it with the token from Settings; without a token the reply
-    carries a filled-in GitHub new-issue link for the page to open (you press Submit there).
+    """Report the last failed task to the staff portal. {"preview": true} returns exactly what would be sent
+    (scrubbed), so the person sees it first; {"send": true} sends it with this PC's activation token.
     Returns (http status, reply)."""
     import bugreport
     rp = JOB.info.get("report")
@@ -3642,26 +3656,24 @@ def report_problem(d):
         return 409, {"ok": False, "message": "This problem is being sent right now."}
     lines = JOB.job_lines()
     note = " ".join(x for x in (str(d.get("note") or "")[:2000], diagnosis_note(job_diagnosis(JOB.info.get("meta"), lines))) if x)
-    r = bugreport.build(JOB.info.get("action") or "task", APP_VERSION, lines, note=note, meta=JOB.info.get("meta"))
-    repo = cfg().get("update_repo") or UPDATE_REPO
-    tok = github_token()
+    r = bugreport.build(JOB.info.get("action") or "task", APP_VERSION, lines, note=note, meta=JOB.info.get("meta"),
+                        app_log=app_log_tail())
+    r["kind"] = "manual" if r["kind"] != "crash" else "crash"
+    tok = get_secret(activation.TOKEN_NAME)
     if d.get("preview"):
         return 200, {"ok": True, "title": r["title"], "body": r["body"], "can_send": bool(tok)}
-    if tok and d.get("send"):
-        try:
-            rp["sending"] = True
-            out = bugreport.send(repo, r, tok, STATE)
-            rp["url"] = out.get("url")
-            return 200, {"ok": True, "url": out.get("url"), "message": "Already reported today." if out.get("skipped")
-                         else "Reported as a new issue." if out.get("new") else "Added to the issue already open for it."}
-        except Exception as e:                       # noqa: BLE001 falls back to the browser page
-            applog_ui(f"problem report not sent: {e}")
-        finally:
-            rp["sending"] = False
-    url = bugreport.issue_url(repo, r)
-    rp["url"] = url
-    return 200, {"ok": True, "url": url, "open": True,
-                 "message": "GitHub's new-issue page opens, filled in: press Submit there (you need to be signed in)."}
+    if not tok:
+        return 409, {"ok": False, "message": "Activate this PC first: reports go to the staff portal with its activation."}
+    try:
+        rp["sending"] = True
+        out = bugreport.send(activation.portal(cfg()), r, tok, STATE)
+        rp["sent"] = True
+        return 200, {"ok": True, "message": "Already sent today." if out.get("skipped") else "Sent to the staff portal. Thank you."}
+    except Exception as e:                           # noqa: BLE001 no network, activation turned off
+        applog_ui(f"problem report not sent: {e}")
+        return 502, {"ok": False, "message": f"Could not send it to the staff portal ({e})."}
+    finally:
+        rp["sending"] = False
 
 
 def vtuple(v):
@@ -4289,14 +4301,6 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {"ok": JOB.cancel()})
         if p == "/api/finish_now":
             return self._send(200, {"ok": JOB.finish_now()})
-        if p == "/api/token":
-            tok = str(d.get("github_token", "")).strip()
-            if tok and not TOKEN_RE.fullmatch(tok):
-                return self._send(400, {"ok": False, "message": "That doesn't look like a GitHub token (github_pat_... or ghp_...)."})
-            c = cfg()
-            set_github_token(c, tok)
-            save_cfg(c)
-            return self._send(200, {"ok": True, "saved": bool(tok)})
         if p == "/api/vtkey":
             key = str(d.get("key", "")).strip()
             if key and not VT_KEY_RE.fullmatch(key):
@@ -4334,8 +4338,8 @@ class H(BaseHTTPRequestHandler):
                 c["protection_scan"] = bool(d["protection_scan"])
             if "auto_repair" in d:
                 c["auto_repair"] = bool(d["auto_repair"])
-            if "auto_report" in d:
-                c["auto_report"] = bool(d["auto_report"])
+            if "portal_reports" in d:
+                c["portal_reports"] = bool(d["portal_reports"])
             if "chd_copy" in d:
                 c["chd_copy"] = bool(d["chd_copy"])
             if str(d.get("update_check_hours", "")).isdigit():

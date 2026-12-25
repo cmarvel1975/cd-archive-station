@@ -718,7 +718,7 @@ body:not(.lx) .lx-only{display:none!important}
             </div>
             <button class="btn" id="b-finishnow" style="width:100%;margin-top:8px;display:none" title="Stop retrying damaged sectors and save what is proven now" aria-label="Stop retrying damaged sectors and save what is proven now">Finish now and save</button>
             <button class="btn danger" id="b-cancel" style="width:100%;margin-top:8px;display:none">Stop current task</button>
-            <button class="btn" id="b-report" style="width:100%;margin-top:8px;display:none" title="Send this problem to the developers as a GitHub issue. User and PC names, home folders, addresses and keys are removed first; the issue is public." aria-label="Report this problem to the developers">Report this problem</button>
+            <button class="btn" id="b-report" style="width:100%;margin-top:8px;display:none" title="Send this problem, with the end of the logs, to the GeneticRX staff portal (only admins read it). User and PC names, home folders, addresses and keys are removed first." aria-label="Report this problem to the staff portal">Report this problem</button>
           </div>
           <details class="card glass how" id="howbox">
             <summary>How it works</summary>
@@ -1072,6 +1072,7 @@ body:not(.lx) .lx-only{display:none!important}
       </div>
       <div class="card glass"><h2>The app</h2>
         <div class="fone" style="margin-bottom:14px"><label class="f" for="c-updh" title="The app looks for a new version when it opens and then every this many hours while it stays open. It never installs without your click. 0 = only when you press Check for updates">Check for updates every (hours, 0 = off)</label><input class="in" id="c-updh" type="number" min="0" max="168"></div>
+        <label class="check" style="margin-bottom:0" title="When a task fails or the app crashes, the end of its log and of the app log go to the GeneticRX staff portal with this PC's activation, at most once a day per problem, so the problem can be diagnosed. Only the portal's admins can read them. User and PC names, home folders, addresses and keys are removed first."><input type="checkbox" id="c-preports"> Send problem reports to the staff portal</label>
       </div>
       </div>
       <div class="setsave"><button class="btn primary" id="c-save">Save settings</button><span class="muted" style="font-size:13px">Saves the four cards above. The key below saves with its own button.</span></div>
@@ -1986,7 +1987,7 @@ function render(s) {
   $('#b-cancel').style.display = run && !job.stopping ? 'flex' : 'none';
   const rp = !run && job.report && job.report.worth && !job.report.sending && job.exit && job.ended && Date.now() / 1000 - job.ended < 3600 ? job.report : null, rb = $('#b-report');
   rb.style.display = rp ? 'flex' : 'none';
-  if (rp) { rb.textContent = rp.url ? 'Reported: open the issue' : 'Report this problem'; rb.dataset.url = rp.url || ''; }
+  if (rp) { rb.textContent = rp.sent ? 'Report sent to the staff portal' : 'Report this problem'; rb.disabled = !!rp.sent; }
   $('#b-finishnow').style.display = run && job.action === 'image' && job.engine === 'deep' && !job.stopping && !job.finishing ? 'flex' : 'none';
   // status
   const p = s.progress, txt = p ? p.text : '';
@@ -2247,16 +2248,16 @@ $('#b-eject').onclick = () => run('eject');
 $('#b-finish').onclick = () => { const f = form(); if (!f.package) return toast('Enter the folder name of the game to close.'); run('finish', {}); };
 $('#b-report').onclick = async () => {
   const b = $('#b-report');
-  if (b.dataset.url) { window.open(b.dataset.url, '_blank', 'noopener'); return; }
   try {
-    b.disabled = true;
-    const pv = await api('/api/report', {preview: true});      // show exactly what will be public first
+    b.disabled = true; b.textContent = 'Preparing the report…';
+    const pv = await api('/api/report', {preview: true});      // show exactly what will be sent first
+    if (!pv.can_send) { toast('Activate this PC first: reports go to the staff portal with its activation.'); return; }
     const text = pv.body.length > 1500 ? pv.body.slice(0, 1500) + '\n…' : pv.body;
-    if (!confirm(`This report will be public on GitHub. Names, folders, links and keys were removed.\n\n${pv.title}\n\n${text}\n\n${pv.can_send ? 'Send it now?' : 'Open it on GitHub to submit?'}`)) return;
-    const r = await api('/api/report', {send: pv.can_send});
-    if (r.open) window.open(r.url, '_blank', 'noopener');
-    b.dataset.url = r.url || ''; toast(r.message || 'Reported');
-  } catch (e) { toast(e.message); } finally { b.disabled = false; }
+    if (!confirm(`This report goes to the GeneticRX staff portal, where only admins can read it. Names, folders, links and keys were removed.\n\n${pv.title}\n\n${text}\n\nSend it now?`)) return;
+    b.textContent = 'Sending…';
+    const r = await api('/api/report', {send: true});
+    toast(r.message || 'Sent'); b.textContent = 'Report sent to the staff portal'; return;
+  } catch (e) { toast(e.message); } finally { if (b.textContent !== 'Report sent to the staff portal') { b.disabled = false; b.textContent = 'Report this problem'; } }
 };
 $('#b-finishnow').onclick = async () => { if (!confirm('Stop retrying the damaged spots and save the image now? Everything proven so far is kept; the damaged sectors stay marked so Repair can fill them later.')) return; try { await api('/api/finish_now', {}); toast('Finishing: saving what is proven'); } catch (e) { toast(e.message); } };
 $('#b-cancel').onclick = async () => { if (!confirm('Stop the current task? Nothing is marked as saved.')) return; await api('/api/cancel', {}); toast('Stopping…'); try { S = await api('/api/state'); render(S); } catch (e) { } };
@@ -3141,7 +3142,7 @@ $('#scrim').onclick = () => { closePop(); closeDrawer(); closeFpop(); }; addEven
 /* settings */
 function fillSettings() {
   if (!S) return; const c = S.config;
-  $('#c-lib').value = c.library_root; $('#c-mode').value = c.read_mode; $('#c-plan').value = c.read_plan; $('#c-min').value = c.reread_minutes; $('#c-eject').checked = !!c.eject_after; $('#c-prot').checked = c.protection_scan !== false; $('#c-autorep').checked = c.auto_repair !== false; $('#c-chd').checked = !!c.chd_copy; $('#c-rec').value = c.recovery_percent ?? 5; $('#c-updh').value = c.update_check_hours ?? 6;
+  $('#c-lib').value = c.library_root; $('#c-mode').value = c.read_mode; $('#c-plan').value = c.read_plan; $('#c-min').value = c.reread_minutes; $('#c-eject').checked = !!c.eject_after; $('#c-prot').checked = c.protection_scan !== false; $('#c-autorep').checked = c.auto_repair !== false; $('#c-chd').checked = !!c.chd_copy; $('#c-rec').value = c.recovery_percent ?? 5; $('#c-updh').value = c.update_check_hours ?? 6; $('#c-preports').checked = c.portal_reports !== false;
   const ds = new Set([...(S.drive.drives || []), c.drive]);
   const virt = new Set(S.drive.virtual || []);
   $('#c-drive').innerHTML = [...ds].map(d => `<option value="${esc(d)}" ${d === c.drive ? 'selected' : ''}>${esc(d)}${virt.has(d) ? ' (virtual drive, for mounted images)' : ''}</option>`).join('');
@@ -3246,7 +3247,7 @@ function renderUpdate(u) {
   if (u.stage === 'installing' && !updClosing) { updClosing = true; toast(u.message); setTimeout(() => window.close(), 3500); }
   if (u.stage === 'error') $('#u-install').style.display = '';
 }
-$('#c-save').onclick = async () => { try { await api('/api/config', {library_root:$('#c-lib').value, drive:$('#c-drive').value, read_mode:$('#c-mode').value, read_plan:$('#c-plan').value, reread_minutes:$('#c-min').value, eject_after:$('#c-eject').checked, protection_scan:$('#c-prot').checked, auto_repair:$('#c-autorep').checked, chd_copy:$('#c-chd').checked, recovery_percent:$('#c-rec').value, update_check_hours:$('#c-updh').value}); toast('Settings saved'); } catch (e) { toast(e.message); } };
+$('#c-save').onclick = async () => { try { await api('/api/config', {library_root:$('#c-lib').value, drive:$('#c-drive').value, read_mode:$('#c-mode').value, read_plan:$('#c-plan').value, reread_minutes:$('#c-min').value, eject_after:$('#c-eject').checked, protection_scan:$('#c-prot').checked, auto_repair:$('#c-autorep').checked, chd_copy:$('#c-chd').checked, recovery_percent:$('#c-rec').value, update_check_hours:$('#c-updh').value, portal_reports:$('#c-preports').checked}); toast('Settings saved'); } catch (e) { toast(e.message); } };
 
 fit(); poll();
 if (location.hash) { const b = document.querySelector(`.nav[data-view="${location.hash.slice(1)}"]`); if (b) setTimeout(() => b.click(), 300); }

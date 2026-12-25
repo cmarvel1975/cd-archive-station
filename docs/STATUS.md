@@ -34,6 +34,10 @@ _Last updated: 2026-12-24 23:2x UTC, version 0.26.1 (0.26.0 + 0.26.1 not release
 - Helper programs (0.26.1): from the staff portal's pinned copy first (portal/mirror.json), outside site only as fallback.
 - **Friends:** invite-code guest page over a Cloudflare quick tunnel, approvals, segmented resumable downloads,
   and a direct station-to-station path.
+- Friends (0.26.1): whole library offered with honest status, file-browser view (category roots + folders),
+  invite codes that never expire and can be edited, re-issued or revoked.
+- Problem reports (0.26.1): to the staff portal with the activation token (Admin > Problem reports,
+  `server.py reports`); no GitHub integration left in the app.
 
 ## Quality
 
