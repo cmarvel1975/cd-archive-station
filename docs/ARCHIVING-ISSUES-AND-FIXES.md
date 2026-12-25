@@ -158,6 +158,23 @@ roadmap. 🗺️
 | Audio CD protection (Cactus Data Shield, key2audio) | 2001-2005 | Fake TOC, bad data session | Try a different drive; read as audio only | 🛠️ ⚠️ |
 | Ring-PROTECH, ProRing | 2000s | Physical ring | Poorly supported by every tool | ⚠️ |
 
+### CSS-encrypted DVD-Video (optional access-copy plugin)
+
+A CSS-protected disc is no longer rejected during scan. CD Archive Station copies the DVD structure into
+movies/<Title>/Disc_01/original/ first, without decryption. If CSS is detected, the MP4 access-copy step
+requires the optional libdvdcss runtime and the Movie Library CSS toggle. When enabled, decrypted VOB inputs
+are written separately under access_source/; the files under original/ are never modified.
+
+If the runtime is missing, the operation fails with a platform-specific setup hint but retains the completed
+original and its pending record. Windows users supply libdvdcss-2.dll (beside the app, in tools/, on PATH,
+or by explicit path); Debian/Ubuntu users install libdvd-pkg; macOS users can use brew install libdvdcss.
+The runtime is never bundled or downloaded by the app. Sector mapping must be available from the mounted
+DVD filesystem; unsupported/unmapped extents fail the access-copy step rather than guessing sector offsets.
+
+The movie manifest, SHA-256 list and log record whether CSS was detected/used, the library, input hashes,
+retry totals, failed sector ranges and read substitutions. Any unreadable or substituted preservation sector
+keeps the archive in an error state; CSS decryption does not upgrade a damaged original to a clean master.
+
 ---
 
 ## 5. Proving a copy is exact
