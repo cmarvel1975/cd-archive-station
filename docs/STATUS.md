@@ -5,7 +5,7 @@ type can do and how it was proven) is in [ROADMAP.md](../ROADMAP.md); what chang
 [CHANGELOG.md](../CHANGELOG.md); how each piece of work was decided and checked is in
 [EXECUTION_LOG.md](EXECUTION_LOG.md).
 
-_Last updated: 2026-12-24 23:2x UTC, version 0.26.1 (0.26.0 + 0.26.1 not released yet: waiting on the build server queue). Staff portal live at software.geneticrx.online (HTTPS, Downloads page, pinned helper copies)._
+_Last updated: 2026-12-25 03:5x UTC, version 0.27.0 (vault). Staff portal live at software.geneticrx.online; DigiDesktop on 0.26.2 and activated._
 
 ## Where it runs
 
@@ -39,6 +39,9 @@ _Last updated: 2026-12-24 23:2x UTC, version 0.26.1 (0.26.0 + 0.26.1 not release
 - Problem reports (0.26.1): to the staff portal with the activation token (Admin > Problem reports,
   `server.py reports`); no GitHub integration left in the app.
 
+- **Vault (0.27.0):** a proven second copy of the library on an external disk, NAS share or synced cloud folder,
+  with SHA-256 after writing, older versions kept, nothing deleted, a 30-day re-check and a restore test.
+
 ## Quality
 
 - About 1,150 automated tests in 125 files; GitHub Actions runs them on every pull request and before every
@@ -51,5 +54,6 @@ _Last updated: 2026-12-24 23:2x UTC, version 0.26.1 (0.26.0 + 0.26.1 not release
 
 - Audio CD as its own media type, Blu-ray, DVD-Audio, sessions after the first on CD-Extra.
 - Video preview of resolution, frame rate and codec before encoding.
+- Vault straight to cloud storage (rclone) and an online vault server for authorized downloads (owner, 12-25: later).
 - Sector-level merge of reads from two drives; .sub sub-channel files.
 - Hardware checks happen on one drive model (LG GT50N); a drive capability matrix is still to be written.
