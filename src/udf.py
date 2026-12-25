@@ -208,7 +208,16 @@ class UDFVolume:
             if part_ref != self.partition_number:
                 raise UDFError("FID refers to an unsupported partition")
             if not chars & 0x08 and name_len:
-                name = _decode_dstring(data[pos + 38 + impl_len: end] + b"\x00")
+                raw_name = data[pos + 38 + impl_len:end]
+                if not raw_name:
+                    raise UDFError("empty FID name")
+                try:
+                    name = raw_name[1:].decode("ascii", "strict") if raw_name[0] == 8 else \
+                        raw_name[1:].decode("utf-16-be", "strict") if raw_name[0] == 16 else ""
+                except UnicodeDecodeError as exc:
+                    raise UDFError("invalid FID name encoding") from exc
+                if not name or "\x00" in name:
+                    raise UDFError("unsupported or invalid FID name")
                 out.append((name, icb_loc, bool(chars & 0x02)))
             pos = (end + 3) & ~3
         return out
