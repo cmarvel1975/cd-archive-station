@@ -167,6 +167,23 @@ class UDFDirectoryHardeningTests(unittest.TestCase):
         with self.assertRaisesRegex(udf.UDFError, "cyclic or multiply referenced"):
             volume._walk(1, "")
 
+    def test_regular_file_icb_can_be_referenced_by_multiple_names(self):
+        volume = udf.UDFVolume(lambda lba, count: bytes(udf.BLOCK_SIZE * count))
+        volume._directory = lambda icb: [("first.bin", 2, False), ("alias.bin", 2, False)]
+        volume._file_entry = lambda icb: (5, 3, (udf.Extent(50, 3),))
+        volume._walk(1, "")
+        files = volume.files
+        self.assertEqual(set(files), {"first.bin", "alias.bin"})
+        self.assertEqual(files["first.bin"].extents, files["alias.bin"].extents)
+
+    def test_directory_icb_cannot_be_referenced_by_multiple_names(self):
+        volume = udf.UDFVolume(lambda lba, count: bytes(udf.BLOCK_SIZE * count))
+        volume._directory = lambda icb: (
+            [("first", 2, True), ("alias", 2, True)] if icb == 1 else [])
+        volume._file_entry = lambda icb: (4, 0, ())
+        with self.assertRaisesRegex(udf.UDFError, "cyclic or multiply referenced"):
+            volume._walk(1, "")
+
     def test_directory_depth_limit_is_enforced(self):
         volume = udf.UDFVolume(lambda lba, count: b"\x00" * (udf.BLOCK_SIZE * count))
         volume._directory = lambda icb: []
