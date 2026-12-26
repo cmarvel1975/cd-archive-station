@@ -943,13 +943,25 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
                     except Exception as exc:
                         _recovery_event(recovery_log, "file_not_copied", source=record["path"],
                                         copy_method="libdvdcss_udf", decrypted=True, error=str(exc))
-                        not_copied.append({"path": record["path"], "error": "libdvdcss UDF read failed: " + str(exc)})
                         L("  " + record["path"] + " could not be read through libdvdcss UDF extents: " + str(exc))
                         if f in needed:
                             raise RuntimeError(os.path.basename(f) +
                                                " could not be read completely through the optional libdvdcss UDF reader. "
                                                "No incomplete VOB was saved.")
-                        continue
+                        # An unselected VOB may still be readable through the mounted
+                        # filesystem. Try that independent path, but never label it as
+                        # decrypted or as a libdvdcss access copy.
+                        why = _source_problem(f, src_root)
+                        if why:
+                            _recovery_event(recovery_log, "file_not_copied", source=record["path"],
+                                            copy_method="filesystem", error=why,
+                                            libdvdcss_error=str(exc))
+                            not_copied.append({"path": record["path"],
+                                               "error": "libdvdcss UDF read failed: " + str(exc) +
+                                                        "; filesystem fallback unavailable: " + why})
+                            continue
+                        _recovery_event(recovery_log, "filesystem_fallback", source=record["path"],
+                                        after="libdvdcss_udf", decrypted=False)
             bad += copy_file(f, target, prog, L, recovery_log=recovery_log, record=record)
             copied[f] = target
             records.append(record)
