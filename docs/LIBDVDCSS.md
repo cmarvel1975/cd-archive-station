@@ -1,56 +1,84 @@
-# Optional libdvdcss runtime adapter
+# Optional libdvdcss access for DVD-Video
 
-CD Archive Station can use a separately installed VideoLAN `libdvdcss` through
-Python's standard-library `ctypes` binding. The native library is optional and
-is not bundled, downloaded, or silently installed by the application.
+CD Archive Station can use a separately installed, user-supplied VideoLAN
+`libdvdcss` runtime to read CSS-scrambled DVD-Video VOB data from a physical
+optical drive. This is optional: the application does not bundle, download, or
+install the native library.
 
-## Runtime discovery
+## Configure the runtime
 
-Set `CDARCHIVE_LIBDVDCSS` to the full path of the native library, or install it
-under a platform library name:
+Set `CDARCHIVE_LIBDVDCSS` to the full path of the library before starting
+CD Archive Station.
 
-- Windows: `libdvdcss-2.dll` (also checks `dvdcss2.dll`)
-- Linux: `libdvdcss.so.2` or `libdvdcss.so`
-- macOS: `libdvdcss.2.dylib` or `libdvdcss.dylib`
+Windows PowerShell example:
 
-The adapter binds the public C API symbols `dvdcss_open`, `dvdcss_close`,
-`dvdcss_seek`, `dvdcss_read`, and `dvdcss_error`. It optionally binds
-`dvdcss_is_scrambled`. It uses 2048-byte logical blocks and exposes explicit
-decrypted versus plain read flags.
-
-Example:
-
-```python
-from dvdcss import LibDvdCss
-
-dvd = LibDvdCss()
-dvd.open("D:")
-with dvd:
-    blocks = dvd.read_blocks(16, 1, decrypt=False)
+```powershell
+$env:CDARCHIVE_LIBDVDCSS = 'C:\Path\To\libdvdcss-2.dll'
 ```
 
-## Preservation and integration boundary
+Linux example:
 
-The adapter is a low-level logical-block reader. It does not infer a VOB file's
-physical DVD extent from a mounted filesystem path. The existing Movies pipeline
-copies mounted VIDEO_TS files and records their exact byte offsets, checksums,
-and unreadable ranges. Those file offsets are not DVD logical block addresses.
+```sh
+export CDARCHIVE_LIBDVDCSS=/usr/lib/x86_64-linux-gnu/libdvdcss.so.2
+```
 
-For that reason, this initial adapter is intentionally not substituted into
-`copy_file` and does not remove the Movies pipeline's CSS refusal. Doing so
-without a verified UDF extent map could decrypt the wrong sectors, corrupt the
-preservation copy, or falsely claim the original files were retained. A complete
-pipeline integration must first map every source file to its DVD logical block
-extents (including fragmented extents), read each extent through this adapter,
-and record the native library identity, device, LBA ranges, decryption flag,
-and any read failures in the recovery manifest. It must preserve a separate
-byte-for-byte mounted-filesystem copy whenever the operating system provides
-one, and label decrypted output as a decrypted access/preservation representation,
-not an untouched raw-disc image.
+The adapter also checks standard platform library names when the variable is
+not set. Use a trusted build appropriate for the operating system and process
+architecture. The application does not fetch binaries or change system-wide
+library settings. If the library cannot be loaded or the drive cannot be
+mapped, ordinary filesystem reads continue.
+
+## Read path and preservation limits
+
+For a physical DVD-Video drive, the optional reader:
+
+1. Opens the selected optical device through libdvdcss.
+2. Reads UDF volume descriptors and directory metadata without decryption.
+3. Validates UDF descriptor checksums, CRCs, partition bounds, file entries,
+   directory references, and recorded extents before using any physical LBA.
+4. Reads mapped `.VOB` extents through libdvdcss with its key/decrypt flags.
+5. Streams each VOB to a temporary file in bounded chunks and atomically
+   replaces the destination only after the exact declared file length is read.
+
+Only VOB data uses the decrypted read path. The UDF metadata path uses raw
+(non-decrypting) reads. Unsupported UDF layouts and failed reads are not guessed
+or padded with fabricated bytes.
+
+A file read through this path is a **decrypted access copy**, not a byte-for-byte
+raw-sector image and not proof of equivalence to the physical disc. The recovery
+manifest records `copy_method: libdvdcss_udf`, `decrypted: true`, the device,
+and the validated LBA extents. The manifest's source-equivalence flag remains
+false. Keep the physical disc as the authoritative original when exact raw
+preservation is required.
+
+If the optional runtime is unavailable, CD Archive Station does not stop solely
+because MPEG scrambling is detected. It attempts the ordinary filesystem read;
+unreadable sectors are reported through the existing recovery manifest and
+cannot be represented as successfully recovered data. A selected title whose
+VOB cannot be read completely is not encoded from an incomplete VOB.
+
+## Supported layout
+
+The current mapper intentionally supports the DVD-Video UDF layouts implemented
+by `src/udf.py`: Type-1 partition maps, recorded short allocation descriptors,
+and validated File Entry / File Identifier descriptors. Unsupported partition
+maps, allocation descriptor forms, or malformed structures fail closed and
+fall back to ordinary filesystem access. It does not infer LBAs from file sizes
+or filenames.
+
+## Troubleshooting
+
+- **Library not found:** verify the environment variable path and bitness.
+- **Device open fails:** close other applications using the optical drive and
+  verify the drive letter or device path.
+- **UDF map unsupported:** the disc layout may use a feature not implemented by
+  the bounded UDF reader; filesystem fallback remains available.
+- **VOB read fails:** the temporary output is removed; no short or zero-filled
+  UDF stream is marked complete. Check the disc and drive, then retry.
 
 ## Licensing
 
 VideoLAN documents libdvdcss as GPL-licensed software. CD Archive Station does
-not redistribute it. Users are responsible for obtaining and using a compatible
-native build and complying with its licence and applicable law. See the
+not redistribute it. Users are responsible for obtaining a compatible native
+build and complying with its licence and applicable law. See the
 [official libdvdcss developer documentation](https://videolan.videolan.me/libdvdcss/).
