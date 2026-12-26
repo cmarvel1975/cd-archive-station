@@ -58,5 +58,123 @@ class UDFPrimitiveTests(unittest.TestCase):
             volume._extent(struct.pack("<II", 4096, 99))
 
 
+class UDFDirectoryHardeningTests(unittest.TestCase):
+    @staticmethod
+    def fid_record(padding=b"\x00\x00"):
+        record = bytearray(38 + len(padding))
+        struct.pack_into("<HH", record, 0, 257, 2)
+        record[18] = 0x08
+        struct.pack_into("<I", record, 20, udf.BLOCK_SIZE)
+        struct.pack_into("<I", record, 24, 7)
+        struct.pack_into("<H", record, 28, 0)
+        struct.pack_into("<H", record, 36, 0)
+        record[38:] = padding
+        struct.pack_into("<H", record, 10, len(record) - 16)
+        struct.pack_into("<H", record, 8, udf._crc16(record[16:]))
+        record[4] = sum(record[i] for i in range(16) if i != 4) & 0xff
+        return bytes(record)
+
+    @staticmethod
+    def volume_with_directory(data):
+        volume = udf.UDFVolume(lambda lba, count: b"\x00" * (udf.BLOCK_SIZE * count))
+        volume.partition_start = 10
+        volume.partition_length = 100
+        volume.partition_number = 0
+        volume._file_entry = lambda relative: (4, len(data), ())
+        volume._read_file = lambda entry: data
+        return volume
+
+    def test_directory_rejects_nonzero_truncated_fid_header(self):
+        volume = self.volume_with_directory(b"\x01" * 20)
+        with self.assertRaisesRegex(udf.UDFError, "truncated File Identifier Descriptor header"):
+            volume._directory(0)
+
+    def test_directory_rejects_nonzero_fid_alignment_padding(self):
+        volume = self.volume_with_directory(self.fid_record(b"\x01\x00"))
+        with self.assertRaisesRegex(udf.UDFError, "non-zero alignment padding"):
+            volume._directory(0)
+
+    def test_directory_accepts_zero_fid_alignment_padding(self):
+        volume = self.volume_with_directory(self.fid_record())
+        self.assertEqual(volume._directory(0), [])
+
+    def test_partition_extent_cannot_cross_partition_end(self):
+        volume = udf.UDFVolume(lambda lba, count: b"\x00" * (udf.BLOCK_SIZE * count))
+        volume.partition_start, volume.partition_length = 10, 100
+        with self.assertRaisesRegex(udf.UDFError, "outside the UDF partition"):
+            volume._partition_lba(99, 2)
+
+
+class UDFDescriptorSequenceTests(unittest.TestCase):
+    @staticmethod
+    def build_volume(sequence, device_blocks=600, partition_start=400, partition_length=100, root_length=udf.BLOCK_SIZE, root_type=0):
+        blocks = {}
+        ap = bytearray(8)
+        struct.pack_into("<II", ap, 0, len(sequence) * udf.BLOCK_SIZE, 300)
+        blocks[256] = descriptor(2, 256, bytes(ap))
+        for i, tag in enumerate(sequence):
+            payload = bytearray(500)
+            if tag == 5:
+                struct.pack_into("<H", payload, 6, 0)
+                struct.pack_into("<I", payload, 172, partition_start)
+                struct.pack_into("<I", payload, 176, partition_length)
+            elif tag == 6:
+                struct.pack_into("<I", payload, 196, udf.BLOCK_SIZE)
+                struct.pack_into("<I", payload, 232, udf.BLOCK_SIZE)
+                struct.pack_into("<I", payload, 236, 0)
+                struct.pack_into("<I", payload, 248, 6)
+                struct.pack_into("<I", payload, 252, 1)
+                payload[424:430] = bytes((1, 6, 1, 0, 0, 0))
+            blocks[300 + i] = descriptor(tag, 300 + i, bytes(payload))
+        fp = bytearray(400)
+        struct.pack_into("<IIH", fp, 384, root_length | (root_type << 30), 1, 0)
+        blocks[partition_start] = descriptor(256, 0, bytes(fp))
+        ep = bytearray(16)
+        ep[11] = 4
+        blocks[partition_start + 1] = descriptor(261, 1, bytes(ep))
+        def reader(lba, count):
+            return b"".join(blocks.get(n, b"\x00" * udf.BLOCK_SIZE) for n in range(lba, lba + count))
+        return udf.UDFVolume(reader, device_blocks=device_blocks)
+
+    def test_valid_descriptor_sequence_maps_empty_volume(self):
+        self.assertEqual(self.build_volume([1, 5, 6, 8]).scan(), {})
+
+    def test_sequence_requires_terminating_descriptor(self):
+        with self.assertRaisesRegex(udf.UDFError, "no terminating descriptor"):
+            self.build_volume([1, 5, 6]).scan()
+
+    def test_sequence_rejects_duplicate_logical_volume_descriptor(self):
+        with self.assertRaisesRegex(udf.UDFError, "duplicate logical volume"):
+            self.build_volume([1, 5, 6, 6, 8]).scan()
+
+    def test_sequence_rejects_duplicate_primary_volume_descriptor(self):
+        with self.assertRaisesRegex(udf.UDFError, "duplicate primary volume"):
+            self.build_volume([1, 1, 5, 6, 8]).scan()
+
+    def test_sequence_rejects_duplicate_partition_descriptor(self):
+        with self.assertRaisesRegex(udf.UDFError, "duplicate partition descriptor"):
+            self.build_volume([1, 5, 5, 6, 8]).scan()
+
+    def test_sequence_requires_primary_volume_descriptor(self):
+        with self.assertRaisesRegex(udf.UDFError, "primary volume"):
+            self.build_volume([5, 6, 8]).scan()
+
+    def test_descriptor_sequence_must_fit_device(self):
+        with self.assertRaisesRegex(udf.UDFError, "sequence is outside the device"):
+            self.build_volume([1, 5, 6, 8], device_blocks=302).scan()
+
+    def test_root_icb_extent_must_fit_partition(self):
+        with self.assertRaisesRegex(udf.UDFError, "outside the UDF partition"):
+            self.build_volume([1, 5, 6, 8], partition_length=2, root_length=3 * udf.BLOCK_SIZE).scan()
+
+    def test_root_icb_rejects_non_recorded_extent_type(self):
+        with self.assertRaisesRegex(udf.UDFError, "root directory ICB extent is unsupported"):
+            self.build_volume([1, 5, 6, 8], root_type=1).scan()
+
+    def test_partition_extent_must_fit_device(self):
+        with self.assertRaisesRegex(udf.UDFError, "partition is outside the device"):
+            self.build_volume([1, 5, 6, 8], partition_start=550).scan()
+
+
 if __name__ == "__main__":
     unittest.main()

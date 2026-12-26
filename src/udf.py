@@ -200,9 +200,11 @@ class UDFVolume:
             raise UDFError("directory ICB is not a directory")
         data = self._read_file(entry)
         pos, out = 0, []
-        while pos + 38 <= len(data):
+        while pos < len(data):
             if not any(data[pos:]):
                 break
+            if len(data) - pos < 38:
+                raise UDFError("truncated File Identifier Descriptor header")
             if _u16(data, pos) != 257:
                 raise UDFError("invalid File Identifier Descriptor in directory")
             _tag(data[pos:])
@@ -215,8 +217,11 @@ class UDFVolume:
             part_ref = _u16(data, pos + 28)
             impl_len = _u16(data, pos + 36)
             end = pos + 38 + impl_len + name_len
-            if end > len(data):
+            padded_end = (end + 3) & ~3
+            if end > len(data) or padded_end > len(data):
                 raise UDFError("directory FID exceeds directory data")
+            if any(data[end:padded_end]):
+                raise UDFError("directory FID has non-zero alignment padding")
             if part_ref != self.partition_number:
                 raise UDFError("FID refers to an unsupported partition")
             if not (chars & (0x08 | 0x04)) and name_len:
@@ -231,7 +236,7 @@ class UDFVolume:
                 if not name or "\x00" in name:
                     raise UDFError("unsupported or invalid FID name")
                 out.append((name, icb_loc, bool(chars & 0x02)))
-            pos = (end + 3) & ~3
+            pos = padded_end
         return out
 
     def scan(self):
@@ -243,25 +248,44 @@ class UDFVolume:
         if main_len < BLOCK_SIZE or main_len % BLOCK_SIZE or main_len // BLOCK_SIZE > MAX_DESCRIPTORS:
             raise UDFError("invalid main volume descriptor sequence length")
         desc_count = main_len // BLOCK_SIZE
-        pvd = lvd = part = None
+        if self.device_blocks is not None and main_lba + desc_count > self.device_blocks:
+            raise UDFError("main volume descriptor sequence is outside the device")
+        pvd = lvd = None
+        parts = {}
+        terminated = False
         for i in range(desc_count):
             lba = main_lba + i
             b = self._blocks(lba)
             ident = _tag(b, lba)
+            if ident == 8:
+                terminated = True
+                break
             if ident == 1:
+                if pvd is not None:
+                    raise UDFError("duplicate primary volume descriptor")
                 pvd = b
             elif ident == 5:
-                part = b
+                number = _u16(b, 22)
+                if number in parts:
+                    raise UDFError("duplicate partition descriptor")
+                parts[number] = b
             elif ident == 6:
+                if lvd is not None:
+                    raise UDFError("duplicate logical volume descriptor")
                 lvd = b
-            elif ident == 8:
-                break
-        if part is None or lvd is None:
-            raise UDFError("required partition or logical volume descriptor is missing")
-        self.partition_number = _u16(part, 22)
+        if not terminated:
+            raise UDFError("volume descriptor sequence has no terminating descriptor")
+        if pvd is None or lvd is None:
+            raise UDFError("required primary volume or logical volume descriptor is missing")
+        self.partition_number = _u16(lvd, 444)
+        part = parts.get(self.partition_number)
+        if part is None:
+            raise UDFError("required partition descriptor is missing")
         self.partition_start, self.partition_length = _u32(part, 188), _u32(part, 192)
         if not self.partition_length:
             raise UDFError("empty UDF partition")
+        if self.device_blocks is not None and self.partition_start + self.partition_length > self.device_blocks:
+            raise UDFError("UDF partition is outside the device")
         if _u32(lvd, 212) != BLOCK_SIZE:
             raise UDFError("unsupported UDF logical block size")
         map_length, map_count = _u32(lvd, 264), _u32(lvd, 268)
@@ -274,10 +298,15 @@ class UDFVolume:
         fsd = self._blocks(fsd_lba, (fsd_len + BLOCK_SIZE - 1) // BLOCK_SIZE)
         if _tag(fsd[:BLOCK_SIZE], fsd_rel) != 256:
             raise UDFError("File Set Descriptor is missing or invalid")
+        root_extent = _u32(fsd, 400)
+        root_len = root_extent & 0x3fffffff
         self.root_icb = _u32(fsd, 404)
         root_part = _u16(fsd, 408)
+        if root_extent >> 30 != 0 or root_len < BLOCK_SIZE:
+            raise UDFError("root directory ICB extent is unsupported, truncated or empty")
         if root_part != self.partition_number:
             raise UDFError("root directory refers to an unsupported partition")
+        self._partition_lba(self.root_icb, (root_len + BLOCK_SIZE - 1) // BLOCK_SIZE)
         self.files = {}
         self._visited_directories = set()
         self._walk(self.root_icb, "", 0)

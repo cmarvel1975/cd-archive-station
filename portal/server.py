@@ -1422,11 +1422,14 @@ def main(argv=None):
         return
     S = Store(a.data)
     if a.cmd == "reports":
-        print(json.dumps([{"id": x["id"], "title": x["title"], "kind": x["kind"], "action": x["action"],
+        try:
+            print(json.dumps([{"id": x["id"], "title": x["title"], "kind": x["kind"], "action": x["action"],
                            "pc": x["machine_name"], "person": x["person"], "version": x["version"], "count": x["count"],
                            "first": x["at"], "last": x["last_at"], "fixed": bool(x["resolved"]),
                            "fingerprint": x["fingerprint"], "body": x["body"]}
                           for x in S.reports(a.open, a.since, a.limit)], indent=1))
+        finally:
+            S.db.close()
         return
     if a.cmd == "reset-2fa":
         S.reset_2fa(a.email)
