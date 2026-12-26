@@ -43,6 +43,8 @@ class DvdUdfSource:
         return value if value.startswith("/dev/") else None
 
     def open(self):
+        if self.drive is not None or self.volume is not None:
+            raise DvdUdfError("DVD UDF source is already open")
         try:
             # Loading is lazy: a missing optional DLL must never prevent ordinary DVD reads.
             self.drive = self.drive_factory(self.library_path)
@@ -55,9 +57,11 @@ class DvdUdfSource:
             self.volume.scan()
             return self
         except Exception as exc:
+            drive, self.drive = self.drive, None
+            self.volume = None
             try:
-                if self.drive is not None:
-                    self.drive.close()
+                if drive is not None:
+                    drive.close()
             except Exception:
                 pass
             raise DvdUdfError(f"Could not map DVD UDF extents on {self.device}: {exc}") from exc
@@ -78,9 +82,10 @@ class DvdUdfSource:
         return UDFFileStream(self.drive, entry, decrypt=True, chunk_blocks=chunk_blocks)
 
     def close(self):
-        if self.drive is not None:
-            self.drive.close()
-            self.drive = None
+        drive, self.drive = self.drive, None
+        self.volume = None
+        if drive is not None:
+            drive.close()
 
     def __enter__(self):
         return self if self.volume is not None else self.open()
