@@ -906,7 +906,12 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
         for f in copy_order(files):              # the movie first, the DVD menus last
             rel = os.path.relpath(f, src_root)
             target = os.path.join(orig, rel)
-            why = _source_problem(f, src_root)
+            relative_path = _rel(f, src_root)
+            mapped_vob = (udf_source.find(relative_path)
+                          if udf_source is not None and f.lower().endswith(".vob") else None)
+            # A mapped VOB may be unreadable through the mounted filesystem precisely
+            # because Windows refuses encrypted sectors; let the UDF reader handle it.
+            why = "" if mapped_vob is not None else _source_problem(f, src_root)
             if why:
                 _recovery_event(recovery_log, "file_not_copied", source=os.path.basename(f), error=why)
                 L(f"  {rel} can't be opened on the disc ({why}): it is not in the copy")
@@ -915,10 +920,9 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
                                        "be made. Clean the disc and try again.")
                 not_copied.append({"path": _rel(f, src_root), "error": why})
                 continue
-            record = {"path": _rel(f, src_root), "modified": _modified(f)}
-            if udf_source is not None and f.lower().endswith(".vob"):
-                mapped = udf_source.find(record["path"])
-                if mapped is not None:
+            record = {"path": relative_path, "modified": _modified(f)}
+            if mapped_vob is not None:
+                    mapped = mapped_vob
                     extents = [{"lba": x.lba, "length": x.length} for x in mapped.extents]
                     try:
                         stream = udf_source.open_vob(record["path"])
