@@ -236,3 +236,10 @@ says so.
 - The "stalled" full suite is not a hang: a few simulated-drive tests take 40 to 95 s of plain CPU each on Windows.
 - Checks and exact counts: CLAUDE_HANDOFF_2026-12-25.md. Settings, Movies and Library pages looked at in Chromium at 1440, 1000 and 390 px.
 - Not done: libdvdcss plugin (declined, listed as an outstanding requirement); a physical scratched DVD.
+
+
+## T-2026-12-26-portal-mirror-staging-cleanup
+- Finding: `Store.mirror_put()` used a predictable SHA-based `.part` path. Concurrent writers for identical content shared that path, and a write or atomic-replace failure could leave a partial staging file.
+- Change: stage mirror objects in unique temporary files in the mirror directory, atomically replace the content-addressed object only after the write completes, and remove staging files on exceptional exits.
+- Regression: `tests/test_portal_mirror_cleanup.py` injects an atomic-replace failure and verifies the temporary file is removed and no mirror database row is committed.
+- Verification: GitHub Actions pending; no local execution available in this session. PR is draft and unmerged.
