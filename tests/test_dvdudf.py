@@ -21,7 +21,7 @@ class FakeDrive:
 
     def read_blocks(self, lba, count, decrypt=True, seek_flags=0):
         self.calls.append((lba, count, decrypt, seek_flags))
-        return b"\\0" * (count * 2048)
+        return bytes(count * 2048)
 
     def close(self):
         self.closed = True
