@@ -1,7 +1,7 @@
-import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from dvdudf import DvdUdfSource, DvdUdfError
@@ -30,15 +30,15 @@ class FakeDrive:
 class FakeVolume:
     def __init__(self, reader):
         self.reader = reader
-        self.files = {}
-        self.scanned = False
+        self.files = {
+            "VIDEO_TS/VTS_01_1.VOB": UDFFile(
+                "VIDEO_TS/VTS_01_1.VOB", 4096, (Extent(1000, 4096),), 5
+            )
+        }
 
     def scan(self):
-        self.scanned = True
+        # A descriptor read must be raw, not keyed/decrypted.
         self.reader(256, 1)
-        self.files["VIDEO_TS/VTS_01_1.VOB"] = UDFFile(
-            "VIDEO_TS/VTS_01_1.VOB", 4096, (Extent(1000, 4096),), 5
-        )
 
     def find_file(self, path):
         wanted = path.replace("\\\\", "/").strip("/").casefold()
@@ -46,26 +46,23 @@ class FakeVolume:
 
 
 class DvdUdfSourceTests(unittest.TestCase):
+    def make_source(self, drive):
+        return DvdUdfSource("F:", drive_factory=lambda path: drive)
+
     def test_metadata_scan_uses_plain_no_key_reads(self):
         drive = FakeDrive()
-        source = DvdUdfSource("F:", drive_factory=lambda path: drive)
-        source.open()
+        with patch("dvdudf.UDFVolume", FakeVolume):
+            source = self.make_source(drive).open()
         self.assertTrue(drive.opened)
-        self.assertTrue(drive.calls)
-        self.assertTrue(all(not decrypt and flags == 0 for _, _, decrypt, flags in drive.calls))
+        self.assertEqual(drive.calls, [(256, 1, False, 0)])
         source.close()
         self.assertTrue(drive.closed)
 
     def test_vob_stream_uses_decryption_key_flags(self):
         drive = FakeDrive()
-        source = DvdUdfSource("F:", drive_factory=lambda path: drive)
-        source.open()
-        # Replace the real scanner with a deterministic mapped volume.
-        from dvdudf import UDFVolume
-        source.volume = FakeVolume(lambda lba, count: drive.read_blocks(
-            lba, count, decrypt=False, seek_flags=0
-        ))
-        stream = source.open_vob("video_ts\\vts_01_1.vob")
+        with patch("dvdudf.UDFVolume", FakeVolume):
+            source = self.make_source(drive).open()
+        stream = source.open_vob("video_ts\\\\vts_01_1.vob")
         self.assertIsNotNone(stream)
         stream.read_at(0, 2048)
         self.assertEqual(drive.calls[-1], (1000, 1, True, 2))
@@ -73,10 +70,8 @@ class DvdUdfSourceTests(unittest.TestCase):
 
     def test_non_vob_is_not_exposed_as_decrypted_stream(self):
         drive = FakeDrive()
-        source = DvdUdfSource("F:", drive_factory=lambda path: drive)
-        source.open()
-        from dvdudf import UDFVolume
-        source.volume = FakeVolume(lambda lba, count: drive.read_blocks(lba, count, decrypt=False))
+        with patch("dvdudf.UDFVolume", FakeVolume):
+            source = self.make_source(drive).open()
         source.volume.files["VIDEO_TS/VIDEO_TS.IFO"] = UDFFile(
             "VIDEO_TS/VIDEO_TS.IFO", 2048, (Extent(900, 2048),), 5
         )
@@ -86,10 +81,8 @@ class DvdUdfSourceTests(unittest.TestCase):
 
     def test_missing_mapping_returns_none(self):
         drive = FakeDrive()
-        source = DvdUdfSource("F:", drive_factory=lambda path: drive)
-        source.open()
-        from dvdudf import UDFVolume
-        source.volume = FakeVolume(lambda lba, count: drive.read_blocks(lba, count, decrypt=False))
+        with patch("dvdudf.UDFVolume", FakeVolume):
+            source = self.make_source(drive).open()
         self.assertIsNone(source.open_vob("VIDEO_TS/MISSING.VOB"))
         source.close()
 
@@ -99,17 +92,19 @@ class DvdUdfSourceTests(unittest.TestCase):
                 pass
             def scan(self):
                 raise OSError("bad media")
-        import dvdudf
-        original = dvdudf.UDFVolume
-        try:
-            dvdudf.UDFVolume = BrokenVolume
-            drive = FakeDrive()
-            source = DvdUdfSource("F:", drive_factory=lambda path: drive)
+        drive = FakeDrive()
+        with patch("dvdudf.UDFVolume", BrokenVolume):
+            source = self.make_source(drive)
             with self.assertRaisesRegex(DvdUdfError, "bad media"):
                 source.open()
-            self.assertTrue(drive.closed)
-        finally:
-            dvdudf.UDFVolume = original
+        self.assertTrue(drive.closed)
+
+    def test_library_load_failure_is_wrapped_and_does_not_leak(self):
+        def broken_factory(path):
+            raise OSError("optional library absent")
+        source = DvdUdfSource("F:", drive_factory=broken_factory)
+        with self.assertRaisesRegex(DvdUdfError, "optional library absent"):
+            source.open()
 
 
 if __name__ == "__main__":
