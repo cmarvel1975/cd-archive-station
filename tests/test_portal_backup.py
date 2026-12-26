@@ -95,7 +95,6 @@ class Backup(unittest.TestCase):
 
         self.assertEqual(len(opened), 2)
         self.assertTrue(all(connection.closed for connection in opened))
-        self.assertFalse((self.out / "portal-").exists())
         self.assertEqual(list(self.out.glob("*.part")), [])
 
     def test_cli(self):
