@@ -200,6 +200,9 @@ class UDFVolume:
         ident = _tag(block, relative)
         if ident != 261:
             raise UDFError(f"ICB does not point to a File Entry or Extended File Entry ({ident})")
+        strategy_type = _u16(block, 20)
+        if strategy_type not in (4, 4096):
+            raise UDFError(f"unsupported UDF ICB strategy type {strategy_type}")
         file_type = block[27]
         flags = _u16(block, 34) & 7
         info_len = _u64(block, 56)
@@ -269,6 +272,8 @@ class UDFVolume:
                 raise UDFError("truncated File Identifier Descriptor header")
             if _u16(data, pos) != 257:
                 raise UDFError("invalid File Identifier Descriptor in directory")
+            if _u16(data, pos + 16) != 1:
+                raise UDFError("unsupported UDF File Identifier Descriptor version")
             chars, name_len = data[pos + 18], data[pos + 19]
             icb_raw_len = _u32(data, pos + 20)
             icb_len = icb_raw_len & 0x3fffffff
@@ -290,6 +295,8 @@ class UDFVolume:
                 raise UDFError("FID refers to an unsupported partition")
             is_parent = bool(chars & 0x08)
             is_deleted = bool(chars & 0x04)
+            if pos == 0 and not is_parent:
+                raise UDFError("directory parent FID must be first")
             if is_parent:
                 if is_deleted or name_len != 0 or chars & 0x02:
                     raise UDFError("invalid parent directory FID")
@@ -309,6 +316,8 @@ class UDFVolume:
                     raise UDFError("unsupported or invalid FID name")
                 out.append((name, icb_loc, bool(chars & 0x02)))
             pos = padded_end
+        if self._directory_parent_icb is None:
+            raise UDFError("directory is missing its required parent FID")
         return out
 
     def scan(self):
@@ -408,6 +417,8 @@ class UDFVolume:
                 raise UDFError("unsafe or invalid UDF path component")
             path = f"{prefix}/{name}" if prefix else name
             entry = self._file_entry(child_icb)
+            if entry[0] not in (4, 5):
+                raise UDFError(f"unsupported UDF file type {entry[0]} for {path}")
             if any(existing.casefold() == path.casefold() for existing in self.files):
                 raise UDFError(f"duplicate or case-colliding UDF path: {path}")
             if is_dir and entry[0] != 4:

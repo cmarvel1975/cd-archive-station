@@ -64,6 +64,7 @@ class UDFDirectoryHardeningTests(unittest.TestCase):
                    part_ref=0, name=b"", icb_len=udf.BLOCK_SIZE):
         record = bytearray(38 + len(name) + len(padding))
         struct.pack_into("<HH", record, 0, 257, 2)
+        struct.pack_into("<H", record, 16, 1)
         record[18] = characteristics
         record[19] = len(name)
         struct.pack_into("<I", record, 20, icb_len)
@@ -105,6 +106,26 @@ class UDFDirectoryHardeningTests(unittest.TestCase):
         volume = self.volume_with_directory(self.fid_record(icb_loc=11))
         self.assertEqual(volume._directory(0), [])
         self.assertEqual(volume._directory_parent_icb, 11)
+
+    def test_directory_requires_parent_fid(self):
+        volume = self.volume_with_directory(b"")
+        with self.assertRaisesRegex(udf.UDFError, "missing its required parent FID"):
+            volume._directory(0)
+
+    def test_directory_parent_fid_must_be_first(self):
+        child = self.fid_record(characteristics=0x02, name=bytes((8, 120)), padding=b"")
+        volume = self.volume_with_directory(child + self.fid_record())
+        with self.assertRaisesRegex(udf.UDFError, "parent FID must be first"):
+            volume._directory(0)
+
+    def test_directory_rejects_unsupported_fid_file_version(self):
+        record = bytearray(self.fid_record())
+        struct.pack_into("<H", record, 16, 2)
+        struct.pack_into("<H", record, 8, udf._crc16(record[16:16 + len(record) - 18]))
+        record[4] = sum(record[i] for i in range(16) if i != 4) & 0xff
+        volume = self.volume_with_directory(bytes(record))
+        with self.assertRaisesRegex(udf.UDFError, "File Identifier Descriptor version"):
+            volume._directory(0)
 
     def test_directory_fid_icb_extent_must_fit_partition(self):
         volume = self.volume_with_directory(self.fid_record(icb_loc=109))
@@ -182,6 +203,13 @@ class UDFDirectoryHardeningTests(unittest.TestCase):
         self.assertEqual(set(files), {"first.bin", "alias.bin"})
         self.assertEqual(files["first.bin"].extents, files["alias.bin"].extents)
 
+    def test_unsupported_icb_file_type_is_rejected(self):
+        volume = udf.UDFVolume(lambda lba, count: bytes(udf.BLOCK_SIZE * count))
+        volume._directory = lambda icb: [("device", 2, False)]
+        volume._file_entry = lambda icb: (6, 0, ())
+        with self.assertRaisesRegex(udf.UDFError, "unsupported UDF file type 6"):
+            volume._walk(1, "")
+
     def test_directory_icb_cannot_be_referenced_by_multiple_names(self):
         volume = udf.UDFVolume(lambda lba, count: bytes(udf.BLOCK_SIZE * count))
         volume._directory = lambda icb: (
@@ -217,6 +245,7 @@ class UDFAllocationDescriptorTests(unittest.TestCase):
             ea_length = len(ea_data)
         block = bytearray(udf.BLOCK_SIZE)
         struct.pack_into("<HH", block, 0, 261, 2)
+        struct.pack_into("<H", block, 20, 4)
         block[27] = 5
         struct.pack_into("<H", block, 34, flags)
         struct.pack_into("<Q", block, 56, info_length)
@@ -326,6 +355,27 @@ class UDFAllocationDescriptorTests(unittest.TestCase):
             volume._file_entry(1)
 
 
+    def test_unsupported_icb_strategy_type_is_rejected(self):
+        volume = self.volume_with_entry()
+        block = bytearray(volume._blocks(101))
+        struct.pack_into("<H", block, 20, 7)
+        struct.pack_into("<H", block, 8, udf._crc16(block[16:16 + struct.unpack_from("<H", block, 10)[0]]))
+        block[4] = sum(block[i] for i in range(16) if i != 4) & 0xff
+        volume._blocks = lambda lba, count=1: bytes(block)
+        with self.assertRaisesRegex(udf.UDFError, "unsupported UDF ICB strategy type"):
+            volume._file_entry(1)
+
+
+    def test_supported_worm_icb_strategy_type_is_accepted(self):
+        volume = self.volume_with_entry()
+        block = bytearray(volume._blocks(101))
+        struct.pack_into("<H", block, 20, 4096)
+        struct.pack_into("<H", block, 8, udf._crc16(block[16:16 + struct.unpack_from("<H", block, 10)[0]]))
+        block[4] = sum(block[i] for i in range(16) if i != 4) & 0xff
+        volume._blocks = lambda lba, count=1: bytes(block)
+        self.assertEqual(volume._file_entry(1)[0], 5)
+
+
 class UDFDescriptorSequenceTests(unittest.TestCase):
     @staticmethod
     def build_volume(sequence, device_blocks=600, partition_start=400, partition_length=100, root_length=udf.BLOCK_SIZE, root_type=0):
@@ -350,9 +400,15 @@ class UDFDescriptorSequenceTests(unittest.TestCase):
         fp = bytearray(400)
         struct.pack_into("<IIH", fp, 384, root_length | (root_type << 30), 1, 0)
         blocks[partition_start] = descriptor(256, 0, bytes(fp))
-        ep = bytearray(16)
+        ep = bytearray(udf.BLOCK_SIZE - 16)
+        struct.pack_into("<H", ep, 4, 4)
         ep[11] = 4
+        struct.pack_into("<Q", ep, 40, udf.BLOCK_SIZE)
+        struct.pack_into("<I", ep, 156, 8)
+        struct.pack_into("<II", ep, 160, udf.BLOCK_SIZE, 2)
         blocks[partition_start + 1] = descriptor(261, 1, bytes(ep))
+        blocks[partition_start + 2] = UDFDirectoryHardeningTests.fid_record(
+            icb_loc=1).ljust(udf.BLOCK_SIZE, b"\x00")
         def reader(lba, count):
             return b"".join(blocks.get(n, b"\x00" * udf.BLOCK_SIZE) for n in range(lba, lba + count))
         return udf.UDFVolume(reader, device_blocks=device_blocks)
@@ -422,6 +478,11 @@ class UDFFileReadPathTests(unittest.TestCase):
         volume = udf.UDFVolume(lambda lba, count: b"short", device_blocks=100)
         with self.assertRaisesRegex(udf.UDFError, "short raw-device read"):
             volume._read_file((5, 100, (udf.Extent(10, 100),)))
+
+    def test_overlong_raw_device_read_is_rejected(self):
+        volume = udf.UDFVolume(lambda lba, count: bytes(udf.BLOCK_SIZE * count + 1), device_blocks=100)
+        with self.assertRaisesRegex(udf.UDFError, "short raw-device read"):
+            volume._blocks(10)
 
     def test_read_rejects_extent_past_device_end(self):
         volume = udf.UDFVolume(lambda lba, count: bytes(udf.BLOCK_SIZE * count), device_blocks=10)
