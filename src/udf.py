@@ -109,7 +109,7 @@ class UDFVolume:
 
     def find_file(self, path):
         """Find a mapped path case-insensitively; reject ambiguous case-fold collisions."""
-        wanted = str(path).replace("\\\\", "/").strip("/")
+        wanted = str(path).replace("\\", "/").strip("/")
         matches = [entry for name, entry in self.files.items() if name.casefold() == wanted.casefold()]
         if len(matches) > 1:
             raise UDFError(f"ambiguous case-insensitive UDF path: {path}")
