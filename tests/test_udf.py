@@ -61,12 +61,12 @@ class UDFPrimitiveTests(unittest.TestCase):
 class UDFDirectoryHardeningTests(unittest.TestCase):
     @staticmethod
     def fid_record(padding=b"\x00\x00", characteristics=0x08, icb_loc=7,
-                   part_ref=0, name=b""):
+                   part_ref=0, name=b"", icb_len=udf.BLOCK_SIZE):
         record = bytearray(38 + len(name) + len(padding))
         struct.pack_into("<HH", record, 0, 257, 2)
         record[18] = characteristics
         record[19] = len(name)
-        struct.pack_into("<I", record, 20, udf.BLOCK_SIZE)
+        struct.pack_into("<I", record, 20, icb_len)
         struct.pack_into("<I", record, 24, icb_loc)
         struct.pack_into("<H", record, 28, part_ref)
         struct.pack_into("<H", record, 36, 0)
@@ -109,6 +109,12 @@ class UDFDirectoryHardeningTests(unittest.TestCase):
     def test_directory_fid_icb_extent_must_fit_partition(self):
         volume = self.volume_with_directory(self.fid_record(icb_loc=109))
         with self.assertRaisesRegex(udf.UDFError, "outside the UDF partition"):
+            volume._directory(0)
+
+    def test_directory_rejects_multi_block_fid_icb_extent(self):
+        volume = self.volume_with_directory(
+            self.fid_record(icb_len=2 * udf.BLOCK_SIZE))
+        with self.assertRaisesRegex(udf.UDFError, "FID ICB extent"):
             volume._directory(0)
 
     def test_directory_rejects_parent_fid_with_a_name(self):
@@ -385,6 +391,10 @@ class UDFDescriptorSequenceTests(unittest.TestCase):
     def test_root_icb_rejects_non_recorded_extent_type(self):
         with self.assertRaisesRegex(udf.UDFError, "root directory ICB extent is unsupported"):
             self.build_volume([1, 5, 6, 8], root_type=1).scan()
+
+    def test_root_icb_rejects_multi_block_extent_unsupported_by_reader(self):
+        with self.assertRaisesRegex(udf.UDFError, "root directory ICB extent"):
+            self.build_volume([1, 5, 6, 8], root_length=2 * udf.BLOCK_SIZE).scan()
 
     def test_partition_extent_must_fit_device(self):
         with self.assertRaisesRegex(udf.UDFError, "partition is outside the device"):

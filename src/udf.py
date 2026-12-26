@@ -272,7 +272,7 @@ class UDFVolume:
             chars, name_len = data[pos + 18], data[pos + 19]
             icb_raw_len = _u32(data, pos + 20)
             icb_len = icb_raw_len & 0x3fffffff
-            if icb_raw_len >> 30 != 0 or icb_len < BLOCK_SIZE:
+            if icb_raw_len >> 30 != 0 or icb_len != BLOCK_SIZE:
                 raise UDFError("unsupported or invalid FID ICB extent")
             icb_loc = _u32(data, pos + 24)
             self._partition_lba(icb_loc, (icb_len + BLOCK_SIZE - 1) // BLOCK_SIZE)
@@ -379,6 +379,8 @@ class UDFVolume:
         if root_part != self.partition_number:
             raise UDFError("root directory refers to an unsupported partition")
         self._partition_lba(self.root_icb, (root_len + BLOCK_SIZE - 1) // BLOCK_SIZE)
+        if root_len != BLOCK_SIZE:
+            raise UDFError("root directory ICB extent is unsupported or invalid for this reader")
         self.files = {}
         self._visited_directories = set()
         self._walk(self.root_icb, "", 0)
