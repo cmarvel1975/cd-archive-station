@@ -129,7 +129,8 @@ class LibDvdCss:
             raise DvdCssError("DVD device is not open")
         if not hasattr(self._library, "dvdcss_is_scrambled"):
             return None
-        return bool(self._library.dvdcss_is_scrambled(self._handle))
+        with self._io_lock:
+            return bool(self._library.dvdcss_is_scrambled(self._handle))
 
     def seek(self, lba, flags=SEEK_NOFLAGS):
         if not self.is_open:
@@ -162,7 +163,7 @@ class LibDvdCss:
             raise self._error("read")
         if result != count:
             raise DvdCssError(f"libdvdcss returned a short read: {result} of {count} blocks")
-            return buffer.raw
+        return buffer.raw
 
     def close(self):
         with self._io_lock:
@@ -170,8 +171,8 @@ class LibDvdCss:
                 handle, self._handle = self._handle, ctypes.c_void_p()
                 self._device = None
                 result = self._library.dvdcss_close(handle)
-            if result < 0:
-                raise DvdCssError("libdvdcss close failed")
+                if result < 0:
+                    raise DvdCssError("libdvdcss close failed")
 
     def __enter__(self):
         if not self.is_open:
