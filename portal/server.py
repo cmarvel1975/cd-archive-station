@@ -30,6 +30,7 @@ import secrets
 import sqlite3
 import struct
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
