@@ -99,6 +99,31 @@ class DvdUdfSourceTests(unittest.TestCase):
                 source.open()
         self.assertTrue(drive.closed)
 
+    def test_failed_scan_resets_source_and_close_is_safe(self):
+        class BrokenVolume:
+            def __init__(self, reader):
+                pass
+            def scan(self):
+                raise OSError("bad media")
+        drive = FakeDrive()
+        source = self.make_source(drive)
+        with patch("dvdudf.UDFVolume", BrokenVolume):
+            with self.assertRaises(DvdUdfError):
+                source.open()
+        self.assertIsNone(source.drive)
+        self.assertIsNone(source.volume)
+        source.close()
+        self.assertTrue(drive.closed)
+
+    def test_opening_an_already_open_source_is_rejected(self):
+        drive = FakeDrive()
+        with patch("dvdudf.UDFVolume", FakeVolume):
+            source = self.make_source(drive).open()
+            with self.assertRaisesRegex(DvdUdfError, "already open"):
+                source.open()
+        source.close()
+        self.assertTrue(drive.closed)
+
     def test_library_load_failure_is_wrapped_and_does_not_leak(self):
         def broken_factory(path):
             raise OSError("optional library absent")
