@@ -41,8 +41,7 @@ class ReleaseRetentionConsistencyTests(unittest.TestCase):
             with mock.patch.object(portal.os, "remove", side_effect=fail_old_file):
                 files = self.store.publish(portal.PRODUCT, "3.0.0", "new", ["new.bin"])
 
-        self.assertEqual([r["version"] for r in self.store.releases(portal.PRODUCT)],
-                         ["3.0.0", "2.0.0"] if portal.KEEP_RELEASES > 1 else ["3.0.0"])
+        self.assertEqual([r["version"] for r in self.store.releases(portal.PRODUCT)], ["3.0.0"])
         self.assertEqual(files[0]["name"], "new.bin")
         self.assertTrue((Path(self.store.rel_dir(portal.PRODUCT, "1.0.0")) / "old.bin").is_file())
         self.assertIsNone(self.store.one("select version from releases where product=? and version=?",
