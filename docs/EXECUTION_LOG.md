@@ -236,3 +236,10 @@ says so.
 - The "stalled" full suite is not a hang: a few simulated-drive tests take 40 to 95 s of plain CPU each on Windows.
 - Checks and exact counts: CLAUDE_HANDOFF_2026-12-25.md. Settings, Movies and Library pages looked at in Chromium at 1440, 1000 and 390 px.
 - Not done: libdvdcss plugin (declined, listed as an outstanding requirement); a physical scratched DVD.
+
+
+## T-2026-12-26-portal-release-upload-cleanup
+- Finding: portal release uploads used a predictable shared `.part` filename and removed it only for a short read or digest mismatch. An interrupted stream/write could leave an incomplete file; concurrent uploads to the same filename could collide.
+- Change: use a unique same-directory temporary file, verify the declared byte count and SHA-256, atomically replace the final file only after verification, and remove staging files on every exceptional exit.
+- Regression: `tests/test_portal_upload_cleanup.py` simulates a stream failure after partial data and verifies no staging file remains and the previous verified release remains unchanged.
+- Verification: GitHub Actions pending; no local Windows execution available in this session. PR #119 is draft and unmerged.
