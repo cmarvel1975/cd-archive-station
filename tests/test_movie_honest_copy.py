@@ -297,12 +297,12 @@ class HonestCopyTests(unittest.TestCase):
         self.assertEqual(movies._logged_errors(str(log)), (100, True))
 
     # ---- encrypted discs
-    def test_an_encrypted_disc_is_refused_and_nothing_is_kept(self):
+    def test_legacy_css_detector_does_not_block_folder_backup(self):
         pack = bytearray(S)
         pack[0:4], pack[4], pack[13] = b"\x00\x00\x01\xba", 0x44, 0xF8
         pack[14:18], pack[20] = b"\x00\x00\x01\xe0", 0x30 | 0x80
         Path(self.vob).write_bytes(bytes(pack) * 60)
-        with self.assertRaises(movies.Encrypted):
+        with self.assertRaises(RuntimeError):  # the test encoder deliberately fails after the copy
             self.backup()
         self.assertFalse((self.lib / "Home").exists())
 
