@@ -333,5 +333,45 @@ class UDFDescriptorSequenceTests(unittest.TestCase):
             self.build_volume([1, 5, 6, 8], partition_start=550).scan()
 
 
+
+
+class UDFFileReadPathTests(unittest.TestCase):
+    def test_reads_discontiguous_extents_in_order_and_clips_padding(self):
+        blocks = {10: b"A" * udf.BLOCK_SIZE, 20: b"B" * udf.BLOCK_SIZE}
+        calls = []
+        def reader(lba, count):
+            calls.append((lba, count))
+            return b"".join(blocks[n] for n in range(lba, lba + count))
+        volume = udf.UDFVolume(reader, device_blocks=100)
+        entry = (5, 2500, (udf.Extent(10, 2048), udf.Extent(20, 452)))
+        data = volume._read_file(entry)
+        self.assertEqual(len(data), 2500)
+        self.assertEqual(data[:2048], b"A" * 2048)
+        self.assertEqual(data[2048:], b"B" * 452)
+        self.assertEqual(calls, [(10, 1), (20, 1)])
+
+    def test_short_raw_device_read_is_rejected(self):
+        volume = udf.UDFVolume(lambda lba, count: b"short", device_blocks=100)
+        with self.assertRaisesRegex(udf.UDFError, "short raw-device read"):
+            volume._read_file((5, 100, (udf.Extent(10, 100),)))
+
+    def test_read_rejects_extent_past_device_end(self):
+        volume = udf.UDFVolume(lambda lba, count: bytes(udf.BLOCK_SIZE * count), device_blocks=10)
+        with self.assertRaisesRegex(udf.UDFError, "outside the device"):
+            volume._read_file((5, 2048, (udf.Extent(10, 2048),)))
+
+    def test_read_rejects_extent_sequence_shorter_than_information_length(self):
+        volume = udf.UDFVolume(lambda lba, count: bytes(udf.BLOCK_SIZE * count), device_blocks=100)
+        with self.assertRaisesRegex(udf.UDFError, "ended before information length"):
+            volume._read_file((5, 2048, (udf.Extent(10, 1024),)))
+
+    def test_reader_exception_is_not_silently_converted_to_empty_data(self):
+        def reader(lba, count):
+            raise OSError("device disconnected")
+        volume = udf.UDFVolume(reader, device_blocks=100)
+        with self.assertRaisesRegex(OSError, "device disconnected"):
+            volume._read_file((5, 2048, (udf.Extent(10, 2048),)))
+
+
 if __name__ == "__main__":
     unittest.main()
