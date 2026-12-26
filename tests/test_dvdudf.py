@@ -41,7 +41,7 @@ class FakeVolume:
         self.reader(256, 1)
 
     def find_file(self, path):
-        wanted = path.replace("\\\\", "/").strip("/").casefold()
+        wanted = path.replace("\\", "/").strip("/").casefold()
         return next((v for k, v in self.files.items() if k.casefold() == wanted), None)
 
 
@@ -62,7 +62,7 @@ class DvdUdfSourceTests(unittest.TestCase):
         drive = FakeDrive()
         with patch("dvdudf.UDFVolume", FakeVolume):
             source = self.make_source(drive).open()
-        stream = source.open_vob("video_ts\\\\vts_01_1.vob")
+        stream = source.open_vob("video_ts\\vts_01_1.vob")
         self.assertIsNotNone(stream)
         stream.read_at(0, 2048)
         self.assertEqual(drive.calls[-1], (1000, 1, True, 2))
