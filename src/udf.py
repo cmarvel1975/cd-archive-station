@@ -105,6 +105,15 @@ class UDFVolume:
         self.partition_number = None
         self.root_icb = None
         self.files = {}
+        self._visited_directories = set()
+
+    def find_file(self, path):
+        """Find a mapped path case-insensitively; reject ambiguous case-fold collisions."""
+        wanted = str(path).replace("\\\\", "/").strip("/")
+        matches = [entry for name, entry in self.files.items() if name.casefold() == wanted.casefold()]
+        if len(matches) > 1:
+            raise UDFError(f"ambiguous case-insensitive UDF path: {path}")
+        return matches[0] if matches else None
 
     def _blocks(self, lba, count=1):
         if lba < 0 or count < 1 or (self.device_blocks is not None and lba + count > self.device_blocks):
@@ -210,7 +219,7 @@ class UDFVolume:
                 raise UDFError("directory FID exceeds directory data")
             if part_ref != self.partition_number:
                 raise UDFError("FID refers to an unsupported partition")
-            if not chars & 0x08 and name_len:
+            if not (chars & (0x08 | 0x04)) and name_len:
                 raw_name = data[pos + 38 + impl_len:end]
                 if not raw_name:
                     raise UDFError("empty FID name")
@@ -270,10 +279,16 @@ class UDFVolume:
         if root_part != self.partition_number:
             raise UDFError("root directory refers to an unsupported partition")
         self.files = {}
-        self._walk(self.root_icb, "")
+        self._visited_directories = set()
+        self._walk(self.root_icb, "", 0)
         return dict(self.files)
 
-    def _walk(self, icb, prefix):
+    def _walk(self, icb, prefix, depth=0):
+        if depth > 64:
+            raise UDFError("UDF directory nesting limit exceeded")
+        if icb in self._visited_directories:
+            raise UDFError("cyclic or multiply referenced UDF directory")
+        self._visited_directories.add(icb)
         if len(self.files) > 100000:
             raise UDFError("UDF directory entry limit exceeded")
         for name, child_icb, is_dir in self._directory(icb):
@@ -281,8 +296,12 @@ class UDFVolume:
                 raise UDFError("unsafe or invalid UDF path component")
             path = f"{prefix}/{name}" if prefix else name
             entry = self._file_entry(child_icb)
+            if any(existing.casefold() == path.casefold() for existing in self.files):
+                raise UDFError(f"duplicate or case-colliding UDF path: {path}")
+            if is_dir and entry[0] != 4:
+                raise UDFError("directory FID points to a non-directory ICB")
+            if not is_dir and entry[0] == 4:
+                raise UDFError("non-directory FID points to a directory ICB")
             self.files[path] = UDFFile(path, entry[1], entry[2], entry[0])
             if is_dir:
-                if entry[0] != 4:
-                    raise UDFError("directory FID points to a non-directory ICB")
-                self._walk(child_icb, path)
+                self._walk(child_icb, path, depth + 1)
