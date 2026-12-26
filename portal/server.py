@@ -528,13 +528,17 @@ class Store:
             # unreferenced; the live release catalog never points at files already deleted.
             self.run("delete from releases where product=? and version=?", product, r["version"])
             od = self.rel_dir(product, r["version"])
-            for n in os.listdir(od) if os.path.isdir(od) else []:
-                try:
-                    os.remove(os.path.join(od, n))
-                except OSError:
-                    # Retention is best-effort after publication. An orphaned old file is safer than
-                    # reporting a failed publish after the new version is already live.
-                    pass
+            try:
+                for n in os.listdir(od) if os.path.isdir(od) else []:
+                    try:
+                        os.remove(os.path.join(od, n))
+                    except OSError:
+                        # Retention is best-effort after publication. An orphaned old file is safer than
+                        # reporting a failed publish after the new release is already live.
+                        pass
+            except OSError:
+                # A directory scan failure must not undo or misreport the completed publication.
+                pass
         return files
 
     def releases(self, product):
