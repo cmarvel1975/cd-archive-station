@@ -45,7 +45,7 @@ class ManifestTests(unittest.TestCase):
             "lba_extents": [{"lba": 21308, "length": 1073739776}],
         }
         file_record = {**rec(), **provenance}
-        rr.write(self.d, rr.build([file_record], source="F:\\\\"))
+        rr.write(self.d, rr.build([file_record], source="F:\\"))
 
         saved = rr.load(self.d)["files"][0]
         for key, value in provenance.items():
