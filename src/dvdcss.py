@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -53,6 +54,7 @@ class LibDvdCss:
         self._library = None
         self._handle = ctypes.c_void_p()
         self._device = None
+        self._io_lock = threading.RLock()
         self._bind_functions()
 
     def _bind_functions(self):
@@ -113,7 +115,8 @@ class LibDvdCss:
         if self.is_open:
             raise DvdCssError("A DVD device is already open")
         target = os.fsencode(os.fspath(device))
-        handle = self._library.dvdcss_open(target)
+        with self._io_lock:
+            handle = self._library.dvdcss_open(target)
         if not handle:
             self._handle = ctypes.c_void_p()
             raise DvdCssError(f"libdvdcss could not open DVD device {os.fspath(device)!r}")
@@ -135,7 +138,8 @@ class LibDvdCss:
             raise ValueError("lba must be a non-negative integer")
         if lba > 0x7FFFFFFF:
             raise ValueError("lba exceeds the libdvdcss signed 32-bit block limit")
-        result = self._library.dvdcss_seek(self._handle, lba, flags)
+        with self._io_lock:
+            result = self._library.dvdcss_seek(self._handle, lba, flags)
         if result < 0:
             raise self._error("seek")
         return result
@@ -147,23 +151,25 @@ class LibDvdCss:
             raise ValueError("count must be a positive integer")
         if count > 0x7FFFFFFF // BLOCK_SIZE:
             raise ValueError("requested block count is too large")
-        position = self.seek(lba, seek_flags)
-        if position != lba:
-            raise DvdCssError(f"libdvdcss seek landed at block {position}, expected {lba}")
-        buffer = ctypes.create_string_buffer(count * BLOCK_SIZE)
-        flags = READ_DECRYPT if decrypt else READ_NOFLAGS
-        result = self._library.dvdcss_read(self._handle, buffer, count, flags)
+        with self._io_lock:
+            position = self.seek(lba, seek_flags)
+            if position != lba:
+                raise DvdCssError(f"libdvdcss seek landed at block {position}, expected {lba}")
+            buffer = ctypes.create_string_buffer(count * BLOCK_SIZE)
+            flags = READ_DECRYPT if decrypt else READ_NOFLAGS
+            result = self._library.dvdcss_read(self._handle, buffer, count, flags)
         if result < 0:
             raise self._error("read")
         if result != count:
             raise DvdCssError(f"libdvdcss returned a short read: {result} of {count} blocks")
-        return buffer.raw
+            return buffer.raw
 
     def close(self):
-        if self.is_open:
-            handle, self._handle = self._handle, ctypes.c_void_p()
-            self._device = None
-            result = self._library.dvdcss_close(handle)
+        with self._io_lock:
+            if self.is_open:
+                handle, self._handle = self._handle, ctypes.c_void_p()
+                self._device = None
+                result = self._library.dvdcss_close(handle)
             if result < 0:
                 raise DvdCssError("libdvdcss close failed")
 
