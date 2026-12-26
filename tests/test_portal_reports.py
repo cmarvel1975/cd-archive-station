@@ -8,6 +8,7 @@ import re
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_staff_portal as base  # noqa: E402
@@ -112,6 +113,17 @@ class Reports(base.PortalTests):
         self.assertEqual(out[0]["title"], REP["title"])
         self.assertIn("body", out[0])
         self.assertEqual(out[0]["pc"], "DIGIDESKTOP")
+        # Close the fixture's independent connection to prove main() released its own.
+        self.S.close()
+        (Path(self.tmp.name) / "portal.db").unlink()
+
+    def test_reports_command_closes_store_when_report_query_raises(self):
+        self.S.close()
+        with patch.object(portal.Store, "reports", side_effect=RuntimeError("query failed")):
+            with self.assertRaisesRegex(RuntimeError, "query failed"):
+                portal.main(["reports", "--data", self.tmp.name])
+        # On Windows this fails with a sharing violation if main() leaked its connection.
+        (Path(self.tmp.name) / "portal.db").unlink()
 
 
 for _n in [n for n in dir(base.PortalTests) if n.startswith("test_")]:
