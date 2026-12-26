@@ -21,8 +21,9 @@ What it writes, following the same rules as games (one original per disc, real t
 Unreadable sectors are stored as zeros and always counted as lost, never as saved. The checksums prove that the saved
 files did not change later; nothing here claims that they equal the disc.
 
-Encrypted commercial DVDs (CSS) are not copied: the check looks at the MPEG scrambling flags and stops with a
-plain message. Nothing here decrypts or works around copy protection.
+When a compatible libdvdcss runtime is explicitly supplied, physical DVD VOB files can be read from validated
+UDF extents as decrypted access copies. Those files are labelled in the recovery manifest and are not described as
+byte-identical raw disc data. Without the optional runtime, normal filesystem reads and recovery reporting apply.
 """
 import datetime
 import hashlib
@@ -38,6 +39,7 @@ import time
 import dvdifo
 import readrecord
 import tools
+from dvdudf import DvdUdfSource, DvdUdfError
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 SECTOR = 2048
@@ -839,10 +841,22 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
     started = False                              # True from the first change to what the disc folder holds
     L(f"CD Archive Station {app_version}: movie backup of {scan_result['source']} ({scan_result['kind']}) as {title} disc {disc}")
     original_complete = False
+    udf_source = None
     try:
         if scan_result["kind"] in ("dvd", "dvdvr"):
             status("Checking the disc…", 0)
-            check_not_encrypted([f for i in items for f in i["files"]])
+        # UDF descriptors are read without decryption; mapped VOB sectors use the
+        # optional libdvdcss key/decrypt path. Mounted folders remain filesystem reads.
+        if scan_result["kind"] == "dvd" and scan_result["whole_disc"]:
+            device = DvdUdfSource.device_from_source(scan_result["source"])
+            if device:
+                try:
+                    udf_source = DvdUdfSource(device).open()
+                    L("Optional libdvdcss UDF access enabled for " + device +
+                      "; mapped VOBs are decrypted access copies.")
+                except DvdUdfError as exc:
+                    L("Optional libdvdcss UDF access unavailable; using filesystem reads: " + str(exc))
+                    udf_source = None
         ff = tools.ffmpeg(log=lambda m: status(m, 0))
         # 1. the original: the whole disc as it is, or the picked files
         src_root = scan_result["source"] if os.path.isdir(scan_result["source"]) else os.path.dirname(scan_result["source"])
@@ -902,6 +916,36 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
                 not_copied.append({"path": _rel(f, src_root), "error": why})
                 continue
             record = {"path": _rel(f, src_root), "modified": _modified(f)}
+            if udf_source is not None and f.lower().endswith(".vob"):
+                mapped = udf_source.find(record["path"])
+                if mapped is not None:
+                    extents = [{"lba": x.lba, "length": x.length} for x in mapped.extents]
+                    try:
+                        stream = udf_source.open_vob(record["path"])
+                        _recovery_event(recovery_log, "file_started", source=record["path"],
+                                        expected_bytes=mapped.size, copy_method="libdvdcss_udf",
+                                        decrypted=True, device=udf_source.device, lba_extents=extents)
+                        written = stream.write_to(target, progress=prog)
+                        record.update(bytes=written, unreadable_sectors=0, unreadable_ranges=[],
+                                      recovered_sectors=0, copy_method="libdvdcss_udf", decrypted=True,
+                                      device=udf_source.device, lba_extents=extents)
+                        _recovery_event(recovery_log, "file_completed", source=record["path"], bytes=written,
+                                        unreadable_sectors=0, copy_method="libdvdcss_udf", decrypted=True)
+                        copied[f] = target
+                        records.append(record)
+                        L("  " + record["path"] + ": read " + str(written) +
+                          " bytes from validated UDF extents (decrypted access copy)")
+                        continue
+                    except Exception as exc:
+                        _recovery_event(recovery_log, "file_not_copied", source=record["path"],
+                                        copy_method="libdvdcss_udf", decrypted=True, error=str(exc))
+                        not_copied.append({"path": record["path"], "error": "libdvdcss UDF read failed: " + str(exc)})
+                        L("  " + record["path"] + " could not be read through libdvdcss UDF extents: " + str(exc))
+                        if f in needed:
+                            raise RuntimeError(os.path.basename(f) +
+                                               " could not be read completely through the optional libdvdcss UDF reader. "
+                                               "No incomplete VOB was saved.")
+                        continue
             bad += copy_file(f, target, prog, L, recovery_log=recovery_log, record=record)
             copied[f] = target
             records.append(record)
@@ -938,6 +982,11 @@ def backup(scan_result, item_ids, movies_root, title, disc=None, keep_original=T
                     _discard_copy(dest, base, fresh)
         raise
     finally:
+        if udf_source is not None:
+            try:
+                udf_source.close()
+            except Exception as exc:
+                L("Optional libdvdcss close warning: " + str(exc))
         logf.close()
 
 
