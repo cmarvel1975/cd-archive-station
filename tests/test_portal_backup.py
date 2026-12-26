@@ -89,7 +89,7 @@ class Backup(unittest.TestCase):
             return ConnectionProxy(real_connect(path, *args, **kwargs), fail_validation=len(opened) == 1)
 
         from unittest.mock import patch
-        with patch("portal.sqlite3.connect", side_effect=connect):
+        with patch("server.sqlite3.connect", side_effect=connect):
             with self.assertRaisesRegex(sqlite3.DatabaseError, "injected validation failure"):
                 portal.backup(str(self.data), str(self.out))
 
