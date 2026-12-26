@@ -37,6 +37,22 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(self.state(), "unverified")
         self.assertFalse(os.path.exists(os.path.join(self.d, rr.NAME + ".tmp")))
 
+    def test_libdvdcss_copy_provenance_survives_manifest_round_trip(self):
+        provenance = {
+            "copy_method": "libdvdcss_udf",
+            "decrypted": True,
+            "device": "F:",
+            "lba_extents": [{"lba": 21308, "length": 1073739776}],
+        }
+        file_record = {**rec(), **provenance}
+        rr.write(self.d, rr.build([file_record], source="F:\\\\"))
+
+        saved = rr.load(self.d)["files"][0]
+        for key, value in provenance.items():
+            with self.subTest(field=key):
+                self.assertEqual(saved[key], value)
+        self.assertIs(rr.load(self.d)["source_equivalence_verified"], False)
+
     def test_unreadable_sectors_make_it_incomplete(self):
         rr.write(self.d, rr.build([rec(ranges=[(2048, 4096)]), rec("VIDEO_TS/VIDEO_TS.IFO")]))
         d = rr.describe(self.d)
