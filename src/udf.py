@@ -15,6 +15,7 @@ MAX_DESCRIPTORS = 4096
 MAX_DIRECTORY_BYTES = 64 * 1024 * 1024
 MAX_DIRECTORY_ENTRIES = 100000
 MAX_DIRECTORY_DEPTH = 64
+_DIRECTORY_PARENT_UNSET = object()
 
 
 class UDFError(RuntimeError):
@@ -260,6 +261,7 @@ class UDFVolume:
             raise UDFError("directory exceeds the configured size limit")
         data = self._read_file(entry)
         pos, out = 0, []
+        self._directory_parent_icb = None
         while pos < len(data):
             if not any(data[pos:]):
                 break
@@ -273,6 +275,7 @@ class UDFVolume:
             if icb_raw_len >> 30 != 0 or icb_len < BLOCK_SIZE:
                 raise UDFError("unsupported or invalid FID ICB extent")
             icb_loc = _u32(data, pos + 24)
+            self._partition_lba(icb_loc, (icb_len + BLOCK_SIZE - 1) // BLOCK_SIZE)
             part_ref = _u16(data, pos + 28)
             impl_len = _u16(data, pos + 36)
             end = pos + 38 + impl_len + name_len
@@ -285,7 +288,15 @@ class UDFVolume:
                 raise UDFError("directory FID has non-zero alignment padding")
             if part_ref != self.partition_number:
                 raise UDFError("FID refers to an unsupported partition")
-            if not (chars & (0x08 | 0x04)) and name_len:
+            is_parent = bool(chars & 0x08)
+            is_deleted = bool(chars & 0x04)
+            if is_parent:
+                if is_deleted or name_len != 0 or chars & 0x02:
+                    raise UDFError("invalid parent directory FID")
+                if self._directory_parent_icb is not None:
+                    raise UDFError("directory contains multiple parent FIDs")
+                self._directory_parent_icb = icb_loc
+            elif not is_deleted and name_len:
                 raw_name = data[pos + 38 + impl_len:end]
                 if not raw_name:
                     raise UDFError("empty FID name")
@@ -373,13 +384,22 @@ class UDFVolume:
         self._walk(self.root_icb, "", 0)
         return dict(self.files)
 
-    def _walk(self, icb, prefix, depth=0):
+    def _walk(self, icb, prefix, depth=0, parent_icb=None):
         if depth > MAX_DIRECTORY_DEPTH:
             raise UDFError("UDF directory nesting limit exceeded")
         if icb in self._visited_directories:
             raise UDFError("cyclic or multiply referenced UDF directory")
         self._visited_directories.add(icb)
-        for name, child_icb, is_dir in self._directory(icb):
+        # A parent FID, when present, must identify the actual parent directory.
+        # For the root, the expected parent is the root itself.
+        self._directory_parent_icb = _DIRECTORY_PARENT_UNSET
+        entries = self._directory(icb)
+        parent_ref = self._directory_parent_icb
+        expected_parent = icb if parent_icb is None else parent_icb
+        if parent_ref is not _DIRECTORY_PARENT_UNSET and parent_ref is not None:
+            if parent_ref != expected_parent:
+                raise UDFError("directory parent FID does not reference its actual parent")
+        for name, child_icb, is_dir in entries:
             if len(self.files) >= MAX_DIRECTORY_ENTRIES:
                 raise UDFError("UDF directory entry limit exceeded")
             if name in ("", ".", "..") or "/" in name or "\\" in name:
@@ -394,4 +414,4 @@ class UDFVolume:
                 raise UDFError("non-directory FID points to a directory ICB")
             self.files[path] = UDFFile(path, entry[1], entry[2], entry[0])
             if is_dir:
-                self._walk(child_icb, path, depth + 1)
+                self._walk(child_icb, path, depth + 1, icb)

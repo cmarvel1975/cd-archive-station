@@ -60,15 +60,18 @@ class UDFPrimitiveTests(unittest.TestCase):
 
 class UDFDirectoryHardeningTests(unittest.TestCase):
     @staticmethod
-    def fid_record(padding=b"\x00\x00"):
-        record = bytearray(38 + len(padding))
+    def fid_record(padding=b"\x00\x00", characteristics=0x08, icb_loc=7,
+                   part_ref=0, name=b""):
+        record = bytearray(38 + len(name) + len(padding))
         struct.pack_into("<HH", record, 0, 257, 2)
-        record[18] = 0x08
+        record[18] = characteristics
+        record[19] = len(name)
         struct.pack_into("<I", record, 20, udf.BLOCK_SIZE)
-        struct.pack_into("<I", record, 24, 7)
-        struct.pack_into("<H", record, 28, 0)
+        struct.pack_into("<I", record, 24, icb_loc)
+        struct.pack_into("<H", record, 28, part_ref)
         struct.pack_into("<H", record, 36, 0)
-        record[38:] = padding
+        record[38:38 + len(name)] = name
+        record[38 + len(name):] = padding
         struct.pack_into("<H", record, 10, len(record) - 18)
         struct.pack_into("<H", record, 8, udf._crc16(record[16:16 + len(record) - 18]))
         record[4] = sum(record[i] for i in range(16) if i != 4) & 0xff
@@ -97,6 +100,44 @@ class UDFDirectoryHardeningTests(unittest.TestCase):
     def test_directory_accepts_zero_fid_alignment_padding(self):
         volume = self.volume_with_directory(self.fid_record())
         self.assertEqual(volume._directory(0), [])
+
+    def test_directory_records_parent_icb(self):
+        volume = self.volume_with_directory(self.fid_record(icb_loc=11))
+        self.assertEqual(volume._directory(0), [])
+        self.assertEqual(volume._directory_parent_icb, 11)
+
+    def test_directory_fid_icb_extent_must_fit_partition(self):
+        volume = self.volume_with_directory(self.fid_record(icb_loc=109))
+        with self.assertRaisesRegex(udf.UDFError, "outside the UDF partition"):
+            volume._directory(0)
+
+    def test_directory_rejects_parent_fid_with_a_name(self):
+        volume = self.volume_with_directory(
+            self.fid_record(name=bytes((8, 120)), padding=b""))
+        with self.assertRaisesRegex(udf.UDFError, "invalid parent directory FID"):
+            volume._directory(0)
+
+    def test_directory_rejects_parent_fid_marked_deleted(self):
+        volume = self.volume_with_directory(
+            self.fid_record(characteristics=0x0c))
+        with self.assertRaisesRegex(udf.UDFError, "invalid parent directory FID"):
+            volume._directory(0)
+
+    def test_directory_rejects_multiple_parent_fids(self):
+        record = self.fid_record()
+        volume = self.volume_with_directory(record + record)
+        with self.assertRaisesRegex(udf.UDFError, "multiple parent FIDs"):
+            volume._directory(0)
+
+    def test_directory_parent_fid_must_match_parent_path(self):
+        volume = self.volume_with_directory(self.fid_record(icb_loc=7))
+        with self.assertRaisesRegex(udf.UDFError, "actual parent"):
+            volume._walk(7, "child", parent_icb=9)
+
+    def test_root_parent_fid_must_reference_root(self):
+        volume = self.volume_with_directory(self.fid_record(icb_loc=8))
+        with self.assertRaisesRegex(udf.UDFError, "actual parent"):
+            volume._walk(7, "")
 
     def test_fid_crc_length_cannot_consume_following_directory_records(self):
         record = bytearray(self.fid_record())
