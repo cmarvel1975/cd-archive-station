@@ -135,13 +135,30 @@ class UDFDirectoryHardeningTests(unittest.TestCase):
 
 class UDFAllocationDescriptorTests(unittest.TestCase):
     @staticmethod
-    def volume_with_entry(info_length=2048, ads=((2048, 10),), ea_length=0, ad_length=None, flags=0):
+    def extended_attribute_space(attributes=b"", implementation=0xffffffff,
+                                  application=0xffffffff, tag_id=262):
+        ea = bytearray(24 + len(attributes))
+        struct.pack_into("<HH", ea, 0, tag_id, 2)
+        struct.pack_into("<II", ea, 16, implementation, application)
+        ea[24:] = attributes
+        struct.pack_into("<H", ea, 10, 8)
+        struct.pack_into("<H", ea, 8, udf._crc16(ea[16:24]))
+        ea[4] = sum(ea[i] for i in range(16) if i != 4) & 0xff
+        return bytes(ea)
+
+    @staticmethod
+    def volume_with_entry(info_length=2048, ads=((2048, 10),), ea_length=0,
+                          ad_length=None, flags=0, ea_data=None):
+        if ea_data is not None:
+            ea_length = len(ea_data)
         block = bytearray(udf.BLOCK_SIZE)
         struct.pack_into("<HH", block, 0, 261, 2)
         block[27] = 5
         struct.pack_into("<H", block, 34, flags)
         struct.pack_into("<Q", block, 56, info_length)
         struct.pack_into("<I", block, 168, ea_length)
+        if ea_data is not None:
+            block[176:176 + ea_length] = ea_data
         encoded_ads = b"".join(struct.pack("<II", length, location) for length, location in ads)
         if ad_length is None:
             ad_length = len(encoded_ads)
@@ -153,11 +170,55 @@ class UDFAllocationDescriptorTests(unittest.TestCase):
         struct.pack_into("<H", block, 8, udf._crc16(block[16:]))
         struct.pack_into("<I", block, 12, 1)
         block[4] = sum(block[i] for i in range(16) if i != 4) & 0xff
-        volume = udf.UDFVolume(lambda lba, count: b"\\x00" * (udf.BLOCK_SIZE * count))
+        volume = udf.UDFVolume(lambda lba, count: bytes(udf.BLOCK_SIZE * count))
         volume.partition_start = 100
         volume.partition_length = 100
         volume._blocks = lambda lba, count=1: bytes(block)
         return volume
+
+    def test_valid_extended_attribute_header_and_attribute_are_accepted(self):
+        attr = struct.pack("<IB3sI", 1, 0, bytes(3), 12)
+        ea = self.extended_attribute_space(attr, implementation=24)
+        volume = self.volume_with_entry(ea_data=ea)
+        self.assertEqual(volume._file_entry(1)[1], 2048)
+
+    def test_extended_attribute_space_length_must_be_four_byte_aligned(self):
+        volume = self.volume_with_entry(ea_length=25)
+        with self.assertRaisesRegex(udf.UDFError, "space length"):
+            volume._file_entry(1)
+
+    def test_extended_attribute_header_tag_is_validated(self):
+        ea = self.extended_attribute_space(tag_id=261)
+        volume = self.volume_with_entry(ea_data=ea)
+        with self.assertRaisesRegex(udf.UDFError, "header descriptor"):
+            volume._file_entry(1)
+
+    def test_extended_attribute_length_must_cover_attribute(self):
+        attr = struct.pack("<IB3sI", 1, 0, bytes(3), 16)
+        volume = self.volume_with_entry(ea_data=self.extended_attribute_space(attr))
+        with self.assertRaisesRegex(udf.UDFError, "invalid extended attribute length"):
+            volume._file_entry(1)
+
+    def test_extended_attribute_reserved_bytes_must_be_zero(self):
+        attr = struct.pack("<IB3sI", 1, 0, bytes((1, 0, 0)), 12)
+        volume = self.volume_with_entry(ea_data=self.extended_attribute_space(attr))
+        with self.assertRaisesRegex(udf.UDFError, "reserved bytes"):
+            volume._file_entry(1)
+
+    def test_extended_attribute_location_must_point_to_attribute_start(self):
+        attr = struct.pack("<IB3sI", 1, 0, bytes(3), 12)
+        ea = self.extended_attribute_space(attr, implementation=25)
+        volume = self.volume_with_entry(ea_data=ea)
+        with self.assertRaisesRegex(udf.UDFError, "does not identify"):
+            volume._file_entry(1)
+
+    def test_extended_attribute_locations_must_be_ordered(self):
+        first = struct.pack("<IB3sI", 1, 0, bytes(3), 12)
+        second = struct.pack("<IB3sI", 2, 0, bytes(3), 12)
+        ea = self.extended_attribute_space(first + second, implementation=36, application=24)
+        volume = self.volume_with_entry(ea_data=ea)
+        with self.assertRaisesRegex(udf.UDFError, "out of order"):
+            volume._file_entry(1)
 
     def test_file_entry_maps_and_clips_discontiguous_extents(self):
         volume = self.volume_with_entry(info_length=3072, ads=((2048, 10), (2048, 20)))

@@ -149,6 +149,50 @@ class UDFVolume:
             count = length // BLOCK_SIZE
         return Extent(self._partition_lba(location, count), length)
 
+    def _validate_extended_attributes(self, block, ea_len):
+        if not ea_len:
+            return
+        if ea_len < 24 or ea_len % 4:
+            raise UDFError("invalid extended attribute space length")
+        ea = block[176:176 + ea_len]
+        if len(ea) != ea_len or _tag(ea) != 262:
+            raise UDFError("invalid extended attribute header descriptor")
+        implementation_location = _u32(ea, 16)
+        application_location = _u32(ea, 20)
+        starts, pos = set(), 24
+        while pos < ea_len:
+            if not any(ea[pos:]):
+                break
+            # Long attributes must begin on a logical-block boundary. Zero
+            # bytes before the next boundary are alignment padding.
+            if ea[pos] == 0:
+                boundary = ((pos // BLOCK_SIZE) + 1) * BLOCK_SIZE
+                if boundary <= ea_len and not any(ea[pos:boundary]):
+                    pos = boundary
+                    continue
+            if ea_len - pos < 12:
+                raise UDFError("truncated extended attribute header")
+            attr_length = _u32(ea, pos + 8)
+            if attr_length < 12 or attr_length % 4 or attr_length > ea_len - pos:
+                raise UDFError("invalid extended attribute length")
+            if any(ea[pos + 5:pos + 8]):
+                raise UDFError("extended attribute reserved bytes are non-zero")
+            starts.add(pos)
+            end = pos + attr_length
+            if attr_length >= BLOCK_SIZE:
+                if (pos != 24 and pos % BLOCK_SIZE) or end % BLOCK_SIZE:
+                    raise UDFError("long extended attribute is not block-aligned")
+            pos = end
+        if any(ea[pos:]):
+            raise UDFError("extended attribute padding is non-zero")
+        for location in (implementation_location, application_location):
+            if location != 0xffffffff and location < ea_len and location not in starts:
+                raise UDFError("extended attribute location does not identify an attribute")
+        if (implementation_location != 0xffffffff and implementation_location < ea_len
+                and application_location != 0xffffffff and application_location < ea_len
+                and implementation_location > application_location):
+            raise UDFError("extended attribute locations are out of order")
+
     def _file_entry(self, relative):
         lba = self._partition_lba(relative)
         block = self._blocks(lba)
@@ -167,6 +211,7 @@ class UDFVolume:
         ad_start = 176 + ea_len
         if ad_len > BLOCK_SIZE - ad_start:
             raise UDFError("allocation descriptors exceed the file-entry block")
+        self._validate_extended_attributes(block, ea_len)
         if ad_len % 8:
             raise UDFError("short allocation descriptor list has a partial entry")
         descriptor_count = ad_len // 8
