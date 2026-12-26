@@ -236,3 +236,9 @@ says so.
 - The "stalled" full suite is not a hang: a few simulated-drive tests take 40 to 95 s of plain CPU each on Windows.
 - Checks and exact counts: CLAUDE_HANDOFF_2026-12-25.md. Settings, Movies and Library pages looked at in Chromium at 1440, 1000 and 390 px.
 - Not done: libdvdcss plugin (declined, listed as an outstanding requirement); a physical scratched DVD.
+
+
+### Follow-up — backup regression test import path
+- CI run 51996364640 completed with 1,364 passing tests and one error in the new backup regression test: its mock targeted `portal.sqlite3.connect`, but the test imports the module as `server`.
+- Corrected the patch target to `server.sqlite3.connect`; the production backup change was not implicated by this failure.
+- Re-running the complete suite on the updated PR head.
