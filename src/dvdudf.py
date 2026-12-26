@@ -23,7 +23,9 @@ class DvdUdfSource:
 
     def __init__(self, device, library_path=None, drive_factory=LibDvdCss):
         self.device = os.fspath(device)
-        self.drive = drive_factory(library_path)
+        self.library_path = library_path
+        self.drive_factory = drive_factory
+        self.drive = None
         self.volume = None
 
     @staticmethod
@@ -42,6 +44,8 @@ class DvdUdfSource:
 
     def open(self):
         try:
+            # Loading is lazy: a missing optional DLL must never prevent ordinary DVD reads.
+            self.drive = self.drive_factory(self.library_path)
             self.drive.open(self.device)
             self.volume = UDFVolume(
                 lambda lba, count: self.drive.read_blocks(
@@ -52,7 +56,8 @@ class DvdUdfSource:
             return self
         except Exception as exc:
             try:
-                self.drive.close()
+                if self.drive is not None:
+                    self.drive.close()
             except Exception:
                 pass
             raise DvdUdfError(f"Could not map DVD UDF extents on {self.device}: {exc}") from exc
@@ -73,7 +78,9 @@ class DvdUdfSource:
         return UDFFileStream(self.drive, entry, decrypt=True, chunk_blocks=chunk_blocks)
 
     def close(self):
-        self.drive.close()
+        if self.drive is not None:
+            self.drive.close()
+            self.drive = None
 
     def __enter__(self):
         return self if self.volume is not None else self.open()
