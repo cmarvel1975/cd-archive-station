@@ -69,8 +69,8 @@ class UDFDirectoryHardeningTests(unittest.TestCase):
         struct.pack_into("<H", record, 28, 0)
         struct.pack_into("<H", record, 36, 0)
         record[38:] = padding
-        struct.pack_into("<H", record, 10, len(record) - 16)
-        struct.pack_into("<H", record, 8, udf._crc16(record[16:]))
+        struct.pack_into("<H", record, 10, len(record) - 18)
+        struct.pack_into("<H", record, 8, udf._crc16(record[16:16 + len(record) - 18]))
         record[4] = sum(record[i] for i in range(16) if i != 4) & 0xff
         return bytes(record)
 
@@ -98,11 +98,39 @@ class UDFDirectoryHardeningTests(unittest.TestCase):
         volume = self.volume_with_directory(self.fid_record())
         self.assertEqual(volume._directory(0), [])
 
+    def test_fid_crc_length_cannot_consume_following_directory_records(self):
+        record = bytearray(self.fid_record())
+        struct.pack_into("<H", record, 10, 128)
+        record[4] = sum(record[i] for i in range(16) if i != 4) & 0xff
+        volume = self.volume_with_directory(bytes(record) + b"\x00" * 256)
+        with self.assertRaisesRegex(udf.UDFError, "CRC length exceeds block"):
+            volume._directory(0)
+
+    def test_directory_size_is_bounded_before_reading(self):
+        volume = self.volume_with_directory(b"")
+        volume._file_entry = lambda relative: (4, udf.MAX_DIRECTORY_BYTES + 1, ())
+        volume._read_file = lambda entry: self.fail("oversized directory must not be read")
+        with self.assertRaisesRegex(udf.UDFError, "configured size limit"):
+            volume._directory(0)
+
     def test_partition_extent_cannot_cross_partition_end(self):
         volume = udf.UDFVolume(lambda lba, count: b"\x00" * (udf.BLOCK_SIZE * count))
         volume.partition_start, volume.partition_length = 10, 100
         with self.assertRaisesRegex(udf.UDFError, "outside the UDF partition"):
             volume._partition_lba(99, 2)
+
+    def test_directory_cycle_is_rejected(self):
+        volume = udf.UDFVolume(lambda lba, count: b"\x00" * (udf.BLOCK_SIZE * count))
+        volume._directory = lambda icb: [("child", 2 if icb == 1 else 1, True)]
+        volume._file_entry = lambda icb: (4, 0, ())
+        with self.assertRaisesRegex(udf.UDFError, "cyclic or multiply referenced"):
+            volume._walk(1, "")
+
+    def test_directory_depth_limit_is_enforced(self):
+        volume = udf.UDFVolume(lambda lba, count: b"\x00" * (udf.BLOCK_SIZE * count))
+        volume._directory = lambda icb: []
+        with self.assertRaisesRegex(udf.UDFError, "nesting limit"):
+            volume._walk(1, "", udf.MAX_DIRECTORY_DEPTH + 1)
 
 
 class UDFDescriptorSequenceTests(unittest.TestCase):

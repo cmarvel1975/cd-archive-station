@@ -12,6 +12,9 @@ from dataclasses import dataclass
 
 BLOCK_SIZE = 2048
 MAX_DESCRIPTORS = 4096
+MAX_DIRECTORY_BYTES = 64 * 1024 * 1024
+MAX_DIRECTORY_ENTRIES = 100000
+MAX_DIRECTORY_DEPTH = 64
 
 
 class UDFError(RuntimeError):
@@ -198,6 +201,8 @@ class UDFVolume:
         entry = self._file_entry(relative)
         if entry[0] != 4:
             raise UDFError("directory ICB is not a directory")
+        if entry[1] > MAX_DIRECTORY_BYTES:
+            raise UDFError("directory exceeds the configured size limit")
         data = self._read_file(entry)
         pos, out = 0, []
         while pos < len(data):
@@ -207,7 +212,6 @@ class UDFVolume:
                 raise UDFError("truncated File Identifier Descriptor header")
             if _u16(data, pos) != 257:
                 raise UDFError("invalid File Identifier Descriptor in directory")
-            _tag(data[pos:])
             chars, name_len = data[pos + 18], data[pos + 19]
             icb_raw_len = _u32(data, pos + 20)
             icb_len = icb_raw_len & 0x3fffffff
@@ -220,6 +224,8 @@ class UDFVolume:
             padded_end = (end + 3) & ~3
             if end > len(data) or padded_end > len(data):
                 raise UDFError("directory FID exceeds directory data")
+            # Bound the descriptor CRC to this FID, not the remainder of the directory.
+            _tag(data[pos:end])
             if any(data[end:padded_end]):
                 raise UDFError("directory FID has non-zero alignment padding")
             if part_ref != self.partition_number:
@@ -313,14 +319,14 @@ class UDFVolume:
         return dict(self.files)
 
     def _walk(self, icb, prefix, depth=0):
-        if depth > 64:
+        if depth > MAX_DIRECTORY_DEPTH:
             raise UDFError("UDF directory nesting limit exceeded")
         if icb in self._visited_directories:
             raise UDFError("cyclic or multiply referenced UDF directory")
         self._visited_directories.add(icb)
-        if len(self.files) > 100000:
-            raise UDFError("UDF directory entry limit exceeded")
         for name, child_icb, is_dir in self._directory(icb):
+            if len(self.files) >= MAX_DIRECTORY_ENTRIES:
+                raise UDFError("UDF directory entry limit exceeded")
             if name in ("", ".", "..") or "/" in name or "\\" in name:
                 raise UDFError("unsafe or invalid UDF path component")
             path = f"{prefix}/{name}" if prefix else name
