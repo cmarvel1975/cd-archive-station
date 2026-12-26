@@ -133,6 +133,74 @@ class UDFDirectoryHardeningTests(unittest.TestCase):
             volume._walk(1, "", udf.MAX_DIRECTORY_DEPTH + 1)
 
 
+class UDFAllocationDescriptorTests(unittest.TestCase):
+    @staticmethod
+    def volume_with_entry(info_length=2048, ads=((2048, 10),), ea_length=0, ad_length=None, flags=0):
+        block = bytearray(udf.BLOCK_SIZE)
+        struct.pack_into("<HH", block, 0, 261, 2)
+        block[27] = 5
+        struct.pack_into("<H", block, 34, flags)
+        struct.pack_into("<Q", block, 56, info_length)
+        struct.pack_into("<I", block, 168, ea_length)
+        encoded_ads = b"".join(struct.pack("<II", length, location) for length, location in ads)
+        if ad_length is None:
+            ad_length = len(encoded_ads)
+        struct.pack_into("<I", block, 172, ad_length)
+        start = 176 + ea_length
+        if start + len(encoded_ads) <= len(block):
+            block[start:start + len(encoded_ads)] = encoded_ads
+        struct.pack_into("<H", block, 10, udf.BLOCK_SIZE - 16)
+        struct.pack_into("<H", block, 8, udf._crc16(block[16:]))
+        struct.pack_into("<I", block, 12, 1)
+        block[4] = sum(block[i] for i in range(16) if i != 4) & 0xff
+        volume = udf.UDFVolume(lambda lba, count: b"\\x00" * (udf.BLOCK_SIZE * count))
+        volume.partition_start = 100
+        volume.partition_length = 100
+        volume._blocks = lambda lba, count=1: bytes(block)
+        return volume
+
+    def test_file_entry_maps_and_clips_discontiguous_extents(self):
+        volume = self.volume_with_entry(info_length=3072, ads=((2048, 10), (2048, 20)))
+        file_type, size, extents = volume._file_entry(1)
+        self.assertEqual((file_type, size), (5, 3072))
+        self.assertEqual([(e.lba, e.length) for e in extents], [(110, 2048), (120, 1024)])
+
+    def test_extended_attribute_length_cannot_escape_file_entry(self):
+        volume = self.volume_with_entry(ea_length=udf.BLOCK_SIZE)
+        with self.assertRaisesRegex(udf.UDFError, "extended attributes exceed"):
+            volume._file_entry(1)
+
+    def test_allocation_descriptors_cannot_overlap_extended_attributes(self):
+        volume = self.volume_with_entry(ea_length=1800, ad_length=80)
+        with self.assertRaisesRegex(udf.UDFError, "allocation descriptors exceed"):
+            volume._file_entry(1)
+
+    def test_partial_short_allocation_descriptor_is_rejected(self):
+        volume = self.volume_with_entry(ad_length=7)
+        with self.assertRaisesRegex(udf.UDFError, "partial entry"):
+            volume._file_entry(1)
+
+    def test_empty_allocation_descriptor_is_rejected(self):
+        volume = self.volume_with_entry(ads=((0, 10),))
+        with self.assertRaisesRegex(udf.UDFError, "empty extent"):
+            volume._file_entry(1)
+
+    def test_allocation_descriptors_must_cover_information_length(self):
+        volume = self.volume_with_entry(info_length=4096, ads=((2048, 10),))
+        with self.assertRaisesRegex(udf.UDFError, "do not cover"):
+            volume._file_entry(1)
+
+    def test_allocation_descriptor_extent_must_fit_partition(self):
+        volume = self.volume_with_entry(ads=((4096, 99),))
+        with self.assertRaisesRegex(udf.UDFError, "outside the UDF partition"):
+            volume._file_entry(1)
+
+    def test_unsupported_allocation_descriptor_format_is_rejected(self):
+        volume = self.volume_with_entry(flags=1)
+        with self.assertRaisesRegex(udf.UDFError, "unsupported allocation descriptor format"):
+            volume._file_entry(1)
+
+
 class UDFDescriptorSequenceTests(unittest.TestCase):
     @staticmethod
     def build_volume(sequence, device_blocks=600, partition_start=400, partition_length=100, root_length=udf.BLOCK_SIZE, root_type=0):

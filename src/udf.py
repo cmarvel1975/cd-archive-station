@@ -160,19 +160,29 @@ class UDFVolume:
         info_len = _u64(block, 56)
         ea_len = _u32(block, 168)
         ad_len = _u32(block, 172)
-        ad_start = 176 + ea_len
-        if ad_start + ad_len > BLOCK_SIZE:
-            raise UDFError("allocation descriptors exceed the file-entry block")
         if flags != 0:
             raise UDFError(f"unsupported allocation descriptor format {flags}")
+        if ea_len > BLOCK_SIZE - 176:
+            raise UDFError("extended attributes exceed the file-entry block")
+        ad_start = 176 + ea_len
+        if ad_len > BLOCK_SIZE - ad_start:
+            raise UDFError("allocation descriptors exceed the file-entry block")
         if ad_len % 8:
             raise UDFError("short allocation descriptor list has a partial entry")
+        descriptor_count = ad_len // 8
+        if descriptor_count > (BLOCK_SIZE - ad_start) // 8:
+            raise UDFError("allocation descriptor count exceeds the file-entry block")
         ads = []
         for off in range(ad_start, ad_start + ad_len, 8):
-            ex = self._extent(block[off:off + 8])
-            if ex:
-                ads.append(ex)
-        if sum(x.length for x in ads) < info_len:
+            raw_ad = block[off:off + 8]
+            if (_u32(raw_ad, 0) & 0x3fffffff) == 0:
+                raise UDFError("allocation descriptor has an empty extent")
+            ex = self._extent(raw_ad)
+            if ex is None:
+                raise UDFError("allocation descriptor has an empty extent")
+            ads.append(ex)
+        allocated = sum(x.length for x in ads)
+        if allocated < info_len:
             raise UDFError("allocation descriptors do not cover the information length")
         # Do not expose padding beyond informationLength.
         left, clipped = info_len, []
