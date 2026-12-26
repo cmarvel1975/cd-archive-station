@@ -236,3 +236,10 @@ says so.
 - The "stalled" full suite is not a hang: a few simulated-drive tests take 40 to 95 s of plain CPU each on Windows.
 - Checks and exact counts: CLAUDE_HANDOFF_2026-12-25.md. Settings, Movies and Library pages looked at in Chromium at 1440, 1000 and 390 px.
 - Not done: libdvdcss plugin (declined, listed as an outstanding requirement); a physical scratched DVD.
+
+
+## T-2026-12-26-portal-release-retention-consistency
+- Finding: release publication made the new version live, then removed old-version files before deleting their database rows. A locked file or other cleanup error could return a publish failure after the new release was already live, while leaving stale catalog metadata that pointed to partially deleted assets.
+- Change: delete expired release metadata before best-effort removal of its files. Cleanup failures can leave unreferenced old bytes, but cannot leave the release catalog advertising an old release whose assets were partially deleted or turn an already-completed publication into a reported failure.
+- Regression: `tests/test_portal_release_retention.py` simulates a locked retained asset and checks that the new release remains live and expired metadata is removed.
+- Verification: GitHub Actions pending; no local execution available in this session.
