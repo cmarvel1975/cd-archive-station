@@ -187,7 +187,9 @@ class UDFVolume:
         if any(ea[pos:]):
             raise UDFError("extended attribute padding is non-zero")
         for location in (implementation_location, application_location):
-            if location != 0xffffffff and location < ea_len and location not in starts:
+            # UDF 1.02 media may encode "end of EA space" as the final byte offset.
+            # Later revisions commonly use 0xffffffff or an offset >= ea_len.
+            if location not in (0xffffffff, ea_len - 1) and location < ea_len and location not in starts:
                 raise UDFError("extended attribute location does not identify an attribute")
         if (implementation_location != 0xffffffff and implementation_location < ea_len
                 and application_location != 0xffffffff and application_location < ea_len
@@ -287,8 +289,10 @@ class UDFVolume:
             padded_end = (end + 3) & ~3
             if end > len(data) or padded_end > len(data):
                 raise UDFError("directory FID exceeds directory data")
-            # Bound the descriptor CRC to this FID, not the remainder of the directory.
-            _tag(data[pos:end])
+            # The FID descriptor includes its 4-byte alignment padding. Accept both
+            # padded CRCs (standard) and unpadded CRCs used by some authoring tools,
+            # but never let the CRC consume bytes from the next directory record.
+            _tag(data[pos:padded_end])
             if any(data[end:padded_end]):
                 raise UDFError("directory FID has non-zero alignment padding")
             if part_ref != self.partition_number:
@@ -298,7 +302,7 @@ class UDFVolume:
             if pos == 0 and not is_parent:
                 raise UDFError("directory parent FID must be first")
             if is_parent:
-                if is_deleted or name_len != 0 or chars & 0x02:
+                if is_deleted or name_len != 0 or not (chars & 0x02):
                     raise UDFError("invalid parent directory FID")
                 if self._directory_parent_icb is not None:
                     raise UDFError("directory contains multiple parent FIDs")

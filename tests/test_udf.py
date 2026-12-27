@@ -60,7 +60,7 @@ class UDFPrimitiveTests(unittest.TestCase):
 
 class UDFDirectoryHardeningTests(unittest.TestCase):
     @staticmethod
-    def fid_record(padding=b"\x00\x00", characteristics=0x08, icb_loc=7,
+    def fid_record(padding=b"\x00\x00", characteristics=0x0a, icb_loc=7,
                    part_ref=0, name=b"", icb_len=udf.BLOCK_SIZE):
         record = bytearray(38 + len(name) + len(padding))
         struct.pack_into("<HH", record, 0, 257, 2)
@@ -110,6 +110,11 @@ class UDFDirectoryHardeningTests(unittest.TestCase):
     def test_directory_requires_parent_fid(self):
         volume = self.volume_with_directory(b"")
         with self.assertRaisesRegex(udf.UDFError, "missing its required parent FID"):
+            volume._directory(0)
+
+    def test_parent_fid_must_identify_a_directory(self):
+        volume = self.volume_with_directory(self.fid_record(characteristics=0x08))
+        with self.assertRaisesRegex(udf.UDFError, "invalid parent directory FID"):
             volume._directory(0)
 
     def test_directory_parent_fid_must_be_first(self):
@@ -165,6 +170,14 @@ class UDFDirectoryHardeningTests(unittest.TestCase):
         volume = self.volume_with_directory(self.fid_record(icb_loc=8))
         with self.assertRaisesRegex(udf.UDFError, "actual parent"):
             volume._walk(7, "")
+
+    def test_fid_crc_may_include_its_alignment_padding(self):
+        record = bytearray(self.fid_record())
+        struct.pack_into("<H", record, 10, len(record) - 16)
+        struct.pack_into("<H", record, 8, udf._crc16(record[16:]))
+        record[4] = sum(record[i] for i in range(16) if i != 4) & 0xff
+        volume = self.volume_with_directory(bytes(record))
+        self.assertEqual(volume._directory(0), [])
 
     def test_fid_crc_length_cannot_consume_following_directory_records(self):
         record = bytearray(self.fid_record())
@@ -297,6 +310,16 @@ class UDFAllocationDescriptorTests(unittest.TestCase):
         volume = self.volume_with_entry(ea_data=self.extended_attribute_space(attr))
         with self.assertRaisesRegex(udf.UDFError, "reserved bytes"):
             volume._file_entry(1)
+
+    def test_udf_102_end_of_space_location_marks_missing_application_attributes(self):
+        first = struct.pack("<IB3sI", 2048, 1, bytes(3), 52) + bytes(40)
+        second = struct.pack("<IB3sI", 2048, 1, bytes(3), 56) + bytes(44)
+        # Match the physical DVD: EA space 132 bytes, implementation EA at 24,
+        # and the UDF 1.02 no-application-EA end marker at byte offset 131.
+        ea = self.extended_attribute_space(first + second, implementation=24, application=131)
+        self.assertEqual(len(ea), 132)
+        volume = self.volume_with_entry(ea_data=ea)
+        self.assertEqual(volume._file_entry(1)[1], 2048)
 
     def test_extended_attribute_location_must_point_to_attribute_start(self):
         attr = struct.pack("<IB3sI", 1, 0, bytes(3), 12)
