@@ -21,6 +21,7 @@ import os
 import random
 import shutil
 import sys
+import tempfile
 import time
 
 import fixity
@@ -311,25 +312,28 @@ def restore_test(drive, work, count=5, pick=None):
     chosen = (pick or random.sample)(rels, min(count, len(rels)))
     if imgs and not any(c in imgs for c in chosen):
         chosen[0] = random.choice(imgs)
-    os.makedirs(work, exist_ok=True)
+    parent = os.path.dirname(os.path.abspath(work))
+    os.makedirs(parent, exist_ok=True)
+    # Never write into a caller-owned directory: the old deterministic filenames could
+    # overwrite and then delete a pre-existing file with the same name.
+    scratch = tempfile.mkdtemp(prefix=os.path.basename(os.path.abspath(work)) + "-", dir=parent)
     failed = []
-    for rel in chosen:
-        out = os.path.join(work, "restore_" + hashlib.sha1(rel.encode()).hexdigest()[:10])
-        try:
-            shutil.copyfile(os.path.join(root, *rel.split("/")), out)
-            if _hash_file(out) != idx["files"][rel]["sha256"]:
-                failed.append(rel)
-        except OSError:
-            failed.append(rel)
-        finally:
-            try:
-                os.remove(out)
-            except OSError:
-                pass
     try:
-        os.rmdir(work)
-    except OSError:
-        pass
+        for rel in chosen:
+            out = os.path.join(scratch, "restore_" + hashlib.sha1(rel.encode()).hexdigest()[:10])
+            try:
+                shutil.copyfile(os.path.join(root, *rel.split("/")), out)
+                if _hash_file(out) != idx["files"][rel]["sha256"]:
+                    failed.append(rel)
+            except OSError:
+                failed.append(rel)
+            finally:
+                try:
+                    os.remove(out)
+                except OSError:
+                    pass
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
     idx["last_restore"] = {"at": _now(), "tested": len(chosen), "failed": len(failed)}
     _save(root, idx)
     return {"tested": len(chosen), "failed": failed}
