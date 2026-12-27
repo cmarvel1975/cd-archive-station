@@ -236,3 +236,11 @@ says so.
 - The "stalled" full suite is not a hang: a few simulated-drive tests take 40 to 95 s of plain CPU each on Windows.
 - Checks and exact counts: CLAUDE_HANDOFF_2026-12-25.md. Settings, Movies and Library pages looked at in Chromium at 1440, 1000 and 390 px.
 - Not done: libdvdcss plugin (declined, listed as an outstanding requirement); a physical scratched DVD.
+
+## T-2026-12-27 · UDF 1.02 physical DVD compatibility
+
+- **Finding:** the first live Windows 11 DVD validation (PEE_WEES_BIG_ADVENTURE, optical drive F:) exposed three valid UDF layouts the initial mapper rejected: a 132-byte Extended Attribute Space with the UDF 1.02 no-application-attributes end marker at byte offset 131; File Identifier Descriptor CRCs covering their 4-byte alignment padding; and a parent-directory FID with both Parent and Directory bits set (0x0A).
+- **Changes:** accept the UDF 1.02 final-byte EA-space sentinel while continuing to validate all actual attributes; validate FID CRCs against the bounded padded descriptor (still never allowing a CRC to consume the next FID); and require the Directory bit on a parent FID that identifies a directory. Added regression tests for each case, including the physical disc's exact EA-space lengths and offsets.
+- **Physical validation:** movies.scan() identified title set 1 (1:31:19, 28 chapters) and title set 2 (22:34). The UDF mapper opened the disc and mapped six VOBs. Decrypted VIDEO_TS/VTS_01_1.VOB through the production UDF/libdvdcss stream path: exactly 1,073,739,776 bytes written, SHA-256 7d7077ecc71c3ea4b0d6f2a827d2aef644b51b3f819ca6051dda4389e3649233. The temporary output was removed after verification; the source disc and vendor files were not modified.
+- **Focused Windows verification:** 66 UDF tests, 7 libdvdcss adapter tests, 8 DVD/UDF source tests, and 6 UDF stream tests passed (87 total). Full GitHub Actions verification for the latest PR head is queued.
+- **Scope:** draft PR only; no merge, version bump, portal deployment, or release performed.
