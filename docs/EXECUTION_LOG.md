@@ -9,6 +9,13 @@ says so.
 
 ---
 
+## T-2026-12-27 · Keep public releases behind successful staff-portal publication
+
+- **Finding:** the Release workflow created the public GitHub Release before publishing the same version to the staff portal. If the portal token was missing, the portal was unavailable, or an upload failed, the workflow could leave a public release while activated installations still had no update. That contradicts the release ordering recorded for the activation system.
+- **Decision:** build artifacts, publish the complete version to the staff portal, and only then create the public GitHub Release. A portal failure now stops the workflow before public release publication. Partial uploads remain non-live because the portal makes a version live only in its final release call.
+- **Verification:** add a regression test asserting portal publication is ordered after packaging and before public release creation. GitHub Actions will run the complete suite on this PR.
+- **Scope:** workflow ordering only; no version bump, release, portal deployment, or merge performed.
+
 ## T-2026-12-24-09 · Staff portal, activation keys, updates only from the portal (0.26.0)
 
 - **PRs:** #103 (portal), #104 (app 0.26.0). Not released yet: the portal needs its DNS name first.
