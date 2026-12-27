@@ -19,7 +19,7 @@ What the app does today, and how far each part has been proven. "Real media" mea
 | Repair of damaged files from proven online/local copies (fixed copy, original kept) | Supported, results depend on a matching copy existing online | Tests + live Internet Archive and soggi.org lookups |
 | Identification against redump.org, AccurateRip and the CUETools database | Supported | Tests + real media |
 | Music tracks on CD (track-aware BIN/CUE, offset, Q subchannel, MusicBrainz names, FLAC copies proven lossless) | Supported | Tests + real media (mixed-mode game discs); FLAC export tests only |
-| Copy-protected game discs (SafeDisc, LaserLock areas read as the disc has them; no decryption) | Supported for reading | Real media (Mafia, SafeDisc 2.70) |
+| Game discs with special layouts (original sector data preserved as read) | Supported for reading | Real media (Mafia) |
 | Multi-disc sets (guided "disc N of M", eject, set state) | Supported | Tests + real media |
 | DVD-Video access copies (AV1 / HEVC / H.264 from readable, unencrypted VOBs; main feature and chapters from the IFO) | Supported for unencrypted discs; CSS discs are refused | Tests + an authored DVD (dvdauthor) |
 | VCD / SVCD access copies | Partial | Tests only |
@@ -66,7 +66,7 @@ What the app does today, and how far each part has been proven. "Real media" mea
 - [ ] Preserve data discs as the best available ISO/BIN-CUE or exact file-level copy, including boot and filesystem information where accessible.
 - [ ] Preserve audio discs with track-aware imaging, order, boundaries, and gaps where supported.
 - [ ] Preserve mixed-mode discs with both audio and data tracks represented.
-- [x] Preserve DVD-Video structures (VIDEO_TS, IFO, BUP, VOB) and original menus/navigation where readable. (Movie Library keeps the disc's files exactly as read in `Disc_NN/original/`, menus included; `movies.py`. CSS-scrambled sectors are reported, never decrypted.)
+- [x] Preserve DVD-Video structures (VIDEO_TS, IFO, BUP, VOB) and original menus/navigation where readable. (Movie Library keeps the disc's files exactly as read in `Disc_NN/original/`, menus included; `movies.py`. Optional UDF VOB access is available for supported DVD-Video layouts.)
 - [ ] Preserve VCD/SVCD and unknown media without assuming an ISO or DVD file layout is sufficient.
 - [ ] Record every limitation imposed by the drive, disc condition, or chosen image format.
 

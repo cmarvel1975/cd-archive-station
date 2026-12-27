@@ -3,6 +3,7 @@ tray from an earlier, ended app process stayed in the notification area forever.
 import os
 import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -43,6 +44,10 @@ class ExitTests(unittest.TestCase):
         with mock.patch.object(ui.JOB, "running", return_value=True):
             self.assertEqual(ui.exit_blockers(), ["the disc read"])
 
+    def test_movie_copy_and_network_transfer_still_block_exit(self):
+        with mock.patch.object(ui, 'movie_busy', return_value=True), mock.patch.object(ui, 'network_busy', return_value=True):
+            self.assertEqual(ui.exit_blockers(), ['the movie copy', 'the transfer from another station'])
+
     def test_exit_stops_the_tunnel_but_keeps_the_setting(self):
         sh, srv = FakeShare(), mock.Mock()
         saved = ui.cfg().get("sharing_on")
@@ -57,10 +62,10 @@ class ExitTests(unittest.TestCase):
 
 class TrayTests(unittest.TestCase):
     def test_tray_leaves_when_its_app_process_ends(self):
-        src = open(os.path.join(os.path.dirname(__file__), "..", "src", "CDArchiveStation.Tray.ps1"), encoding="utf-8").read()
+        src = (Path(__file__).parent.parent / "src" / "CDArchiveStation.Tray.ps1").read_text(encoding="utf-8")
         self.assertIn("[int]$AppPid", src)
         self.assertIn("Get-Process -Id $AppPid", src)
-        ui_src = open(ui.__file__, encoding="utf-8").read()
+        ui_src = Path(ui.__file__).read_text(encoding="utf-8")
         self.assertIn('"-AppPid", str(os.getpid())', ui_src)
 
 

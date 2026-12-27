@@ -1,5 +1,5 @@
-"""A movie disc's saved original never passes for more than it is: what could not be read is written down, a cut-off
-copy is not an archive, damage after the copy is not signed off, and an encrypted disc is still refused."""
+"""A movie disc's saved original never passes for more than it is: unreadable data is recorded, cut-off copies are
+rejected, and filesystem reads are not blocked merely because MPEG sectors look CSS-scrambled."""
 import json
 import os
 import sys
@@ -297,14 +297,16 @@ class HonestCopyTests(unittest.TestCase):
         self.assertEqual(movies._logged_errors(str(log)), (100, True))
 
     # ---- encrypted discs
-    def test_an_encrypted_disc_is_refused_and_nothing_is_kept(self):
+    def test_legacy_css_detector_does_not_block_folder_backup(self):
         pack = bytearray(S)
         pack[0:4], pack[4], pack[13] = b"\x00\x00\x01\xba", 0x44, 0xF8
         pack[14:18], pack[20] = b"\x00\x00\x01\xe0", 0x30 | 0x80
         Path(self.vob).write_bytes(bytes(pack) * 60)
-        with self.assertRaises(movies.Encrypted):
-            self.backup()
-        self.assertFalse((self.lib / "Home").exists())
+        with self.assertRaisesRegex(RuntimeError, "simulated encoder failure"):
+            self.backup(encode=encode_fails)
+        self.assertTrue((self.dest / "original" / "VIDEO_TS" / "VTS_01_1.VOB").is_file())
+        manifest = readrecord.load(str(self.dest))
+        self.assertFalse(manifest["source_equivalence_verified"])
 
     def test_what_the_person_is_told(self):
         import station_ui

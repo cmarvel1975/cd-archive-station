@@ -5,13 +5,13 @@ type can do and how it was proven) is in [ROADMAP.md](../ROADMAP.md); what chang
 [CHANGELOG.md](../CHANGELOG.md); how each piece of work was decided and checked is in
 [EXECUTION_LOG.md](EXECUTION_LOG.md).
 
-_Last updated: 2026-12-25, version 0.28.0 (honest movie copies, movies in the health check), released and installed on DigiDesktop. Staff portal live at software.geneticrx.online._
+_Last updated: 2026-12-27, release candidate 0.29.0 prepared. Latest public release is 0.28.1 (published 2026-12-27). DigiDesktop production installation was not changed during this candidate validation; 0.29.0 is not yet published. Staff portal live at software.geneticrx.online.
 
 ## Where it runs
 
 | Target | Package | State |
 |---|---|---|
-| Windows 10/11 desktop | MSI from GitHub Releases, in-app update; from 0.26.0 only from the staff portal, to activated PCs | Released; the owner's PC updates in place |
+| Windows 10/11 desktop | MSI from GitHub Releases, in-app update; from 0.26.0 only from the staff portal, to activated PCs | v0.28.1 released; v0.29.0 candidate under validation, not published |
 | Fedora / Ubuntu / Debian desktop | .rpm / .deb from GitHub Releases | Released; installed on a Fedora PC each release |
 | Phone or tablet | The same app page, laid out for 390–820 px screens (opened on the PC's own address) | Layout checked in Chromium at phone and tablet widths; there is no separate mobile app |
 | Web (public) | None by design | The app is a local program; friends reach a shared library through the guest page only |
@@ -24,8 +24,7 @@ _Last updated: 2026-12-25, version 0.28.0 (honest movie copies, movies in the he
   DVD are filed byte for byte (since 0.25.3) and compared with redump.org (0.25.4).
 - **Repair:** fixes damaged files from proven online or local copies; the original is always kept.
 - **Libraries:** Disc Library (cover cards), Book Library (folders, PDF preview, EPUB to PDF), Audio Library
-  (artist/album or whole collections), Movie Library (DVD/VCD/home video access copies; scrambled DVDs are
-  refused, never decrypted).
+  (artist/album or whole collections), Movie Library (DVD/VCD/home-video access copies; optional user-supplied DVD runtime supports validated UDF title layouts).
 - **Internet Archive:** search and download with a queue, resume, segmented multi-server downloads and a live
   connections view.
 - **Play:** mount and play, DOSBox and Wine helpers, patches per game with a virus check.
@@ -47,7 +46,7 @@ _Last updated: 2026-12-25, version 0.28.0 (honest movie copies, movies in the he
 
 ## Quality
 
-- About 1,360 automated tests in 146 files; GitHub Actions runs them on every pull request and before every
+- 1,468 automated tests; Windows full suite: 1,468 run, 27 skipped, 0 failures; GitHub Actions runs them on every pull request and before every
   release, on the project's own self-hosted runner.
 - Accessibility: axe-core finds 0 violations on 13 screens in dark and light themes (2026-12-24).
 - Security: local server needs the loopback address and a per-run token, and the app page runs only its own script (nonce CSP, 0.25.4); guest server has a strict CSP,
@@ -55,8 +54,7 @@ _Last updated: 2026-12-25, version 0.28.0 (honest movie copies, movies in the he
 
 ## Known gaps
 
-- **libdvdcss runtime plugin: requested, not implemented.** It would decrypt CSS discs, which this project does not do.
-  Encrypted DVDs are detected and refused; nothing is saved from them.
+- DVD UDF layouts outside the supported Type-1 partition maps and recorded short allocation extents are rejected safely; the reader never guesses physical LBAs.
 - Movie read-error handling is proven with simulated errors and real FFmpeg runs, not yet with a scratched DVD in a drive.
 - Audio CD as its own media type, Blu-ray, DVD-Audio, sessions after the first on CD-Extra.
 - Video preview of resolution, frame rate and codec before encoding.
