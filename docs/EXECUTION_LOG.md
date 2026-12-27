@@ -283,3 +283,9 @@ says so.
 - Isolated install completed with no shortcuts, no helper downloads, and Redump database download skipped. It installed all application modules, verified the published Redumper b779 SHA-256, detected the physical drive and DVD volume label, compiled all modules, parsed the GUI script, and passed status/Redumper checks.
 - Installed module imports confirmed version 0.29.0. The isolated local UI returned HTTP 200 with 7,174 bytes. Its Python server process was stopped and a process query confirmed no station_ui.py server remained.
 - The installer test used separate _install-smoke-0.29.0-mainfix and _library-smoke-0.29.0-mainfix directories; source disc and vendor files were untouched.
+
+## T-2026-12-27 - 0.28.1 public release confirmed
+
+- GitHub now lists v0.28.1 as a published, non-draft, non-prerelease release dated 2026-12-27, with Windows MSI and PowerShell installer plus Debian and RPM packages.
+- Updated docs/STATUS.md to identify 0.28.1 as the latest public release and distinguish it from the unpublished 0.29.0 candidate.
+- No production update was installed as part of this validation.

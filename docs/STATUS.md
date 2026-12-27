@@ -5,13 +5,13 @@ type can do and how it was proven) is in [ROADMAP.md](../ROADMAP.md); what chang
 [CHANGELOG.md](../CHANGELOG.md); how each piece of work was decided and checked is in
 [EXECUTION_LOG.md](EXECUTION_LOG.md).
 
-_Last updated: 2026-12-27, release candidate 0.29.0 prepared. Latest public release remains 0.28.0 and is installed on DigiDesktop; 0.29.0 is not yet published. Staff portal live at software.geneticrx.online.
+_Last updated: 2026-12-27, release candidate 0.29.0 prepared. Latest public release is 0.28.1 (published 2026-12-27). DigiDesktop production installation was not changed during this candidate validation; 0.29.0 is not yet published. Staff portal live at software.geneticrx.online.
 
 ## Where it runs
 
 | Target | Package | State |
 |---|---|---|
-| Windows 10/11 desktop | MSI from GitHub Releases, in-app update; from 0.26.0 only from the staff portal, to activated PCs | v0.28.0 released; v0.29.0 candidate under validation, not published |
+| Windows 10/11 desktop | MSI from GitHub Releases, in-app update; from 0.26.0 only from the staff portal, to activated PCs | v0.28.1 released; v0.29.0 candidate under validation, not published |
 | Fedora / Ubuntu / Debian desktop | .rpm / .deb from GitHub Releases | Released; installed on a Fedora PC each release |
 | Phone or tablet | The same app page, laid out for 390–820 px screens (opened on the PC's own address) | Layout checked in Chromium at phone and tablet widths; there is no separate mobile app |
 | Web (public) | None by design | The app is a local program; friends reach a shared library through the guest page only |
