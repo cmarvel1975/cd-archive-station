@@ -90,4 +90,3 @@ class DvdCssTests(TestCase):
             dvdcss_open = object()
         with self.assertRaisesRegex(dvdcss.DvdCssError, "missing required"):
             dvdcss.LibDvdCss("bad", loader=lambda _: Incomplete())
-
