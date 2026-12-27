@@ -236,3 +236,11 @@ says so.
 - The "stalled" full suite is not a hang: a few simulated-drive tests take 40 to 95 s of plain CPU each on Windows.
 - Checks and exact counts: CLAUDE_HANDOFF_2026-12-25.md. Settings, Movies and Library pages looked at in Chromium at 1440, 1000 and 390 px.
 - Not done: libdvdcss plugin (declined, listed as an outstanding requirement); a physical scratched DVD.
+
+
+## T-2026-12-26-portal-mirror-cache-integrity — verify cached helper bytes before reuse
+
+- Finding: `mirror_sync()` treated a mirror row as a valid cache hit when its stored SHA-256 matched the manifest and the file merely existed. If the cached file was altered or damaged after its original verification, a later sync silently skipped the pinned upstream fetch and continued serving the damaged bytes.
+- Change: hash the cached file before accepting a cache hit. If it is missing, unreadable, or its bytes no longer match the pinned digest, fall through to the existing SHA-256-verified fetch-and-replace path.
+- Regression coverage: damaged on-disk cache is fetched and repaired; intact cache remains a no-fetch hit.
+- Verification: GitHub Actions full test suite requested for this draft PR; pending. No local Windows or Linux execution in this session.
