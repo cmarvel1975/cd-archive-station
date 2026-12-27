@@ -236,3 +236,11 @@ says so.
 - The "stalled" full suite is not a hang: a few simulated-drive tests take 40 to 95 s of plain CPU each on Windows.
 - Checks and exact counts: CLAUDE_HANDOFF_2026-12-25.md. Settings, Movies and Library pages looked at in Chromium at 1440, 1000 and 390 px.
 - Not done: libdvdcss plugin (declined, listed as an outstanding requirement); a physical scratched DVD.
+
+
+## T-2026-12-26-vault-copy-cache-integrity — re-hash existing vault files before skipping
+
+- Finding: incremental vault copy treated a file as unchanged from size + modification time + destination size. Same-size corruption on the vault disk therefore remained undetected unless a separate full vault verification had already marked the index entry bad. A normal subsequent copy could report the file unchanged and leave the damaged backup in place.
+- Change: before counting an existing file as unchanged, hash its actual vault bytes and compare them with the SHA-256 stored in the vault index. Missing, unreadable, or mismatched bytes fall through to the existing verified copy path.
+- Regression: corrupt a vault file without changing its size or first running `vault.verify()`; the next copy must repair it from the intact library copy.
+- Verification: GitHub Actions full test suite requested for this draft PR; pending. No local execution in this session.
