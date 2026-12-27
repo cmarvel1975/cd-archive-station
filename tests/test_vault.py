@@ -173,6 +173,20 @@ class CheckTests(Base):
         vault.copy(str(self.lib), str(self.drive), same_ok=True)
         self.assertEqual(vault.verify(str(self.drive))["bad"], [])
 
+    def test_restore_test_never_overwrites_or_deletes_preexisting_work_files(self):
+        vault.copy(str(self.lib), str(self.drive), same_ok=True)
+        work = Path(self.tmp.name) / ".vault-restore-test"
+        work.mkdir()
+        rel = "INVENTORY.csv"
+        collision = work / ("restore_" + hashlib.sha1(rel.encode()).hexdigest()[:10])
+        collision.write_bytes(b"owner's unrelated file")
+
+        result = vault.restore_test(str(self.drive), str(work), count=1, pick=lambda _rels, _count: [rel])
+
+        self.assertEqual((result["tested"], result["failed"]), (1, []))
+        self.assertEqual(collision.read_bytes(), b"owner's unrelated file")
+        self.assertTrue(work.is_dir())
+
     def test_restore_test_reads_files_back_and_cleans_up(self):
         vault.copy(str(self.lib), str(self.drive), same_ok=True)
         work = Path(self.tmp.name) / "restore"
