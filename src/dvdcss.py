@@ -181,4 +181,3 @@ class LibDvdCss:
 
     def __exit__(self, exc_type, exc, traceback):
         self.close()
-
