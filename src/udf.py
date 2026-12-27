@@ -187,7 +187,9 @@ class UDFVolume:
         if any(ea[pos:]):
             raise UDFError("extended attribute padding is non-zero")
         for location in (implementation_location, application_location):
-            if location != 0xffffffff and location < ea_len and location not in starts:
+            # UDF 1.02 media may encode "end of EA space" as the final byte offset.
+            # Later revisions commonly use 0xffffffff or an offset >= ea_len.
+            if location not in (0xffffffff, ea_len - 1) and location < ea_len and location not in starts:
                 raise UDFError("extended attribute location does not identify an attribute")
         if (implementation_location != 0xffffffff and implementation_location < ea_len
                 and application_location != 0xffffffff and application_location < ea_len
