@@ -166,6 +166,14 @@ class UDFDirectoryHardeningTests(unittest.TestCase):
         with self.assertRaisesRegex(udf.UDFError, "actual parent"):
             volume._walk(7, "")
 
+    def test_fid_crc_may_include_its_alignment_padding(self):
+        record = bytearray(self.fid_record())
+        struct.pack_into("<H", record, 10, len(record) - 16)
+        struct.pack_into("<H", record, 8, udf._crc16(record[16:]))
+        record[4] = sum(record[i] for i in range(16) if i != 4) & 0xff
+        volume = self.volume_with_directory(bytes(record))
+        self.assertEqual(volume._directory(0), [])
+
     def test_fid_crc_length_cannot_consume_following_directory_records(self):
         record = bytearray(self.fid_record())
         struct.pack_into("<H", record, 10, 128)
