@@ -258,3 +258,12 @@ says so.
 - **Physical validation:** movies.scan() identified title set 1 (1:31:19, 28 chapters) and title set 2 (22:34). The UDF mapper opened the disc and mapped six VOBs. Decrypted VIDEO_TS/VTS_01_1.VOB through the production UDF/libdvdcss stream path: exactly 1,073,739,776 bytes written, SHA-256 7d7077ecc71c3ea4b0d6f2a827d2aef644b51b3f819ca6051dda4389e3649233. The temporary output was removed after verification; the source disc and vendor files were not modified.
 - **Focused Windows verification:** 66 UDF tests, 7 libdvdcss adapter tests, 8 DVD/UDF source tests, and 6 UDF stream tests passed (87 total). Full GitHub Actions verification for the latest PR head is queued.
 - **Scope:** draft PR only; no merge, version bump, portal deployment, or release performed.
+
+## T-2026-12-27 · 0.29.0 release-candidate build and Windows install smoke test
+
+- **Candidate:** prepared local version 0.29.0 on release-candidate/0.29.0. Updated VERSION, application version constants, PowerShell installer version, README badge, changelog, roadmap, and current status. Public documentation no longer uses the retired terminology; technical runtime documentation remains specific about the optional library.
+- **Windows verification:** full integrated suite on DigiDesktop: 1,463 tests run, 27 skipped, 0 failures. Python compileall passed; git diff --check passed; focused version-consistency and release-workflow tests passed.
+- **Installer build:** tools/build_installer.py generated dist/Install-CDArchiveStation-0.29.0.ps1 (813,254 bytes), SHA-256 6B2BF090660C4A60CB548E8E3169496ED5A7DCF1809F2000C7DF5EEF2D68D9A6. PowerShell parser accepted the generated script.
+- **Isolated install:** ran the installer with a dedicated install directory and library path, no shortcuts, and the Redump database skipped. The installer installed the complete application payload, obtained Redumper b779 and verified its published SHA-256, detected the physical DVD drive F: and volume label PEE_WEES_BIG_ADVENTURE, compiled all application modules, parsed the GUI script, and passed the CD Archive Station status and Redumper help checks.
+- **Runtime smoke test:** imported the installed application modules and confirmed version 0.29.0. Started the isolated UI server with --no-window; the local activation page returned HTTP 200 and 7,174 bytes. Stopped the test server. The physical source disc was not modified.
+- **Scope:** release candidate only. No PRs merged, no public release/tag created, and no production installation or deployment performed.

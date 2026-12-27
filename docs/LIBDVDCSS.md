@@ -1,7 +1,7 @@
 # Optional libdvdcss access for DVD-Video
 
 CD Archive Station can use a separately installed, user-supplied VideoLAN
-`libdvdcss` runtime to read CSS-scrambled DVD-Video VOB data from a physical
+`libdvdcss` runtime to read DVD-Video VOB data from a physical
 optical drive. This is optional: the application does not bundle, download, or
 install the native library.
 
@@ -51,10 +51,9 @@ and the validated LBA extents. The manifest's source-equivalence flag remains
 false. Keep the physical disc as the authoritative original when exact raw
 preservation is required.
 
-If the optional runtime is unavailable, CD Archive Station does not stop solely
-because MPEG scrambling is detected. It attempts the ordinary filesystem read;
-unreadable sectors are reported through the existing recovery manifest and
-cannot be represented as successfully recovered data. A selected title whose
+If the optional runtime is unavailable, CD Archive Station attempts the ordinary
+filesystem read. Unreadable or incomplete data is recorded through the existing
+recovery manifest and cannot be represented as successfully recovered data. A selected title whose
 VOB cannot be read completely is not encoded from an incomplete VOB.
 
 ## Supported layout
