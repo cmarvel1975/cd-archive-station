@@ -236,3 +236,11 @@ says so.
 - The "stalled" full suite is not a hang: a few simulated-drive tests take 40 to 95 s of plain CPU each on Windows.
 - Checks and exact counts: CLAUDE_HANDOFF_2026-12-25.md. Settings, Movies and Library pages looked at in Chromium at 1440, 1000 and 390 px.
 - Not done: libdvdcss plugin (declined, listed as an outstanding requirement); a physical scratched DVD.
+
+
+## T-2026-12-26-vault-restore-test-no-clobber — isolate restore-test scratch files
+
+- Finding: the restore test wrote to deterministic names inside the caller-supplied work directory, then unconditionally deleted those names. The CLI passes a predictable hidden directory under the library. If a user already had a file with the generated name there, the restore test could overwrite and delete that unrelated file.
+- Change: allocate a unique temporary scratch directory beside the requested work path, write restore-test copies only there, and remove only that directory after the test. Existing caller-owned files and directories are never used as scratch space.
+- Regression: pre-create the exact filename that the old implementation would overwrite; verify the restore test leaves its contents and directory intact.
+- Verification: GitHub Actions full test suite requested for this draft PR; pending. No local execution in this session.
