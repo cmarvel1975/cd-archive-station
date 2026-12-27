@@ -163,9 +163,21 @@ def _mirror_one(S, url, want, meta, fetch, log):
         raise ValueError(f"{url}: no SHA-256 to check it against")
     have = S.mirror_get(url)
     if have and have["sha256"] == want:
-        S.run("update mirror set item=?, version=?, license=?, source=?, public=? where url=?", meta["item"],
-              meta["version"], meta["license"], meta["source"], meta["public"], url)
-        return
+        # A matching database digest is not proof that the cached bytes are still intact.
+        # Verify the on-disk object before treating it as a cache hit; otherwise repair it
+        # from the pinned upstream source below.
+        cached = hashlib.sha256()
+        try:
+            with open(S.mirror_path(have), "rb") as f:
+                for block in iter(lambda: f.read(1 << 20), b""):
+                    cached.update(block)
+        except OSError:
+            pass
+        else:
+            if hmac.compare_digest(cached.hexdigest(), want):
+                S.run("update mirror set item=?, version=?, license=?, source=?, public=? where url=?", meta["item"],
+                      meta["version"], meta["license"], meta["source"], meta["public"], url)
+                return
     data = fetch(url)
     got = hashlib.sha256(data).hexdigest()
     if got != want:
