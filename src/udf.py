@@ -289,8 +289,10 @@ class UDFVolume:
             padded_end = (end + 3) & ~3
             if end > len(data) or padded_end > len(data):
                 raise UDFError("directory FID exceeds directory data")
-            # Bound the descriptor CRC to this FID, not the remainder of the directory.
-            _tag(data[pos:end])
+            # The FID descriptor includes its 4-byte alignment padding. Accept both
+            # padded CRCs (standard) and unpadded CRCs used by some authoring tools,
+            # but never let the CRC consume bytes from the next directory record.
+            _tag(data[pos:padded_end])
             if any(data[end:padded_end]):
                 raise UDFError("directory FID has non-zero alignment padding")
             if part_ref != self.partition_number:
