@@ -298,6 +298,13 @@ class UDFAllocationDescriptorTests(unittest.TestCase):
         with self.assertRaisesRegex(udf.UDFError, "reserved bytes"):
             volume._file_entry(1)
 
+    def test_udf_102_end_of_space_location_marks_missing_application_attributes(self):
+        attr = struct.pack("<IB3sI", 1, 0, bytes(3), 12)
+        # EA space is 36 bytes; UDF 1.02 uses the final byte offset (35) for no app EAs.
+        ea = self.extended_attribute_space(attr, implementation=24, application=35)
+        volume = self.volume_with_entry(ea_data=ea)
+        self.assertEqual(volume._file_entry(1)[1], 2048)
+
     def test_extended_attribute_location_must_point_to_attribute_start(self):
         attr = struct.pack("<IB3sI", 1, 0, bytes(3), 12)
         ea = self.extended_attribute_space(attr, implementation=25)
