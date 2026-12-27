@@ -267,3 +267,19 @@ says so.
 - **Isolated install:** ran the installer with a dedicated install directory and library path, no shortcuts, and the Redump database skipped. The installer installed the complete application payload, obtained Redumper b779 and verified its published SHA-256, detected the physical DVD drive F: and volume label PEE_WEES_BIG_ADVENTURE, compiled all application modules, parsed the GUI script, and passed the CD Archive Station status and Redumper help checks.
 - **Runtime smoke test:** imported the installed application modules and confirmed version 0.29.0. Started the isolated UI server with --no-window; the local activation page returned HTTP 200 and 7,174 bytes. Stopped the test server. The physical source disc was not modified.
 - **Scope:** release candidate only. No PRs merged, no public release/tag created, and no production installation or deployment performed.
+
+## T-2026-12-27 - 0.29.0 candidate integrates the 0.28.1 shutdown fix
+
+- Main advanced after the candidate was cut. Integrated the intervening shutdown/tray fix into release-candidate/0.29.0, preserving the candidate version at 0.29.0 and recording the intervening 0.28.1 fix in CHANGELOG.md.
+- The app now allows exit while library sharing is enabled, waits only for disc reads, movie copies and station transfers, stops the guest server and tunnel on exit, and keeps the sharing preference for the next start. The tray receives its owner process ID and exits if that process ends, preventing stale icons after a crash or restart.
+- Added regression tests for sharing not blocking exit, the three real exit blockers, tunnel shutdown without changing the sharing setting, and tray process ownership.
+- Windows 11 / Python 3.15.2 full suite: 1,468 tests run, 27 skipped, 0 failures (891.561 s). Version consistency: 2 passed; release-workflow ordering: 1 passed; compileall passed; git diff --check passed.
+- Existing ResourceWarnings from legacy file handling/tests remain non-fatal. No physical disc was read or modified during this shutdown-only integration.
+- Candidate remains draft/unreleased; no PR merge to main, public tag/release, or production deployment performed.
+
+## T-2026-12-27 - 0.29.0 post-integration installer validation
+
+- Rebuilt the Windows PowerShell installer after integrating the shutdown/tray fix: dist/Install-CDArchiveStation-0.29.0.ps1, 814,010 bytes, SHA-256 F96C7DFD97E2B24243A712108A7D83E8A905BDF129B7FFE807C9638DBD480931. PowerShell parser passed.
+- Isolated install completed with no shortcuts, no helper downloads, and Redump database download skipped. It installed all application modules, verified the published Redumper b779 SHA-256, detected the physical drive and DVD volume label, compiled all modules, parsed the GUI script, and passed status/Redumper checks.
+- Installed module imports confirmed version 0.29.0. The isolated local UI returned HTTP 200 with 7,174 bytes. Its Python server process was stopped and a process query confirmed no station_ui.py server remained.
+- The installer test used separate _install-smoke-0.29.0-mainfix and _library-smoke-0.29.0-mainfix directories; source disc and vendor files were untouched.

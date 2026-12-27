@@ -1,6 +1,5 @@
 # Changelog
 
-
 ## [0.29.0] - 2026-12-27
 
 ### Added
@@ -13,6 +12,13 @@
 - Incremental vault copies detect same-size corruption; restore checks use isolated temporary directories.
 - Portal HEAD responses and CLI SQLite store lifecycle are consistent with normal GET/command behavior.
 - Release workflow publishes the staff-portal package before creating the public GitHub release.
+
+## [0.28.1] - 2026-12-27
+
+### Fixed
+- **The app would not close while it shared the library.** Exit counted sharing as an operation still running, and sharing never ends by itself, so the tray's Exit only ever said "CD Archive Station is busy". Exit now waits only for a disc read, a movie copy or a transfer from another station, and names which one. It stops the guest page and its Cloudflare tunnel on the way out. Sharing stays switched on in the settings and comes back on at the next start.
+- **An old tray icon could stay forever.** A tray left by an app that crashed or was ended saw the new app's port file and never left, so two icons showed. The tray now also leaves when the app process that started it has ended.
+- The tunnel program (cloudflared) no longer outlives the app when the app stops in any other way.
 
 
 ## [0.28.0] - 2026-12-25

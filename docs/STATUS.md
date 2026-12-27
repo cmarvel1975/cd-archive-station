@@ -46,7 +46,7 @@ _Last updated: 2026-12-27, release candidate 0.29.0 prepared. Latest public rele
 
 ## Quality
 
-- 1,463 automated tests across 146 files; Windows full suite: 1,463 run, 27 skipped, 0 failures; GitHub Actions runs them on every pull request and before every
+- 1,468 automated tests across 147 files; Windows full suite: 1,468 run, 27 skipped, 0 failures; GitHub Actions runs them on every pull request and before every
   release, on the project's own self-hosted runner.
 - Accessibility: axe-core finds 0 violations on 13 screens in dark and light themes (2026-12-24).
 - Security: local server needs the loopback address and a per-run token, and the app page runs only its own script (nonce CSP, 0.25.4); guest server has a strict CSP,
