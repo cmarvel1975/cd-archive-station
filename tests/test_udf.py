@@ -60,7 +60,7 @@ class UDFPrimitiveTests(unittest.TestCase):
 
 class UDFDirectoryHardeningTests(unittest.TestCase):
     @staticmethod
-    def fid_record(padding=b"\x00\x00", characteristics=0x08, icb_loc=7,
+    def fid_record(padding=b"\x00\x00", characteristics=0x0a, icb_loc=7,
                    part_ref=0, name=b"", icb_len=udf.BLOCK_SIZE):
         record = bytearray(38 + len(name) + len(padding))
         struct.pack_into("<HH", record, 0, 257, 2)
@@ -110,6 +110,11 @@ class UDFDirectoryHardeningTests(unittest.TestCase):
     def test_directory_requires_parent_fid(self):
         volume = self.volume_with_directory(b"")
         with self.assertRaisesRegex(udf.UDFError, "missing its required parent FID"):
+            volume._directory(0)
+
+    def test_parent_fid_must_identify_a_directory(self):
+        volume = self.volume_with_directory(self.fid_record(characteristics=0x08))
+        with self.assertRaisesRegex(udf.UDFError, "invalid parent directory FID"):
             volume._directory(0)
 
     def test_directory_parent_fid_must_be_first(self):
