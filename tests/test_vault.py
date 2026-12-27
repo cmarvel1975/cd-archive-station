@@ -169,7 +169,7 @@ class CheckTests(Base):
         collision = work / ("restore_" + hashlib.sha1(rel.encode()).hexdigest()[:10])
         collision.write_bytes(b"owner's unrelated file")
 
-        result = vault.restore_test(str(self.drive), str(work), count=1, pick=lambda _rels: [rel])
+        result = vault.restore_test(str(self.drive), str(work), count=1, pick=lambda _rels, _count: [rel])
 
         self.assertEqual((result["tested"], result["failed"]), (1, []))
         self.assertEqual(collision.read_bytes(), b"owner's unrelated file")
