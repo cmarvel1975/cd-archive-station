@@ -302,7 +302,7 @@ class UDFVolume:
             if pos == 0 and not is_parent:
                 raise UDFError("directory parent FID must be first")
             if is_parent:
-                if is_deleted or name_len != 0 or chars & 0x02:
+                if is_deleted or name_len != 0 or not (chars & 0x02):
                     raise UDFError("invalid parent directory FID")
                 if self._directory_parent_icb is not None:
                     raise UDFError("directory contains multiple parent FIDs")
