@@ -312,9 +312,12 @@ class UDFAllocationDescriptorTests(unittest.TestCase):
             volume._file_entry(1)
 
     def test_udf_102_end_of_space_location_marks_missing_application_attributes(self):
-        attr = struct.pack("<IB3sI", 1, 0, bytes(3), 12)
-        # EA space is 36 bytes; UDF 1.02 uses the final byte offset (35) for no app EAs.
-        ea = self.extended_attribute_space(attr, implementation=24, application=35)
+        first = struct.pack("<IB3sI", 2048, 1, bytes(3), 52) + bytes(40)
+        second = struct.pack("<IB3sI", 2048, 1, bytes(3), 56) + bytes(44)
+        # Match the physical DVD: EA space 132 bytes, implementation EA at 24,
+        # and the UDF 1.02 no-application-EA end marker at byte offset 131.
+        ea = self.extended_attribute_space(first + second, implementation=24, application=131)
+        self.assertEqual(len(ea), 132)
         volume = self.volume_with_entry(ea_data=ea)
         self.assertEqual(volume._file_entry(1)[1], 2048)
 
