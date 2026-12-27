@@ -30,6 +30,7 @@ import secrets
 import sqlite3
 import struct
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -496,21 +497,27 @@ class Store:
             raise ValueError("bad file name")
         d = self.rel_dir(product, version)
         os.makedirs(d, exist_ok=True)
-        tmp = os.path.join(d, "." + name + ".part")
+        fd, tmp = tempfile.mkstemp(prefix="." + name + ".", suffix=".part", dir=d)
         g = hashlib.sha256()
         left = length
-        with open(tmp, "wb") as f:
-            while left > 0:
-                b = src.read(min(1 << 20, left))
-                if not b:
-                    break
-                f.write(b)
-                g.update(b)
-                left -= len(b)
-        if left or not hmac.compare_digest(g.hexdigest(), (sha or "").lower()):
-            os.remove(tmp)
-            raise ValueError("upload incomplete or SHA-256 does not match")
-        os.replace(tmp, os.path.join(d, name))
+        try:
+            with os.fdopen(fd, "wb") as f:
+                while left > 0:
+                    b = src.read(min(1 << 20, left))
+                    if not b:
+                        break
+                    f.write(b)
+                    g.update(b)
+                    left -= len(b)
+            if left or not hmac.compare_digest(g.hexdigest(), (sha or "").lower()):
+                raise ValueError("upload incomplete or SHA-256 does not match")
+            os.replace(tmp, os.path.join(d, name))
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except FileNotFoundError:
+                pass
+            raise
 
     def publish(self, product, version, notes, names):
         d = self.rel_dir(product, version)
