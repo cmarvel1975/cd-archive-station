@@ -289,3 +289,10 @@ says so.
 - GitHub now lists v0.28.1 as a published, non-draft, non-prerelease release dated 2026-12-27, with Windows MSI and PowerShell installer plus Debian and RPM packages.
 - Updated docs/STATUS.md to identify 0.28.1 as the latest public release and distinguish it from the unpublished 0.29.0 candidate.
 - No production update was installed as part of this validation.
+
+## T-2026-12-27 - isolate the library-move test from user disc history
+
+- The integrated Windows suite exposed a test-isolation defect: tests/test_library_move.py calls cdarchive.cmd_move(), which legitimately writes remembered disc labels to cdarchive.KNOWN_FILE. The test had not redirected that path, so two blank-serial fixture records were appended to the live DigiDesktop known_discs.json.
+- Restored the live file by removing only the two test-created records (MAFIA_CD_1| and Mafia_cd_2|, both with blank serial and the exact 2026-12-27 06:49:59 test timestamp). All 39 pre-existing records were preserved. A pre-cleanup snapshot was retained beside the file.
+- Fixed the test fixture to redirect KNOWN_FILE into its TemporaryDirectory and assert that the remembered labels are written there. Targeted library-move tests: 21 passed; guided disc-set tests: 24 passed. Live known_discs.json SHA-256 remained unchanged across both reruns: 9e26760ccc5838854d7fdd73407290b554f7b184ed1eb5412b81958f7473c4d5.
+- Full-suite rerun with the isolation fix: 1,468 tests run, 27 skipped, 0 failures (862.747 s). Live known_discs.json SHA-256 remained unchanged at 9e26760ccc5838854d7fdd73407290b554f7b184ed1eb5412b81958f7473c4d5; no test-runner or station UI processes remained.
