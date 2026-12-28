@@ -1352,6 +1352,8 @@ def backup(data, to, keep=14, stamp=None):
     dest = os.path.join(to, f"portal-{stamp}.db")
     tmp = dest + ".part"
     src = sqlite3.connect(os.path.join(data, "portal.db"))
+    out = None
+    failed = False
     try:
         old = os.umask(0o077)
         try:
@@ -1364,9 +1366,18 @@ def backup(data, to, keep=14, stamp=None):
         want = {t: src.execute(f'select count(*) from "{t}"').fetchone()[0] for t in tables}
         ok = out.execute("pragma integrity_check").fetchone()[0]
         got = {t: out.execute(f'select count(*) from "{t}"').fetchone()[0] for t in tables}
-        out.close()
+    except BaseException:
+        failed = True
+        raise
     finally:
+        if out is not None:
+            out.close()
         src.close()
+        if failed:
+            try:
+                os.remove(tmp)
+            except FileNotFoundError:
+                pass
     if ok != "ok" or got != want:
         os.remove(tmp)
         raise SystemExit(f"backup check failed: integrity {ok}, rows {got} != {want}")
