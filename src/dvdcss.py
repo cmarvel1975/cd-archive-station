@@ -55,43 +55,43 @@ class LibDvdCss:
         self._handle = ctypes.c_void_p()
         self._device = None
         self._io_lock = threading.RLock()
-        self._bind_functions()
 
     def _bind_functions(self):
         errors = []
+        library = None
         for candidate in _library_candidates(self.library_path):
             try:
                 library = self._loader(str(candidate))
-                self._library = library
                 self.library_path = str(candidate)
                 break
             except (OSError, TypeError) as exc:
                 errors.append(f"{candidate}: {exc}")
-        if self._library is None:
+        if library is None:
             detail = "; ".join(errors) or "no candidate library names"
             raise DvdCssError("Could not load libdvdcss. Install it separately or set "
                               "CDARCHIVE_LIBDVDCSS to its full path. " + detail)
 
         required = ("dvdcss_open", "dvdcss_close", "dvdcss_seek", "dvdcss_read", "dvdcss_error")
-        missing = [name for name in required if not hasattr(self._library, name)]
+        missing = [name for name in required if not hasattr(library, name)]
         if missing:
             raise DvdCssError("The selected library is missing required libdvdcss symbols: "
                               + ", ".join(missing))
 
-        self._library.dvdcss_open.argtypes = [ctypes.c_char_p]
-        self._library.dvdcss_open.restype = ctypes.c_void_p
-        self._library.dvdcss_close.argtypes = [ctypes.c_void_p]
-        self._library.dvdcss_close.restype = ctypes.c_int
-        self._library.dvdcss_seek.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
-        self._library.dvdcss_seek.restype = ctypes.c_int
-        self._library.dvdcss_read.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
-                                               ctypes.c_int, ctypes.c_int]
-        self._library.dvdcss_read.restype = ctypes.c_int
-        self._library.dvdcss_error.argtypes = [ctypes.c_void_p]
-        self._library.dvdcss_error.restype = ctypes.c_char_p
-        if hasattr(self._library, "dvdcss_is_scrambled"):
-            self._library.dvdcss_is_scrambled.argtypes = [ctypes.c_void_p]
-            self._library.dvdcss_is_scrambled.restype = ctypes.c_int
+        library.dvdcss_open.argtypes = [ctypes.c_char_p]
+        library.dvdcss_open.restype = ctypes.c_void_p
+        library.dvdcss_close.argtypes = [ctypes.c_void_p]
+        library.dvdcss_close.restype = ctypes.c_int
+        library.dvdcss_seek.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        library.dvdcss_seek.restype = ctypes.c_int
+        library.dvdcss_read.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                        ctypes.c_int, ctypes.c_int]
+        library.dvdcss_read.restype = ctypes.c_int
+        library.dvdcss_error.argtypes = [ctypes.c_void_p]
+        library.dvdcss_error.restype = ctypes.c_char_p
+        if hasattr(library, "dvdcss_is_scrambled"):
+            library.dvdcss_is_scrambled.argtypes = [ctypes.c_void_p]
+            library.dvdcss_is_scrambled.restype = ctypes.c_int
+        self._library = library
 
     @property
     def is_open(self):
@@ -116,6 +116,8 @@ class LibDvdCss:
             raise DvdCssError("A DVD device is already open")
         target = os.fsencode(os.fspath(device))
         with self._io_lock:
+            if self._library is None:
+                self._bind_functions()
             handle = self._library.dvdcss_open(target)
         if not handle:
             self._handle = ctypes.c_void_p()
