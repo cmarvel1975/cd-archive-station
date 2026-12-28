@@ -85,8 +85,17 @@ class DvdCssTests(TestCase):
             self.assertIs(active, self.reader)
         self.assertTrue(self.library.closed)
 
-    def test_missing_native_symbols_are_rejected(self):
+    def test_native_library_is_loaded_only_when_device_is_opened(self):
+        calls = []
+        reader = dvdcss.LibDvdCss("fake-libdvdcss", loader=lambda _: calls.append("loaded") or self.library)
+        self.assertEqual(calls, [])
+        reader.open("D:")
+        self.assertEqual(calls, ["loaded"])
+        reader.close()
+
+    def test_missing_native_symbols_are_rejected_when_opening(self):
         class Incomplete:
             dvdcss_open = object()
+        reader = dvdcss.LibDvdCss("bad", loader=lambda _: Incomplete())
         with self.assertRaisesRegex(dvdcss.DvdCssError, "missing required"):
-            dvdcss.LibDvdCss("bad", loader=lambda _: Incomplete())
+            reader.open("D:")
