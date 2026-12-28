@@ -9,6 +9,7 @@ says so.
 
 ---
 
+## T-2026-12-24-09 Â· Staff portal, activation keys, updates only from the portal (0.26.0)
 ## T-2026-12-27 · Keep public releases behind successful staff-portal publication
 
 - **Finding:** the Release workflow created the public GitHub Release before publishing the same version to the staff portal. If the portal token was missing, the portal was unavailable, or an upload failed, the workflow could leave a public release while activated installations still had no update. That contradicts the release ordering recorded for the activation system.
@@ -19,7 +20,7 @@ says so.
 ## T-2026-12-24-09 · Staff portal, activation keys, updates only from the portal (0.26.0)
 
 - **PRs:** #103 (portal), #104 (app 0.26.0). Not released yet: the portal needs its DNS name first.
-- **Ask (owner, 21:51–21:56 UTC):** make the repository private; serve updates from our own servers for staff;
+- **Ask (owner, 21:51â€“21:56 UTC):** make the repository private; serve updates from our own servers for staff;
   an internal, not-for-sale site on a geneticrx.online subdomain about our software (CD Archive Station,
   Dead Zombie Mining Co., LGO) with an admin section, a staff portal with downloads, and a registration key
   that unlocks activation and updates, so a leaked copy is useless.
@@ -41,7 +42,7 @@ says so.
   axe-core 0 violations. **Deployed:** portal running on the portal server, reachable from the proxy; port-80
   vhost staged. **Blocked:** DNS record (owner, Cloudflare), then certificate.
 
-## T-2026-12-24-10 · Linux window black under GPU mining (0.25.5)
+## T-2026-12-24-10 Â· Linux window black under GPU mining (0.25.5)
 
 - **Report (owner, 22:30 UTC, Fedora PC):** while GPU mining, parts of the window went black or transparent and
   elements overlapped or were cut off, worst maximized or resized (screenshot: top two thirds black).
@@ -52,7 +53,7 @@ says so.
 - **Tests:** `WindowTests.test_app_window_draws_without_the_gpu`. To verify: the owner maximizes and resizes the
   window on the Fedora PC while mining after installing 0.25.5.
 
-## T-2026-12-24-08 · Strict script policy for the app page (0.25.4)
+## T-2026-12-24-08 Â· Strict script policy for the app page (0.25.4)
 
 - **Branch:** `claude/overnight-2`
 - **Roles:** proposer, challenger (security), tester (Chromium click-through), reviewer
@@ -64,7 +65,7 @@ says so.
   styles can't run code).
 - **Decision:** buttons carry `data-act` + `data-args` (JSON) and one document listener calls only a fixed list
   of functions; image error handlers became `data-onerr`. The server adds a fresh nonce to the page's one
-  script and sends `default-src 'self'; script-src 'nonce-…'; img-src 'self' data: blob: archive.org;
+  script and sends `default-src 'self'; script-src 'nonce-â€¦'; img-src 'self' data: blob: archive.org;
   connect-src 'self'; frame-src archive.org; object-src 'none'; base-uri 'none'; form-action 'none';
   frame-ancestors 'none'`.
 - **Tests:** server test checks the nonce, the policy parts, a new nonce per load, and that the page has no
@@ -73,7 +74,7 @@ says so.
   the right arguments; a name with ' and " arrives intact; injected inline code is refused (2 refusals, did
   not run); missing archive.org thumbnails still hide. axe-core still 0 violations.
 
-## T-2026-12-24-07 · redump.org check for DVD images (0.25.4)
+## T-2026-12-24-07 Â· redump.org check for DVD images (0.25.4)
 
 - **Problem:** DVD images filed by 0.25.3 were never compared with redump.org.
 - **Research:** the owner's redump PC datfile (2026-12-21) has 11,466 single-`.iso` entries (DVDs). The owner's
@@ -82,7 +83,7 @@ says so.
 - **Decision:** size + SHA-1 match of the ISO against the datfile, same as CD tracks; match = VERIFIED.
 - **Tests:** 2 new tests (match, no match) failed before, pass after.
 
-## T-2026-12-24-06 · DVD-ROM game downloads refused (0.25.3)
+## T-2026-12-24-06 Â· DVD-ROM game downloads refused (0.25.3)
 
 - **Branch / PR:** `claude/overnight-1` (same PR as T-05)
 - **Roles:** proposer, challenger, tester
@@ -102,11 +103,11 @@ says so.
 
  Accessibility and local server hardening (0.25.3)
 
-- **Branch / PR:** `claude/overnight-1` → PR (see release notes for 0.25.3)
+- **Branch / PR:** `claude/overnight-1` â†’ PR (see release notes for 0.25.3)
 - **Roles:** proposer, challenger (security), tester (axe-core, unit tests), reviewer
 - **Problem:** no automated accessibility audit had been run on the redesigned screens; the app's local web
   server had not had a security read since the sharing and audio features were added.
-- **Research:** axe-core 4 over 13 screens × dark/light × 390/768/1440 px against the mock API; bandit 1.9.4
+- **Research:** axe-core 4 over 13 screens Ã— dark/light Ã— 390/768/1440 px against the mock API; bandit 1.9.4
   over `src/`; a line-by-line read of every file-serving path (`/api/art`, `/api/book`, `/api/song`,
   `/api/tree`, `/api/logs`), the request checks (`Host`, `X-Token`), the guest sharing server and the
   pasted-picture download.
@@ -133,7 +134,7 @@ says so.
   0 violations on every screen and theme. Click-through and overlap checks: clean.
 - **Remaining:** a full CSP for the app page; per-file bad-sector counts in the read report (roadmap item).
 
-## T-2026-12-24-04 · Library health row and icon buttons (0.25.2)
+## T-2026-12-24-04 Â· Library health row and icon buttons (0.25.2)
 
 - **PR:** #100, merged `bb23f06`. Released and installed on both PCs.
 - **Problem:** owner: "the top green bar looks bad"; crowded headers read better as icon buttons with tooltips.
@@ -141,7 +142,7 @@ says so.
 - **Tests:** `HealthBarTests`; click-through in Chromium (menu opens, stays on screen on a phone, closes after
   a pick). **Verified** on the owner's PC after install.
 
-## T-2026-12-24-03 · Icons refresh after an update (0.25.1)
+## T-2026-12-24-03 Â· Icons refresh after an update (0.25.1)
 
 - **PR:** #99, merged `726bba5`. Released and installed on both PCs.
 - **Problem:** the desktop and taskbar kept the old icon after 0.25.0 (Windows icon cache).
@@ -150,15 +151,15 @@ says so.
 - **Tests:** `tests/test_icon_refresh.py`. The refresh ran on the owner's PC (marker file written); the owner
   has not yet confirmed what the desktop shows (not verified by sight).
 
-## T-2026-12-24-02 · Rebrand: new look, same name (0.25.0)
+## T-2026-12-24-02 Â· Rebrand: new look, same name (0.25.0)
 
 - **PR:** #98, merged `957ec7d`. Released and installed on both PCs.
 - **Decision:** design tokens, gold-arc logo and app icon (owner's pick), cover-card libraries, Home shelf,
   empty states, phone layout. Docs in `docs/design/`.
-- **Tests:** `tests/test_brand.py`, overlap checks on 13 screens × 3 widths. **Verified** with a screenshot of
+- **Tests:** `tests/test_brand.py`, overlap checks on 13 screens Ã— 3 widths. **Verified** with a screenshot of
   the real app showing the owner's real covers.
 
-## T-2026-12-24-01 · Live download connections (0.24.0)
+## T-2026-12-24-01 Â· Live download connections (0.24.0)
 
 - **PR:** #97, merged `3a05ef1`. Released and installed on both PCs.
 - **Problem:** owner asked how to see that big downloads really come in pieces from several servers.
@@ -172,20 +173,20 @@ says so.
 - Fix: Referrer-Policy same-origin (the Origin check still refuses null and other sites). Test test_browsers_send_their_origin_on_our_forms failed before, passes after; portal + activation tests 26 passed.
 - Deployed to the portal server 22:5x UTC (server.py sha256 b7e02a6d..., previous copy server.py.prev2). Verified through Cloudflare from the Fedora PC: invite accepted (303), sign-in (303), portal page shows My activation keys. Throwaway check account switched off, audit kept.
 
-## T-2026-12-24-12 Downloads page + all helpers from our portal (owner, 22:53-22:54 UTC) — 0.26.1
+## T-2026-12-24-12 Downloads page + all helpers from our portal (owner, 22:53-22:54 UTC) â€” 0.26.1
 - Owner asked: a portal download page for setup files (installers, patches, etc.) and "make sure all updates are hosted on our portal so there is no issues with updating versions or dependencies".
 - Decision: app updates already come only from the portal (0.26.0). Every helper the app or installer downloads is now mirrored on the portal and pinned (portal/mirror.json, 13 programs); the app asks the portal first and the outside site only as fallback, so a pinned version can't drift. Live data services (MusicBrainz, AccurateRip, redump.org DAT, PCGamingWiki, archive.org, cover art) can't be mirrored. Only Python and redumper are public (needed before activation); the rest need an activated PC or a staff session (internal use).
 - Portal: /downloads, /api/v1/mirror, `server.py mirror --list`, publish_portal.py --product. Tests: test_portal_downloads (5, failed first), portal suite 20 passed. Chromium 1440/390: no sideways scroll, axe 0, no console errors. Deployed at 0552f57 (hashes match), mirror sync running on the portal server.
 - App: tools._get portal-first (tools.MIRROR, set in station_ui and cdarchive main); both Windows installers Get-FromPortal for Python + redumper (signature/digest checks kept). Tests: test_helpers_from_portal (7, failed first); 79 helper/installer tests pass; both installer scripts parse with 0 errors on DigiDesktop; DigiDesktop fetched the portal's redumper release JSON through Cloudflare.
 - Also 0.25.3 published to the portal from gameserver-1 (proves the release step's upload path through Cloudflare).
 
-## T-2026-12-25-01 Shared Audio Library was invisible to friends (owner, 00:19 UTC) — in 0.26.1
+## T-2026-12-25-01 Shared Audio Library was invisible to friends (owner, 00:19 UTC) â€” in 0.26.1
 - Cause: share_catalogue only offered discs, movies and books; the receiving side (network.COPY_NAMES, valid_package, network_file) had no place for Audio Library items either.
 - Fix: albums (audio/<Artist>/<Album>) and collections (audio/<Collection>) offered as copy "audio"; friend side accepts audio names (each part = audiolib.clean), files them into its Audio Library (record required, never overwrites), have_local knows them; audio downloads may be up to 512 GB (RAP US ~76 GB; discs stay 10 GB). Friends search shows Album / Collection / Music.
 - Tests: test_share_audio_library (6, failed first); share/network suites 56 passed. Chromium Friends search 1440/390: rows read "Album | Music", "Collection | Music", no sideways scroll, no page errors.
 - Also staff portal: IP-only one-time sign-up (open-signup); Shbour signed up from it and was made admin at the owner's request (audit kept).
 
-## T-2026-12-25-02 Friends saw about one title each (owner, 00:27 UTC) — in 0.26.1
+## T-2026-12-25-02 Friends saw about one title each (owner, 00:27 UTC) â€” in 0.26.1
 - Cause (DigiDesktop /api/share, 0.25.5): 1 package offered, 18 hidden; share_catalogue offered only VERIFIED/REPAIRED/PROTECTED/FILES_VERIFIED discs, so IMPORTED and COMPLETED_WITH_ERRORS discs never showed, and audio was not offered at all.
 - Decision: offer every read disc of a closed game with its real status (badge: Added, Has errors). Why: the owner asked to see everything they are authorized for; the status keeps it honest and "Verified only" still filters. FAILED discs and open games stay out.
 - Tests: WholeLibrary in test_share_audio_library (failed first).
@@ -203,29 +204,29 @@ says so.
 - App: bugreport.send posts to the portal (no GitHub code left in bugreport.py); failed tasks worth a look and crashes go on their own when activated and Settings "Send problem reports to the staff portal" is on (default); app log tail included; GitHub token box, /api/token and the GitHub crash switch removed.
 - Tests: test_portal_reports (6) and test_bug_reports rewritten (failed first).
 
-## T-2026-12-25-06 Release 0.26.1 failed (run 51700327539) — fixed in 0.26.2
+## T-2026-12-25-06 Release 0.26.1 failed (run 51700327539) â€” fixed in 0.26.2
 - Cause: test_bad_reports_are_refused got BrokenPipeError on the runner (Python 3.14): the portal answered 400 to a 600 KB report without reading the body, then closed, while the client was still sending. Real bug for PCs sending a big report.
 - Fix: body_json reads away a body up to 4x the limit before answering; bigger ones close the connection. New test sends headers, waits, then the body: failed (BrokenPipeError) without the fix, passes with it.
 - 0.26.1 never published; version bumped to 0.26.2 so the release runs again.
 
 
-## T-2026-12-25-07 Off-site vault (owner, 03:31-03:39 UTC: "valid off site backup ... near exact"; on a disk, not the USB key; Windows first; any remote storage later) — 0.27.0
+## T-2026-12-25-07 Off-site vault (owner, 03:31-03:39 UTC: "valid off site backup ... near exact"; on a disk, not the USB key; Windows first; any remote storage later) â€” 0.27.0
 - Decision: copy the library as plain files (not an archive format) to `<target>/CDArchiveVault/`, with SHA-256 checked after writing and a vault-own SHA256SUMS.txt. Why: restores need no app and no special tool; the 130 GB library fits an external disk; a NAS share or synced cloud folder is just another folder. Direct cloud APIs (rclone) are the next step; paid storage is the owner's call.
 - Safety rules in vault.py: written to `.vaultpart` then renamed (a pulled cable never leaves half a file under the real name); a library image that fails its own read-time checksum never replaces the vault copy; changed files keep the old version in `_older/<date>/`; nothing is ever deleted from the vault; space is checked before copying; the library's own disk is refused (not off-site).
 - Tests: test_vault (16) and test_vault_app (6, including the real cdarchive.py vault copy/verify/restore on a second file system); written first, failed on the missing module.
 - Chromium (/tmp/rb/vault.js, mock /api) at 1440 and 390: library disk and too-small USB stick shown greyed with the reason, picking a disk shows its card, Copy to vault posts {action: vault, op: copy, drive}, progress bar and text while running, Stop shown, result and "check due" mark after; adding \\nas\backups by typing; no overlaps, no sideways scroll, every icon button has a tooltip and label, no page errors.
 
-## T-2026-12-25-08 Settings > Updates layout (owner screenshot, 04:16 UTC: "put all the buttons with the buttons and the text with the text") — 0.27.0
+## T-2026-12-25-08 Settings > Updates layout (owner screenshot, 04:16 UTC: "put all the buttons with the buttons and the text with the text") â€” 0.27.0
 - Status rows (Activation, Updates) in one bordered box; one button row below (Check for updates, Install update, Check activation, Sign this PC out at the right; wraps on a phone). "Check now" renamed "Check activation" so it says what it checks.
 - Chromium (/tmp/rb/upd.js) at 1265 and 390: buttons on one row (phone: two), Check activation posts op check, Sign out still asks first, no sideways scroll. The mock's drive-card page error is mock-only (same before the change).
 
-## T-2026-12-25-09 Protection recorded per disc (roadmap from the owner's 03:31 UTC ask: protected discs into the vault near exact) — 0.27.1
+## T-2026-12-25-09 Protection recorded per disc (roadmap from the owner's 03:31 UTC ask: protected discs into the vault near exact) â€” 0.27.1
 - src/protrecord.py reads each disc's own read_result.json / standard_read.json (protection name, protection_scan, marker files, physical-check flag); nothing new is read from the disc and nothing about the protection is changed.
 - Shown in the disc details (station_ui.disc_info "protection"); PROTECTION_REPORT.md written atomically into the library before every vault copy, so the vault carries it.
 - Tests: test_protection_record (4, written first) and test_vault_app now checks the report is in the vault.
 - Chromium (/tmp/rb/prot.js, mock /api/disc) at 1440 and 390: SafeDisc disc shows a green "Kept as on the disc" line with the marker files; SecuROM disc shows an amber line asking to keep the original disc; no sideways scroll, no page errors.
 
-## T-2026-12-25-10 Protection areas read to the end (owner, 07:07 UTC: "top focus on the copy protection mechanisms") — 0.27.2
+## T-2026-12-25-10 Protection areas read to the end (owner, 07:07 UTC: "top focus on the copy protection mechanisms") â€” 0.27.2
 - Finding (DigiDesktop, read-only check of the saved images): Mafia CD 1 had 9,436 sectors stored as the 0x55 stand-in, Battlefield 1942 discs 1 and 2 had 9,228 and 9,231. Their read results said why: protection area 10,000 sectors, read 564 / 922 / 921, unreadable 26-34, "time limit reached" (deep plan: 300 s). The other SafeDisc discs (Age of Myth 1-2, Hitman, Games Disk, Mafia 2-3) had only their 0-2 run-out sectors blank. Mafia CD 1 is the same size as redump.info's entry, so a finished area may match it exactly if this drive's unreadable sectors are the ones redump counts as errors.
 - Decision: deep reads get the same 2 h area budget as max (the owner wants exact copies; ~600 unreadable sectors x ~10 s on the GT50N). Skipped predicted runs are trimmed from both ends (one failed read per side), so no readable sector is left as a stand-in. New finish_area() + `cdarchive.py refine --area` + "Finish the protection area" button for discs saved earlier.
 - cdsector: ECC that differs from the standard is kept as read when the drive's C2 report says those bytes read cleanly (one read is enough); before, a single read had its parity rebuilt (Mafia CD 1: LBAs 314, 354, 567 inside the area). area_todo() also re-reads area sectors that had their parity rebuilt.
@@ -234,7 +235,7 @@ says so.
 - Home movies (owner, 07:38 UTC: home-made movie discs from proprietary software, saved before they become unreadable, viewable without a CD drive): the Movie Library already covers home DVD-Video, VCD/SVCD and loose video files (.MOD/.TOD, MPG, AVI, WMV, ...), keeping the originals and making MP4. Gap found: unfinalized DVD-VR discs (DVD_RTAV/VR_MOVIE.VRO), now scanned as kind "dvdvr", with the same scrambling check as DVD-Video and the IFO kept. tests/test_movie_dvdvr.py (3, failed first); a real FFmpeg MPEG-2 .VRO went through scan + backup to MP4 here.
 
 
-## T-2026-12-25-11 Honest movie copies (owner's directive: take over the 12-25 handoff and finish DVD preservation) — 0.28.0
+## T-2026-12-25-11 Honest movie copies (owner's directive: take over the 12-25 handoff and finish DVD preservation) â€” 0.28.0
 
 - Start: an uncommitted session on 0.12.0, 33 commits behind main (0.27.2). Its ideas were compared with today's code instead of being merged. Kept: per-file unreadable ranges in recovery-manifest.json, "source not compared" as a recorded fact, fixity kept apart from read completeness. Not kept: removing the CSS refusal (it made an encrypted disc run into hours of failed reads and zeros, and main refuses within seconds), the ASCII conversion of the health report (it destroyed real titles; a UTF-8 byte order mark solves the same problem), its Settings grid (main has a newer one).
 - Found in 0.27.2 while comparing: the health check never looked at movies, so the vault could not tell a rotten movie from a good one; "Make the movie again" signed off whatever the original looked like by then; a file of unknown size became an empty file and an unreadable folder vanished, both silently; a power cut between two files looked like a finished copy; skipped ranges were undercounted; linked folders were dropped without a word.
@@ -244,6 +245,7 @@ says so.
 - Checks and exact counts: CLAUDE_HANDOFF_2026-12-25.md. Settings, Movies and Library pages looked at in Chromium at 1440, 1000 and 390 px.
 - Not done: libdvdcss plugin (declined, listed as an outstanding requirement); a physical scratched DVD.
 
+## T-2026-12-27 Â· UDF 1.02 physical DVD compatibility
 
 ## T-2026-12-26-vault-restore-test-no-clobber — isolate restore-test scratch files
 
@@ -279,10 +281,17 @@ says so.
 - Regression: `tests/test_portal_upload_cleanup.py` simulates a stream failure after partial data and verifies no staging file remains and the previous verified release remains unchanged.
 - Verification: GitHub Actions pending; no local Windows execution available in this session. PR #119 is draft and unmerged.
 
-### Follow-up — backup regression test import path
+- **Finding:** the first live Windows 11 DVD validation (PEE_WEES_BIG_ADVENTURE, optical drive F:) exposed three valid UDF layouts the initial mapper rejected: a 132-byte Extended Attribute Space with the UDF 1.02 no-application-attributes end marker at byte offset 131; File Identifier Descriptor CRCs covering their 4-byte alignment padding; and a parent-directory FID with both Parent and Directory bits set (0x0A).
+- **Changes:** accept the UDF 1.02 final-byte EA-space sentinel while continuing to validate all actual attributes; validate FID CRCs against the bounded padded descriptor (still never allowing a CRC to consume the next FID); and require the Directory bit on a parent FID that identifies a directory. Added regression tests for each case, including the physical disc's exact EA-space lengths and offsets.
+- **Physical validation:** movies.scan() identified title set 1 (1:31:19, 28 chapters) and title set 2 (22:34). The UDF mapper opened the disc and mapped six VOBs. Decrypted VIDEO_TS/VTS_01_1.VOB through the production UDF/libdvdcss stream path: exactly 1,073,739,776 bytes written, SHA-256 7d7077ecc71c3ea4b0d6f2a827d2aef644b51b3f819ca6051dda4389e3649233. The temporary output was removed after verification; the source disc and vendor files were not modified.
+- **Focused Windows verification:** 66 UDF tests, 7 libdvdcss adapter tests, 8 DVD/UDF source tests, and 6 UDF stream tests passed (87 total). Full GitHub Actions verification for the latest PR head is queued.
+- **Scope:** draft PR only; no merge, version bump, portal deployment, or release performed.
+
+### Follow-up â€” backup regression test import path
 - CI run 51996364640 completed with 1,364 passing tests and one error in the new backup regression test: its mock targeted `portal.sqlite3.connect`, but the test imports the module as `server`.
 - Corrected the patch target to `server.sqlite3.connect`; the production backup change was not implicated by this failure.
 - Re-running the complete suite on the updated PR head.
+## T-2026-12-26-01 Correct HEAD responses for portal file downloads â€” in progress
 ## T-2026-12-26-01 Correct HEAD responses for portal file downloads — in progress
 - Audit finding: the portal's `do_HEAD` dispatches through `do_GET`; file-backed routes used `send_file`, which wrote the file bytes after sending the headers. That violates HTTP HEAD semantics and can cause needless transfers or confuse clients probing download metadata.
 - Fix: `send_file` now sends the same status and metadata headers for HEAD but returns before opening/writing the file. GET behavior remains unchanged.
