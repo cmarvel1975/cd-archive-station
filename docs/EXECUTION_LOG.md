@@ -238,6 +238,12 @@ says so.
 - Not done: libdvdcss plugin (declined, listed as an outstanding requirement); a physical scratched DVD.
 
 
+## T-2026-12-26-portal-mirror-cache-integrity — verify cached helper bytes before reuse
+
+- Finding: `mirror_sync()` treated a mirror row as a valid cache hit when its stored SHA-256 matched the manifest and the file merely existed. If the cached file was altered or damaged after its original verification, a later sync silently skipped the pinned upstream fetch and continued serving the damaged bytes.
+- Change: hash the cached file before accepting a cache hit. If it is missing, unreadable, or its bytes no longer match the pinned digest, fall through to the existing SHA-256-verified fetch-and-replace path.
+- Regression coverage: damaged on-disk cache is fetched and repaired; intact cache remains a no-fetch hit.
+- Verification: GitHub Actions full test suite requested for this draft PR; pending. No local Windows or Linux execution in this session.
 ## T-2026-12-26-portal-release-retention-consistency
 - Finding: release publication made the new version live, then removed old-version files before deleting their database rows. A locked file or other cleanup error could return a publish failure after the new release was already live, while leaving stale catalog metadata that pointed to partially deleted assets.
 - Change: delete expired release metadata before best-effort removal of its files. Cleanup failures can leave unreferenced old bytes, but cannot leave the release catalog advertising an old release whose assets were partially deleted or turn an already-completed publication into a reported failure.
