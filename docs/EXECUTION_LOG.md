@@ -1,4 +1,4 @@
-# Execution log
+﻿# Execution log
 
 A permanent record of each piece of work: what was wrong, what was looked at, which options were weighed,
 what was chosen and why, how it was checked, and where it shipped. Newest first. Roles are the review
@@ -243,3 +243,49 @@ says so.
 - The "stalled" full suite is not a hang: a few simulated-drive tests take 40 to 95 s of plain CPU each on Windows.
 - Checks and exact counts: CLAUDE_HANDOFF_2026-12-25.md. Settings, Movies and Library pages looked at in Chromium at 1440, 1000 and 390 px.
 - Not done: libdvdcss plugin (declined, listed as an outstanding requirement); a physical scratched DVD.
+
+
+## T-2026-12-26-vault-restore-test-no-clobber — isolate restore-test scratch files
+
+- Finding: the restore test wrote to deterministic names inside the caller-supplied work directory, then unconditionally deleted those names. The CLI passes a predictable hidden directory under the library. If a user already had a file with the generated name there, the restore test could overwrite and delete that unrelated file.
+- Change: allocate a unique temporary scratch directory beside the requested work path, write restore-test copies only there, and remove only that directory after the test. Existing caller-owned files and directories are never used as scratch space.
+- Regression: pre-create the exact filename that the old implementation would overwrite; verify the restore test leaves its contents and directory intact.
+- Verification: GitHub Actions full test suite requested for this draft PR; pending. No local execution in this session.
+## T-2026-12-26-vault-copy-cache-integrity — re-hash existing vault files before skipping
+
+- Finding: incremental vault copy treated a file as unchanged from size + modification time + destination size. Same-size corruption on the vault disk therefore remained undetected unless a separate full vault verification had already marked the index entry bad. A normal subsequent copy could report the file unchanged and leave the damaged backup in place.
+- Change: before counting an existing file as unchanged, hash its actual vault bytes and compare them with the SHA-256 stored in the vault index. Missing, unreadable, or mismatched bytes fall through to the existing verified copy path.
+- Regression: corrupt a vault file without changing its size or first running `vault.verify()`; the next copy must repair it from the intact library copy.
+- Verification: GitHub Actions full test suite requested for this draft PR; pending. No local execution in this session.
+## T-2026-12-26-portal-mirror-cache-integrity — verify cached helper bytes before reuse
+
+- Finding: `mirror_sync()` treated a mirror row as a valid cache hit when its stored SHA-256 matched the manifest and the file merely existed. If the cached file was altered or damaged after its original verification, a later sync silently skipped the pinned upstream fetch and continued serving the damaged bytes.
+- Change: hash the cached file before accepting a cache hit. If it is missing, unreadable, or its bytes no longer match the pinned digest, fall through to the existing SHA-256-verified fetch-and-replace path.
+- Regression coverage: damaged on-disk cache is fetched and repaired; intact cache remains a no-fetch hit.
+- Verification: GitHub Actions full test suite requested for this draft PR; pending. No local Windows or Linux execution in this session.
+## T-2026-12-26-portal-release-retention-consistency
+- Finding: release publication made the new version live, then removed old-version files before deleting their database rows. A locked file or other cleanup error could return a publish failure after the new release was already live, while leaving stale catalog metadata that pointed to partially deleted assets.
+- Change: delete expired release metadata before best-effort removal of its files. Cleanup failures can leave unreferenced old bytes, but cannot leave the release catalog advertising an old release whose assets were partially deleted or turn an already-completed publication into a reported failure.
+- Regression: `tests/test_portal_release_retention.py` simulates a locked retained asset and checks that the new release remains live and expired metadata is removed.
+- Verification: GitHub Actions pending; no local execution available in this session.
+## T-2026-12-26-portal-mirror-staging-cleanup
+- Finding: `Store.mirror_put()` used a predictable SHA-based `.part` path. Concurrent writers for identical content shared that path, and a write or atomic-replace failure could leave a partial staging file.
+- Change: stage mirror objects in unique temporary files in the mirror directory, atomically replace the content-addressed object only after the write completes, and remove staging files on exceptional exits.
+- Regression: `tests/test_portal_mirror_cleanup.py` injects an atomic-replace failure and verifies the temporary file is removed and no mirror database row is committed.
+- Verification: GitHub Actions pending; no local execution available in this session. PR is draft and unmerged.
+## T-2026-12-26-portal-release-upload-cleanup
+- Finding: portal release uploads used a predictable shared `.part` filename and removed it only for a short read or digest mismatch. An interrupted stream/write could leave an incomplete file; concurrent uploads to the same filename could collide.
+- Change: use a unique same-directory temporary file, verify the declared byte count and SHA-256, atomically replace the final file only after verification, and remove staging files on every exceptional exit.
+- Regression: `tests/test_portal_upload_cleanup.py` simulates a stream failure after partial data and verifies no staging file remains and the previous verified release remains unchanged.
+- Verification: GitHub Actions pending; no local Windows execution available in this session. PR #119 is draft and unmerged.
+
+### Follow-up — backup regression test import path
+- CI run 51996364640 completed with 1,364 passing tests and one error in the new backup regression test: its mock targeted `portal.sqlite3.connect`, but the test imports the module as `server`.
+- Corrected the patch target to `server.sqlite3.connect`; the production backup change was not implicated by this failure.
+- Re-running the complete suite on the updated PR head.
+## T-2026-12-26-01 Correct HEAD responses for portal file downloads — in progress
+- Audit finding: the portal's `do_HEAD` dispatches through `do_GET`; file-backed routes used `send_file`, which wrote the file bytes after sending the headers. That violates HTTP HEAD semantics and can cause needless transfers or confuse clients probing download metadata.
+- Fix: `send_file` now sends the same status and metadata headers for HEAD but returns before opening/writing the file. GET behavior remains unchanged.
+- Regression test inspects the raw HTTP response because `http.client` intentionally hides response bodies for HEAD; it verifies an empty wire body and matching `Content-Length` / `X-Sha256` headers against GET.
+- Verification on DigiDesktop / Windows 11, Python 3.15.2: portal-focused suite 32 passed; full suite 1,366 passed, 27 skipped, 0 failures (871.971 s); Python compilation passed; `git diff --check` passed. The suite emitted existing `ResourceWarning`s in unrelated code/tests, but no test failures.
+- Branch `fix/portal-head-file-responses`; based on `354ce294d0ee53d2576cb7e559e41170bbe6148f`. PR/CI not yet created. `vendor/` remains untracked and untouched.

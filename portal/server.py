@@ -30,6 +30,7 @@ import secrets
 import sqlite3
 import struct
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -162,9 +163,21 @@ def _mirror_one(S, url, want, meta, fetch, log):
         raise ValueError(f"{url}: no SHA-256 to check it against")
     have = S.mirror_get(url)
     if have and have["sha256"] == want:
-        S.run("update mirror set item=?, version=?, license=?, source=?, public=? where url=?", meta["item"],
-              meta["version"], meta["license"], meta["source"], meta["public"], url)
-        return
+        # A matching database digest is not proof that the cached bytes are still intact.
+        # Verify the on-disk object before treating it as a cache hit; otherwise repair it
+        # from the pinned upstream source below.
+        cached = hashlib.sha256()
+        try:
+            with open(S.mirror_path(have), "rb") as f:
+                for block in iter(lambda: f.read(1 << 20), b""):
+                    cached.update(block)
+        except OSError:
+            pass
+        else:
+            if hmac.compare_digest(cached.hexdigest(), want):
+                S.run("update mirror set item=?, version=?, license=?, source=?, public=? where url=?", meta["item"],
+                      meta["version"], meta["license"], meta["source"], meta["public"], url)
+                return
     data = fetch(url)
     got = hashlib.sha256(data).hexdigest()
     if got != want:
@@ -223,6 +236,11 @@ class Store:
             os.chmod(os.path.join(data, "portal.db"), 0o600)
         except OSError:
             pass
+
+    def close(self):
+        """Close the SQLite connection owned by this store."""
+        with self.lock:
+            self.db.close()
 
     def q(self, sql, *a):
         with self.lock:
@@ -491,21 +509,27 @@ class Store:
             raise ValueError("bad file name")
         d = self.rel_dir(product, version)
         os.makedirs(d, exist_ok=True)
-        tmp = os.path.join(d, "." + name + ".part")
+        fd, tmp = tempfile.mkstemp(prefix="." + name + ".", suffix=".part", dir=d)
         g = hashlib.sha256()
         left = length
-        with open(tmp, "wb") as f:
-            while left > 0:
-                b = src.read(min(1 << 20, left))
-                if not b:
-                    break
-                f.write(b)
-                g.update(b)
-                left -= len(b)
-        if left or not hmac.compare_digest(g.hexdigest(), (sha or "").lower()):
-            os.remove(tmp)
-            raise ValueError("upload incomplete or SHA-256 does not match")
-        os.replace(tmp, os.path.join(d, name))
+        try:
+            with os.fdopen(fd, "wb") as f:
+                while left > 0:
+                    b = src.read(min(1 << 20, left))
+                    if not b:
+                        break
+                    f.write(b)
+                    g.update(b)
+                    left -= len(b)
+            if left or not hmac.compare_digest(g.hexdigest(), (sha or "").lower()):
+                raise ValueError("upload incomplete or SHA-256 does not match")
+            os.replace(tmp, os.path.join(d, name))
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except FileNotFoundError:
+                pass
+            raise
 
     def publish(self, product, version, notes, names):
         d = self.rel_dir(product, version)
@@ -524,10 +548,21 @@ class Store:
         vkey = lambda r: tuple(int(x) for x in r["version"].split("."))
         old = sorted(self.q("select version from releases where product=?", product), key=vkey, reverse=True)[KEEP_RELEASES:]
         for r in old:
-            od = self.rel_dir(product, r["version"])
-            for n in os.listdir(od) if os.path.isdir(od) else []:
-                os.remove(os.path.join(od, n))
+            # Remove the catalog entry first. If filesystem cleanup is interrupted, leftover bytes are
+            # unreferenced; the live release catalog never points at files already deleted.
             self.run("delete from releases where product=? and version=?", product, r["version"])
+            od = self.rel_dir(product, r["version"])
+            try:
+                for n in os.listdir(od) if os.path.isdir(od) else []:
+                    try:
+                        os.remove(os.path.join(od, n))
+                    except OSError:
+                        # Retention is best-effort after publication. An orphaned old file is safer than
+                        # reporting a failed publish after the new release is already live.
+                        pass
+            except OSError:
+                # A directory scan failure must not undo or misreport the completed publication.
+                pass
         return files
 
     def releases(self, product):
@@ -546,10 +581,17 @@ class Store:
         sha = hashlib.sha256(data).hexdigest()
         d = os.path.join(self.data, "mirror")
         os.makedirs(d, exist_ok=True)
-        tmp = os.path.join(d, "." + sha + ".part")
-        with open(tmp, "wb") as f:
-            f.write(data)
-        os.replace(tmp, os.path.join(d, sha))
+        fd, tmp = tempfile.mkstemp(prefix="." + sha + ".", suffix=".part", dir=d)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.replace(tmp, os.path.join(d, sha))
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except FileNotFoundError:
+                pass
+            raise
         self.run("insert or replace into mirror(url, sha256, size, kind, item, version, license, source, public, added) "
                  "values(?,?,?,?,?,?,?,?,?,?)", url, sha, len(data), kind, meta["item"], meta["version"],
                  meta["license"], meta["source"], meta["public"], now())
@@ -997,6 +1039,8 @@ class Portal(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
+        if self.command == "HEAD":
+            return
         with open(path, "rb") as f:
             for b in iter(lambda: f.read(1 << 20), b""):
                 self.wfile.write(b)
@@ -1345,6 +1389,8 @@ def backup(data, to, keep=14, stamp=None):
     dest = os.path.join(to, f"portal-{stamp}.db")
     tmp = dest + ".part"
     src = sqlite3.connect(os.path.join(data, "portal.db"))
+    out = None
+    failed = False
     try:
         old = os.umask(0o077)
         try:
@@ -1357,9 +1403,18 @@ def backup(data, to, keep=14, stamp=None):
         want = {t: src.execute(f'select count(*) from "{t}"').fetchone()[0] for t in tables}
         ok = out.execute("pragma integrity_check").fetchone()[0]
         got = {t: out.execute(f'select count(*) from "{t}"').fetchone()[0] for t in tables}
-        out.close()
+    except BaseException:
+        failed = True
+        raise
     finally:
+        if out is not None:
+            out.close()
         src.close()
+        if failed:
+            try:
+                os.remove(tmp)
+            except FileNotFoundError:
+                pass
     if ok != "ok" or got != want:
         os.remove(tmp)
         raise SystemExit(f"backup check failed: integrity {ok}, rows {got} != {want}")
@@ -1421,37 +1476,42 @@ def main(argv=None):
         print(json.dumps({"path": r["path"], "sha256": r["sha256"], "rows": r["rows"]}))
         return
     S = Store(a.data)
-    if a.cmd == "reports":
-        print(json.dumps([{"id": x["id"], "title": x["title"], "kind": x["kind"], "action": x["action"],
-                           "pc": x["machine_name"], "person": x["person"], "version": x["version"], "count": x["count"],
-                           "first": x["at"], "last": x["last_at"], "fixed": bool(x["resolved"]),
-                           "fingerprint": x["fingerprint"], "body": x["body"]}
-                          for x in S.reports(a.open, a.since, a.limit)], indent=1))
-        return
-    if a.cmd == "reset-2fa":
-        S.reset_2fa(a.email)
-        print(f"two-step sign-in turned off for {a.email}; they sign in with their password and can turn it on again")
-        return
-    if a.cmd == "open-signup":
-        S.open_signup(a.ip, a.minutes)
-        print(f"sign-up form open for {a.ip} for {a.minutes} minutes (one account): https://{Portal.host}/login")
-        return
-    if a.cmd == "close-signup":
-        S.close_signup(a.ip)
-        print(f"sign-up form closed for {a.ip}")
-        return
-    if a.cmd == "mirror":
-        with open(a.list, encoding="utf-8") as f:
-            mirror_sync(S, json.load(f)["helpers"])
-        print(f"{len(S.mirror_files())} helper files mirrored")
-        return
-    if a.cmd == "invite":
-        print(f"https://{a.host}/invite/{S.invite(a.email, a.admin)}")
-        return
-    Portal.S, Portal.host = S, a.host
-    if a.upload_token_file:
-        Portal.upload_token = open(a.upload_token_file, encoding="utf-8").read().strip() or None
-    ThreadingHTTPServer((a.listen, a.port), Portal).serve_forever()
+    try:
+        if a.cmd == "reports":
+            print(json.dumps([{"id": x["id"], "title": x["title"], "kind": x["kind"], "action": x["action"],
+                               "pc": x["machine_name"], "person": x["person"], "version": x["version"], "count": x["count"],
+                               "first": x["at"], "last": x["last_at"], "fixed": bool(x["resolved"]),
+                               "fingerprint": x["fingerprint"], "body": x["body"]}
+                              for x in S.reports(a.open, a.since, a.limit)], indent=1))
+            return
+        if a.cmd == "reset-2fa":
+            S.reset_2fa(a.email)
+            print(f"two-step sign-in turned off for {a.email}; they sign in with their password and can turn it on again")
+            return
+        if a.cmd == "open-signup":
+            S.open_signup(a.ip, a.minutes)
+            print(f"sign-up form open for {a.ip} for {a.minutes} minutes (one account): https://{Portal.host}/login")
+            return
+        if a.cmd == "close-signup":
+            S.close_signup(a.ip)
+            print(f"sign-up form closed for {a.ip}")
+            return
+        if a.cmd == "mirror":
+            with open(a.list, encoding="utf-8") as f:
+                mirror_sync(S, json.load(f)["helpers"])
+            print(f"{len(S.mirror_files())} helper files mirrored")
+            return
+        if a.cmd == "invite":
+            print(f"https://{a.host}/invite/{S.invite(a.email, a.admin)}")
+            return
+        Portal.S, Portal.host = S, a.host
+        if a.upload_token_file:
+            with open(a.upload_token_file, encoding="utf-8") as f:
+                Portal.upload_token = f.read().strip() or None
+        with ThreadingHTTPServer((a.listen, a.port), Portal) as server:
+            server.serve_forever()
+    finally:
+        S.close()
 
 
 if __name__ == "__main__":
