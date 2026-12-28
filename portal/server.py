@@ -1002,6 +1002,8 @@ class Portal(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
+        if self.command == "HEAD":
+            return
         with open(path, "rb") as f:
             for b in iter(lambda: f.read(1 << 20), b""):
                 self.wfile.write(b)
