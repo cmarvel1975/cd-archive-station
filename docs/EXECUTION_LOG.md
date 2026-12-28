@@ -237,6 +237,7 @@ says so.
 - Checks and exact counts: CLAUDE_HANDOFF_2026-12-25.md. Settings, Movies and Library pages looked at in Chromium at 1440, 1000 and 390 px.
 - Not done: libdvdcss plugin (declined, listed as an outstanding requirement); a physical scratched DVD.
 
+<<<<<<< HEAD
 ## T-2026-12-27 · UDF 1.02 physical DVD compatibility
 
 - **Finding:** the first live Windows 11 DVD validation (PEE_WEES_BIG_ADVENTURE, optical drive F:) exposed three valid UDF layouts the initial mapper rejected: a 132-byte Extended Attribute Space with the UDF 1.02 no-application-attributes end marker at byte offset 131; File Identifier Descriptor CRCs covering their 4-byte alignment padding; and a parent-directory FID with both Parent and Directory bits set (0x0A).
@@ -244,3 +245,19 @@ says so.
 - **Physical validation:** movies.scan() identified title set 1 (1:31:19, 28 chapters) and title set 2 (22:34). The UDF mapper opened the disc and mapped six VOBs. Decrypted VIDEO_TS/VTS_01_1.VOB through the production UDF/libdvdcss stream path: exactly 1,073,739,776 bytes written, SHA-256 7d7077ecc71c3ea4b0d6f2a827d2aef644b51b3f819ca6051dda4389e3649233. The temporary output was removed after verification; the source disc and vendor files were not modified.
 - **Focused Windows verification:** 66 UDF tests, 7 libdvdcss adapter tests, 8 DVD/UDF source tests, and 6 UDF stream tests passed (87 total). Full GitHub Actions verification for the latest PR head is queued.
 - **Scope:** draft PR only; no merge, version bump, portal deployment, or release performed.
+=======
+<<<<<<< HEAD
+
+### Follow-up — backup regression test import path
+- CI run 51996364640 completed with 1,364 passing tests and one error in the new backup regression test: its mock targeted `portal.sqlite3.connect`, but the test imports the module as `server`.
+- Corrected the patch target to `server.sqlite3.connect`; the production backup change was not implicated by this failure.
+- Re-running the complete suite on the updated PR head.
+=======
+## T-2026-12-26-01 Correct HEAD responses for portal file downloads — in progress
+- Audit finding: the portal's `do_HEAD` dispatches through `do_GET`; file-backed routes used `send_file`, which wrote the file bytes after sending the headers. That violates HTTP HEAD semantics and can cause needless transfers or confuse clients probing download metadata.
+- Fix: `send_file` now sends the same status and metadata headers for HEAD but returns before opening/writing the file. GET behavior remains unchanged.
+- Regression test inspects the raw HTTP response because `http.client` intentionally hides response bodies for HEAD; it verifies an empty wire body and matching `Content-Length` / `X-Sha256` headers against GET.
+- Verification on DigiDesktop / Windows 11, Python 3.15.2: portal-focused suite 32 passed; full suite 1,366 passed, 27 skipped, 0 failures (871.971 s); Python compilation passed; `git diff --check` passed. The suite emitted existing `ResourceWarning`s in unrelated code/tests, but no test failures.
+- Branch `fix/portal-head-file-responses`; based on `354ce294d0ee53d2576cb7e559e41170bbe6148f`. PR/CI not yet created. `vendor/` remains untracked and untouched.
+>>>>>>> origin/main
+>>>>>>> origin/main

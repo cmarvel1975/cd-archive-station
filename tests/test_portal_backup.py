@@ -52,6 +52,51 @@ class Backup(unittest.TestCase):
         self.assertEqual(names, ["portal-20261222-0400.db", "portal-20261223-0400.db", "portal-20261224-0400.db"])
         self.assertEqual(len(list(self.out.glob("*.sha256"))), 3)
 
+    def test_connections_close_and_partial_backup_is_removed_on_validation_error(self):
+        real_connect = sqlite3.connect
+        opened = []
+
+        class ConnectionProxy:
+            def __init__(self, raw, fail_validation=False):
+                self.raw = raw
+                self.fail_validation = fail_validation
+                self.closed = False
+                opened.append(self)
+
+            def __getattr__(self, name):
+                return getattr(self.raw, name)
+
+            def backup(self, target):
+                return self.raw.backup(target.raw)
+
+            def execute(self, sql, *args):
+                if self.fail_validation and sql.lower().startswith("pragma integrity_check"):
+                    raise sqlite3.DatabaseError("injected validation failure")
+                return self.raw.execute(sql, *args)
+
+            def __enter__(self):
+                self.raw.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.raw.__exit__(*args)
+
+            def close(self):
+                self.closed = True
+                return self.raw.close()
+
+        def connect(path, *args, **kwargs):
+            return ConnectionProxy(real_connect(path, *args, **kwargs), fail_validation=len(opened) == 1)
+
+        from unittest.mock import patch
+        with patch("server.sqlite3.connect", side_effect=connect):
+            with self.assertRaisesRegex(sqlite3.DatabaseError, "injected validation failure"):
+                portal.backup(str(self.data), str(self.out))
+
+        self.assertEqual(len(opened), 2)
+        self.assertTrue(all(connection.closed for connection in opened))
+        self.assertEqual(list(self.out.glob("*.part")), [])
+
     def test_cli(self):
         portal.main(["backup", "--data", str(self.data), "--to", str(self.out)])
         self.assertEqual(len(list(self.out.glob("portal-*.db"))), 1)
