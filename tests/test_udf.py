@@ -527,3 +527,24 @@ class UDFFileReadPathTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UDFPathCollisionTests(unittest.TestCase):
+    def make_volume(self, names):
+        volume = udf.UDFVolume(lambda lba, count: bytes(udf.BLOCK_SIZE * count))
+        def directory(_icb):
+            volume._directory_parent_icb = 1
+            return [(name, 10 + i, False) for i, name in enumerate(names)]
+        volume._directory = directory
+        volume._file_entry = lambda _icb: (5, 0, ())
+        return volume
+
+    def test_duplicate_udf_paths_are_rejected(self):
+        volume = self.make_volume(("VIDEO_TS", "VIDEO_TS"))
+        with self.assertRaisesRegex(udf.UDFError, "duplicate or case-colliding"):
+            volume._walk(1, "")
+
+    def test_case_colliding_udf_paths_are_rejected(self):
+        volume = self.make_volume(("VIDEO_TS", "video_ts"))
+        with self.assertRaisesRegex(udf.UDFError, "duplicate or case-colliding"):
+            volume._walk(1, "")
