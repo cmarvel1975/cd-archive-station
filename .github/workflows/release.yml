@@ -89,9 +89,13 @@ jobs:
             echo "::error::$tf is missing on this runner: activated PCs will not see $v until it is published to the portal"
             exit 1
           fi
-          files=$(ls dist/CDArchiveStation-"$v".msi dist/Install-CDArchiveStation-"$v".ps1 dist/cd-archive-station_"$v"_all.deb dist/cd-archive-station-"$v"-1.noarch.rpm 2>/dev/null)
+          files=(dist/CDArchiveStation-"$v".msi dist/Install-CDArchiveStation-"$v".ps1 dist/cd-archive-station_"$v"_all.deb)
+          rpm="dist/cd-archive-station-$v-1.noarch.rpm"
+          if [ -f "$rpm" ]; then
+            files+=("$rpm")
+          fi
           python3 tools/publish_portal.py --url "${SOFTWARE_PORTAL_URL:-https://software.geneticrx.online}" \
-            --token-file "$tf" --version "$v" --notes dist/notes.md $files
+            --token-file "$tf" --version "$v" --notes dist/notes.md "${files[@]}"
 
       - name: Publish release
         if: steps.exists.outputs.found == 'false'
