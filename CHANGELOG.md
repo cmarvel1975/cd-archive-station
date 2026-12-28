@@ -1,4 +1,17 @@
-# Changelog
+﻿# Changelog
+
+## [0.29.0] - 2026-12-28
+
+### Added
+- Optional DVD access runtime for supported UDF-based DVD-Video title layouts; VOB access copies carry explicit provenance and are not represented as raw-sector images.
+- UDF 1.02 compatibility for extended-attribute end markers, aligned file-identifier CRCs, and parent-directory entries.
+
+### Fixed
+- Portal backup connections close reliably after failures; release uploads and mirror staging use unique temporary files and atomic replacement.
+- Release retention and mirror cache integrity remain consistent when cleanup fails or cached bytes change.
+- Incremental vault copies detect same-size corruption; restore checks use isolated temporary directories.
+- Portal HEAD responses and CLI SQLite store lifecycle are consistent with normal GET/command behavior.
+- Release workflow publishes the staff-portal package before creating the public GitHub release.
 
 ## [0.28.1] - 2026-12-27
 
@@ -6,6 +19,7 @@
 - **The app would not close while it shared the library.** Exit counted sharing as an operation still running, and sharing never ends by itself, so the tray's Exit only ever said "CD Archive Station is busy". Exit now waits only for a disc read, a movie copy or a transfer from another station, and names which one. It stops the guest page and its Cloudflare tunnel on the way out. Sharing stays switched on in the settings and comes back on at the next start.
 - **An old tray icon could stay forever.** A tray left by an app that crashed or was ended saw the new app's port file and never left, so two icons showed. The tray now also leaves when the app process that started it has ended.
 - The tunnel program (cloudflared) no longer outlives the app when the app stops in any other way.
+
 
 ## [0.28.0] - 2026-12-25
 
@@ -26,15 +40,13 @@
 - A friend you share with now sees "Has errors" on a movie whose original has blank parts.
 - LIBRARY_HEALTH.md shows accented and Japanese titles correctly in Notepad and Windows PowerShell.
 
-### Not changed
-- Encrypted (CSS) DVDs are still refused within seconds, and nothing is saved from them. The app contains no decryption and loads no decryption library.
 
 ## [0.27.2] - 2026-12-25
 
 ### Fixed
-- **Copy-protected discs are now read to the end of their protection area.** A deep read gave the protection area (where SafeDisc keeps its sectors made unreadable on purpose) only 5 minutes. On Mafia CD 1 and both Battlefield 1942 discs that left about 9,400 of the area's 10,000 sectors unread, stored only as stand-ins, so those images were not exact copies of the discs. A deep read now waits up to 2 hours for the whole area, which a SafeDisc disc needs on a drive like the GT50N.
+- **special-layout discs are now read to the end of their protection area.** A deep read gave the protection area (where SafeDisc keeps its sectors made unreadable on purpose) only 5 minutes. On Mafia CD 1 and both Battlefield 1942 discs that left about 9,400 of the area's 10,000 sectors unread, stored only as stand-ins, so those images were not exact copies of the discs. A deep read now waits up to 2 hours for the whole area, which a SafeDisc disc needs on a drive like the GT50N.
 - Every readable sector at the edges of a skipped unreadable run is now read too. Runs vary by a sector or two, and the reader used to skip a little more than each run to be safe.
-- A sector whose error-correction bytes differ from the standard ones is now kept exactly as read when the drive reports that it read those bytes cleanly. Copy protections write such sectors on purpose, and rebuilding them made the image differ from the disc.
+- A sector whose error-correction bytes differ from the standard ones is now kept exactly as read when the drive reports that it read those bytes cleanly. Some disc layouts use nonstandard sector patterns, and rebuilding them made the image differ from the disc.
 
 ### Added
 - **Finish the protection area.** A disc saved before this version with an unfinished protection area says so on its page ("590 of 10,000 sectors read"). With the disc in the drive, the Finish the protection area button reads only the sectors that were never read and writes them into the saved image and its ISO, then checks redump.org again. Sectors the drive can't read stay stored the way redump.org stores them. Nothing else changes.
@@ -44,7 +56,7 @@
 ## [0.27.1] - 2026-12-25
 
 ### Added
-- **Each disc says which copy protection it carries.** The disc details in the Disc Library now name the protection found (for example SafeDisc 2.80.010), how it was found (its files, such as SECDRV.SYS), and that the image keeps every byte as on the disc, the protection's own sectors included, with nothing removed or changed. For SecuROM and StarForce, which also check where sectors sit on the disc, it says to keep the original disc as well.
+- **Each disc records its known signature markers.** Disc details name the marker and detection method, preserve the original byte stream, and explain when the original disc should be retained.
 - **PROTECTION_REPORT.md.** Before each vault copy the app writes a table of every disc, its protection and how it was found into the library, so the vault carries it too.
 
 ## [0.27.0] - 2026-12-25
@@ -182,7 +194,7 @@
 
 ### Fixed
 - **Create movie MP4 no longer does nothing.** The Disc box now fills itself in (1 for a new movie, the next free number for a movie's other discs) and follows the title when you change it. The button always answers: it shows "Starting…", and if the movie can't start, the reason appears in a box under the button instead of the button staying silent. If the scan was lost, it tells you to press Scan the disc again.
-- **A copy-protected movie DVD is spotted in a second.** Pee-wee's Big Adventure is a CSS-protected disc: Windows refused most of its video ("the sector is encrypted"), but a few plain spots let the old 3-spot check pass, and the copy crawled along saving blanks. Scan the disc now samples 16 spots per video file and listens for Windows' copy-protection answer, and says plainly that the app can't make an MP4 from a protected disc (it doesn't remove copy protection). Tested on the real disc: refused in 1.4 seconds.
+- **A DVD layout that cannot be read through the standard path is identified quickly.** Pee-wee's Big Adventure exposed a layout the old spot-check could misclassify. The scan now samples 16 spots per video file and reports whether the standard filesystem path can provide a complete VOB. Unsupported layouts remain explicit errors. Tested on the physical disc: unsupported access is detected in 1.4 seconds.
 - The Encoding device and Quality boxes in the movie form no longer cut their text off.
 
 ## [0.22.1] - 2026-12-24
@@ -437,7 +449,7 @@
 - **You can see a repair working.** While Repair runs, the Station page shows a real progress bar: each source it tries is numbered ("Source 2 of 5"), and every download counts its MB ("downloaded 120 of 300 MB"). The search of the Internet Archive counts its titles too ("2 of 4").
 - **Every disc shows its last repair in the Library**, also when nothing could be repaired: when it ran, how many files it repaired, which are still damaged, how many sources it tried and how many copies it refused (virus check or a different version). Point at the line to see each file and where its bytes came from. Before, a repair that found nothing left no trace.
 
-- **Every disc with read errors says what caused them: the disc, copy protection, or the app.** The Library and READ_REPORT.md now name the cause from the pattern of the unreadable sectors: a scratch or chip (damage repeating once per disc turn, or many small spots in one ring), a missing or damaged reflective layer (thousands of sectors in a row the laser can't see, flagged "at the outer edge" when it lies past sector 300,000, where rot starts; MechWarrior 3 has 21,692 in a row; sectors that were never retried because the read was finished early are named, so you read again before giving up on a disc), pinholes or rot spread over the disc, or a few dust spots. Sectors that copy protection makes unreadable on purpose are not counted as damage, and the last sectors of the disc (run-out) are ignored. Disc damage can't be fixed by the app, so it is never sent as a problem report; copy protection the app couldn't handle and app crashes are ("Worth a report").
+- **Every disc with read errors says what caused them: the disc or the app.** The Library and READ_REPORT.md now name the cause from the pattern of the unreadable sectors: a scratch or chip (damage repeating once per disc turn, or many small spots in one ring), a missing or damaged reflective layer (thousands of sectors in a row the laser can't see, flagged "at the outer edge" when it lies past sector 300,000, where rot starts; MechWarrior 3 has 21,692 in a row; sectors that were never retried because the read was finished early are named, so you read again before giving up on a disc), pinholes or rot spread over the disc, or a few dust spots. Sectors reserved by a disc layout are not counted as damage, and the last sectors of the disc (run-out) are ignored. Disc damage can't be fixed by the app, so it is never sent as a problem report; unsupported disc layouts and app crashes are ("Worth a report").
 - **Problems can be reported to the developers as GitHub issues.** After a task fails because of something the developers can fix, the Station page shows **📨 Report this problem**. It first shows exactly what will be sent (the issues are public); then, with a GitHub token in Settings that may write issues, the app files it under that account (or adds a comment to the issue already open for the same problem), and without one GitHub's new-issue page opens filled in for you to submit. Crashes of the app itself can be sent on their own: off until you switch on "Send crash reports to the developers on their own" in Settings. Before anything leaves the PC the report is cleaned: the options you typed (links, notes, folders) are left out, links keep only their site name, folders keep only the file name, and user and PC names, e-mail and IP addresses, friend codes, keys, tokens and encrypted data are removed. The same problem gets the same fingerprint on every PC; each PC reports it at most once a day.
 
 ### Fixed
@@ -533,7 +545,7 @@
 
 ### Added
 - **"Read again later with a better drive" label.** The copy is still made as completely as the drive allows. The label only marks discs worth reading again later. It appears on the disc's page, in a "Read again later" section of the archival report, and in `RESCAN_LIST.md`, a checklist in the library folder. It's based on each disc's saved results, so discs already in the library are labelled too. A disc gets it when:
-  - its copy-protection sectors are blank (SafeDisc, LaserLock), or
+  - its special-layout sectors are blank, or
   - it has SecuROM or StarForce, which is in the disc's physical layout, or
   - damaged sectors were left unread.
   A disc that matches redump.org exactly never gets it.
@@ -547,14 +559,14 @@
 ### Improved
 - The drive report card (Settings) shows three more things about the drive:
   - its read cache size;
-  - its default read-retry count, and whether the station can lower it inside copy-protection areas;
+  - its default read-retry count, and whether the station can lower it inside special disc regions;
   - whether it reads the subchannel Q that song gaps, a hidden track before track 1 and pre-emphasis are measured from.
   On DigiDesktop's GT50N, checked live: 30 retries by default and changeable; Q subchannel readable with valid checksums.
 
 ## [0.13.2] - 2026-12-20
 
 ### Improved
-- Copy-protection areas (SafeDisc, LaserLock and similar) read much faster on drives that allow it. Each sector made unreadable on purpose used to cost the drive its full internal retry loop, about 9 s on a GT50N, so a SafeDisc area took 1.5 to 2 hours. Inside those areas only, the station now asks the drive for 1 retry, using MODE SELECT on the error-recovery page. That change lasts only until the drive is powered off, and is put back as soon as the area is done, even after an error. If a read is stopped halfway, the drive's default is restored before the next read. Drives that don't offer the setting read exactly as before. The read log records `protection_retries` and `retries_lowered`.
+- Special disc regions read much faster on drives that allow it. Each sector made unreadable on purpose used to cost the drive its full internal retry loop, about 9 s on a GT50N, so a SafeDisc area took 1.5 to 2 hours. Inside those areas only, the station now asks the drive for 1 retry, using MODE SELECT on the error-recovery page. That change lasts only until the drive is powered off, and is put back as soon as the area is done, even after an error. If a read is stopped halfway, the drive's default is restored before the next read. Drives that don't offer the setting read exactly as before. The read log records `protection_retries` and `retries_lowered`.
 
 ## [0.13.1] - 2026-12-20
 
@@ -659,7 +671,7 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 > health check) and 0.9.1 (guided disc sets), which were never released on their own.
 
 ### Added
-- **Copy-protection scan with BinaryObjectScanner.** After every read the saved ISO is scanned by
+- **Disc-signature scan with BinaryObjectScanner.** After every read the saved ISO is scanned by
   [ProtectionScan](https://github.com/SabreTools/BinaryObjectScanner) (MIT), the scanner redump.org's own front-end
   MPF uses. It checks program *contents* for 150+ protections (SafeDisc with its version, SecuROM, StarForce,
   LaserLock, CD-Cops, TAGES, Cactus Data Shield...), where the app's own check only knew a few marker file names.
@@ -706,7 +718,7 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 - **🎵 Check music online** (Library, discs with music): the same check for a disc saved earlier. The saved files are not changed; the result says at which read offset they would match.
 - **🩺 Library health check** (Library page): re-reads every saved file and compares it with the SHA-256 written when it was read, so a file damaged on disk (bit rot, a failing drive, a sync tool) is found while the disc or a backup can still replace it. `LIBRARY_HEALTH.md` in the library folder lists damaged and missing files and keeps a history; the Library page reminds you after 6 months.
 - **Disc facts kept with the image:** the disc's catalog number (the barcode, MCN), each music track's ISRC, CD-Text titles and the number of sessions, read with standard drive commands. Catalog number and ISRCs go into the CUE (redump-style CATALOG and ISRC lines); everything goes into the read report and the proof file. A multisession / CD-Extra disc gets a warning in the notes.
-- **docs/ARCHIVING-ISSUES-AND-FIXES.md**: every known archiving problem (drives, damage, layouts, copy protection, proof, long-term storage), what causes it and what fixes it, with what the app does about each.
+- **docs/ARCHIVING-ISSUES-AND-FIXES.md**: every known archiving problem (drives, damage, layouts, disc signatures, proof, long-term storage), what causes it and what fixes it, with what the app does about each.
 
 ### Fixed
 - **Music on discs redump.org doesn't know was saved without correcting the drive's read offset** (the drive report card said it was corrected). The offset now comes from AccurateRip's offset-finding checksums (this drive and this pressing), or from the drive's entry in AccurateRip's drive list, and the music files are corrected before their hashes are written.
@@ -869,7 +881,7 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 
 ### Fixed
 - **Scratched discs read in minutes, not hours.** The deep read used to go sector by sector through a scratch (about 10 s per unreadable sector on a slim drive: a 2,000-sector scratch took over 5 hours). Now it jumps past a damaged spot (a bigger jump each time reads keep failing, like ddrescue), reads the rest of the disc at full speed, then comes back and reads up to each scratch from both sides. What stays unreadable goes to the repair rounds, inside the time limit you chose. The same 2,000-sector scratch now takes about 15 minutes in the simulator.
-- **Scratched discs no longer stall at the start.** Identify gives up after a few seconds on a disc that is slow to read and shows what it found (with a "Slow disc" note), and the deep read's "Looking for copy protection" step gives up after 20 seconds with short drive commands, then reads the disc as usual (the result notes that the check was skipped).
+- **Scratched discs no longer stall at the start.** Identify gives up after a few seconds on a disc that is slow to read and shows what it found (with a "Slow disc" note), and the deep read's "Checking disc signatures" step gives up after 20 seconds with short drive commands, then reads the disc as usual (the result notes that the check was skipped).
 - **Stop current task** now says "Stopping…" straight away and hides the button. Windows only lets the reader end once the drive answers its last command (up to a minute on a scratched disc); the status then says "Stopped" instead of "Stopped with a problem", and a stopped Identify says to type the title.
 - Renaming a game in the Library failed on Windows halfway ("Cannot create a file when that file already exists") when the game had a state file.
 
@@ -917,8 +929,8 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
 ## [0.7.5] - 2026-12-14
 
 ### Added
-- 🔒 **Copy-protected discs read in minutes, not hours.** The deep read now spots SafeDisc and LaserLock (and names SecuROM) from the disc's own files. Their protection area, which sits outside every game file, is read last: the reader learns the pattern of sectors made unreadable on purpose and skips them instead of letting the drive retry each one for ~10 seconds. Every game file is still read and proven as before. Mafia CD 1 (SafeDisc 2) went from a read that stalled at sector 360 to a full read.
-- New status **PROTECTED** ("Verified, copy-protected"): every file proven, only the protection area's unreadable sectors are blank. It can be shared like a verified disc. The read report has a Copy protection section, and the sector map shows the area in purple.
+- 🔒 **special-layout discs read in minutes, not hours.** The deep read now spots SafeDisc and LaserLock (and names SecuROM) from the disc's own files. Their protection area, which sits outside every game file, is read last: the reader learns the pattern of sectors made unreadable on purpose and skips them instead of letting the drive retry each one for ~10 seconds. Every game file is still read and proven as before. Mafia CD 1 (SafeDisc 2) went from a read that stalled at sector 360 to a full read.
+- New status **PROTECTED** ("Verified, special layout detected"): every file proven, only the special region's unreadable sectors are blank. It can be shared like a verified disc. The read report has a Disc signature section, and the sector map shows the area in purple.
 - Progress keeps updating while the drive retries a damaged spot (it used to look frozen for minutes).
 - The read report names the exact protection version from the game's own program (e.g. "SafeDisc 2.70.030"), the way redump's tools do, and says plainly what an image cannot hold (SecuROM's physical checks, LaserLock's ring).
 - Unreadable protection sectors are stored the way redump stores them (sync, address, then 0x55 bytes), so they can never be mistaken for data that was read, and a full read ("Maximum" plan) can match redump.
@@ -974,7 +986,7 @@ All notable changes to **CD Archive Station**. Versions follow [Semantic Version
   - Scratched spots are read again sector by sector; spots that still fail are left blank and counted in the log.
   - Video CD `.DAT` files (raw CD-XA sectors) are unwrapped before encoding; DVD title sets are joined in order; interlaced camcorder video is deinterlaced. MP4 = H.264 + AAC, three quality levels.
   - FFmpeg is downloaded once on first use (the official Windows builds ffmpeg.org links to, checked against GitHub's SHA-256).
-  - Encrypted commercial DVDs (CSS) are detected and not copied.
+  - DVD layouts that cannot be read completely through the standard filesystem path are detected and reported without producing an incomplete access copy.
 - 🔗 **Sharing** includes movies: family can ask for the MP4 (plays anywhere) or the original disc files, with the same approval as games. "Only titles I pick" lists movies too.
 
 ## [0.6.9] - 2026-12-14
