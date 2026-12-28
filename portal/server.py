@@ -224,6 +224,11 @@ class Store:
         except OSError:
             pass
 
+    def close(self):
+        """Close the SQLite connection owned by this store."""
+        with self.lock:
+            self.db.close()
+
     def q(self, sql, *a):
         with self.lock:
             return self.db.execute(sql, a).fetchall()
@@ -1421,37 +1426,42 @@ def main(argv=None):
         print(json.dumps({"path": r["path"], "sha256": r["sha256"], "rows": r["rows"]}))
         return
     S = Store(a.data)
-    if a.cmd == "reports":
-        print(json.dumps([{"id": x["id"], "title": x["title"], "kind": x["kind"], "action": x["action"],
-                           "pc": x["machine_name"], "person": x["person"], "version": x["version"], "count": x["count"],
-                           "first": x["at"], "last": x["last_at"], "fixed": bool(x["resolved"]),
-                           "fingerprint": x["fingerprint"], "body": x["body"]}
-                          for x in S.reports(a.open, a.since, a.limit)], indent=1))
-        return
-    if a.cmd == "reset-2fa":
-        S.reset_2fa(a.email)
-        print(f"two-step sign-in turned off for {a.email}; they sign in with their password and can turn it on again")
-        return
-    if a.cmd == "open-signup":
-        S.open_signup(a.ip, a.minutes)
-        print(f"sign-up form open for {a.ip} for {a.minutes} minutes (one account): https://{Portal.host}/login")
-        return
-    if a.cmd == "close-signup":
-        S.close_signup(a.ip)
-        print(f"sign-up form closed for {a.ip}")
-        return
-    if a.cmd == "mirror":
-        with open(a.list, encoding="utf-8") as f:
-            mirror_sync(S, json.load(f)["helpers"])
-        print(f"{len(S.mirror_files())} helper files mirrored")
-        return
-    if a.cmd == "invite":
-        print(f"https://{a.host}/invite/{S.invite(a.email, a.admin)}")
-        return
-    Portal.S, Portal.host = S, a.host
-    if a.upload_token_file:
-        Portal.upload_token = open(a.upload_token_file, encoding="utf-8").read().strip() or None
-    ThreadingHTTPServer((a.listen, a.port), Portal).serve_forever()
+    try:
+        if a.cmd == "reports":
+            print(json.dumps([{"id": x["id"], "title": x["title"], "kind": x["kind"], "action": x["action"],
+                               "pc": x["machine_name"], "person": x["person"], "version": x["version"], "count": x["count"],
+                               "first": x["at"], "last": x["last_at"], "fixed": bool(x["resolved"]),
+                               "fingerprint": x["fingerprint"], "body": x["body"]}
+                              for x in S.reports(a.open, a.since, a.limit)], indent=1))
+            return
+        if a.cmd == "reset-2fa":
+            S.reset_2fa(a.email)
+            print(f"two-step sign-in turned off for {a.email}; they sign in with their password and can turn it on again")
+            return
+        if a.cmd == "open-signup":
+            S.open_signup(a.ip, a.minutes)
+            print(f"sign-up form open for {a.ip} for {a.minutes} minutes (one account): https://{Portal.host}/login")
+            return
+        if a.cmd == "close-signup":
+            S.close_signup(a.ip)
+            print(f"sign-up form closed for {a.ip}")
+            return
+        if a.cmd == "mirror":
+            with open(a.list, encoding="utf-8") as f:
+                mirror_sync(S, json.load(f)["helpers"])
+            print(f"{len(S.mirror_files())} helper files mirrored")
+            return
+        if a.cmd == "invite":
+            print(f"https://{a.host}/invite/{S.invite(a.email, a.admin)}")
+            return
+        Portal.S, Portal.host = S, a.host
+        if a.upload_token_file:
+            with open(a.upload_token_file, encoding="utf-8") as f:
+                Portal.upload_token = f.read().strip() or None
+        with ThreadingHTTPServer((a.listen, a.port), Portal) as server:
+            server.serve_forever()
+    finally:
+        S.close()
 
 
 if __name__ == "__main__":
