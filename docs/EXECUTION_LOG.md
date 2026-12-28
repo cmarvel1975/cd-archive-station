@@ -1,4 +1,4 @@
-# Execution log
+﻿# Execution log
 
 A permanent record of each piece of work: what was wrong, what was looked at, which options were weighed,
 what was chosen and why, how it was checked, and where it shipped. Newest first. Roles are the review
@@ -244,3 +244,19 @@ says so.
 - Change: hash the cached file before accepting a cache hit. If it is missing, unreadable, or its bytes no longer match the pinned digest, fall through to the existing SHA-256-verified fetch-and-replace path.
 - Regression coverage: damaged on-disk cache is fetched and repaired; intact cache remains a no-fetch hit.
 - Verification: GitHub Actions full test suite requested for this draft PR; pending. No local Windows or Linux execution in this session.
+## T-2026-12-26-portal-release-upload-cleanup
+- Finding: portal release uploads used a predictable shared `.part` filename and removed it only for a short read or digest mismatch. An interrupted stream/write could leave an incomplete file; concurrent uploads to the same filename could collide.
+- Change: use a unique same-directory temporary file, verify the declared byte count and SHA-256, atomically replace the final file only after verification, and remove staging files on every exceptional exit.
+- Regression: `tests/test_portal_upload_cleanup.py` simulates a stream failure after partial data and verifies no staging file remains and the previous verified release remains unchanged.
+- Verification: GitHub Actions pending; no local Windows execution available in this session. PR #119 is draft and unmerged.
+
+### Follow-up — backup regression test import path
+- CI run 51996364640 completed with 1,364 passing tests and one error in the new backup regression test: its mock targeted `portal.sqlite3.connect`, but the test imports the module as `server`.
+- Corrected the patch target to `server.sqlite3.connect`; the production backup change was not implicated by this failure.
+- Re-running the complete suite on the updated PR head.
+## T-2026-12-26-01 Correct HEAD responses for portal file downloads — in progress
+- Audit finding: the portal's `do_HEAD` dispatches through `do_GET`; file-backed routes used `send_file`, which wrote the file bytes after sending the headers. That violates HTTP HEAD semantics and can cause needless transfers or confuse clients probing download metadata.
+- Fix: `send_file` now sends the same status and metadata headers for HEAD but returns before opening/writing the file. GET behavior remains unchanged.
+- Regression test inspects the raw HTTP response because `http.client` intentionally hides response bodies for HEAD; it verifies an empty wire body and matching `Content-Length` / `X-Sha256` headers against GET.
+- Verification on DigiDesktop / Windows 11, Python 3.15.2: portal-focused suite 32 passed; full suite 1,366 passed, 27 skipped, 0 failures (871.971 s); Python compilation passed; `git diff --check` passed. The suite emitted existing `ResourceWarning`s in unrelated code/tests, but no test failures.
+- Branch `fix/portal-head-file-responses`; based on `354ce294d0ee53d2576cb7e559e41170bbe6148f`. PR/CI not yet created. `vendor/` remains untracked and untouched.
