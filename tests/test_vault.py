@@ -154,6 +154,18 @@ class CheckTests(Base):
         self.assertEqual(r["missing"], ["INVENTORY.csv"])
         self.assertIsNotNone(vault.status(str(self.drive))["last_verify"])
 
+    def test_copy_detects_same_size_vault_corruption_without_a_separate_verify(self):
+        vault.copy(str(self.lib), str(self.drive), same_ok=True)
+        dest = self.root() / "original/Mafia/Disc_01/Mafia.cue"
+        original = dest.read_bytes()
+        dest.write_bytes(b"X" + original[1:])  # preserve size and do not mark the index bad first
+
+        result = vault.copy(str(self.lib), str(self.drive), same_ok=True)
+
+        self.assertEqual(dest.read_bytes(), original)
+        self.assertEqual(result["copied"], 1)
+        self.assertEqual(vault.verify(str(self.drive))["bad"], [])
+
     def test_next_copy_mends_a_bad_vault_file_from_a_good_library_copy(self):
         vault.copy(str(self.lib), str(self.drive), same_ok=True)
         (self.root() / "original/Mafia/Disc_01/Mafia.cue").write_bytes(b"FILE Mafia.bin BINARX")

@@ -238,6 +238,12 @@ says so.
 - Not done: libdvdcss plugin (declined, listed as an outstanding requirement); a physical scratched DVD.
 
 
+## T-2026-12-26-vault-copy-cache-integrity — re-hash existing vault files before skipping
+
+- Finding: incremental vault copy treated a file as unchanged from size + modification time + destination size. Same-size corruption on the vault disk therefore remained undetected unless a separate full vault verification had already marked the index entry bad. A normal subsequent copy could report the file unchanged and leave the damaged backup in place.
+- Change: before counting an existing file as unchanged, hash its actual vault bytes and compare them with the SHA-256 stored in the vault index. Missing, unreadable, or mismatched bytes fall through to the existing verified copy path.
+- Regression: corrupt a vault file without changing its size or first running `vault.verify()`; the next copy must repair it from the intact library copy.
+- Verification: GitHub Actions full test suite requested for this draft PR; pending. No local execution in this session.
 ## T-2026-12-26-portal-mirror-cache-integrity — verify cached helper bytes before reuse
 
 - Finding: `mirror_sync()` treated a mirror row as a valid cache hit when its stored SHA-256 matched the manifest and the file merely existed. If the cached file was altered or damaged after its original verification, a later sync silently skipped the pinned upstream fetch and continued serving the damaged bytes.
