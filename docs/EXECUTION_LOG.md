@@ -244,6 +244,28 @@ says so.
 - Change: allocate a unique temporary scratch directory beside the requested work path, write restore-test copies only there, and remove only that directory after the test. Existing caller-owned files and directories are never used as scratch space.
 - Regression: pre-create the exact filename that the old implementation would overwrite; verify the restore test leaves its contents and directory intact.
 - Verification: GitHub Actions full test suite requested for this draft PR; pending. No local execution in this session.
+## T-2026-12-26-vault-copy-cache-integrity — re-hash existing vault files before skipping
+
+- Finding: incremental vault copy treated a file as unchanged from size + modification time + destination size. Same-size corruption on the vault disk therefore remained undetected unless a separate full vault verification had already marked the index entry bad. A normal subsequent copy could report the file unchanged and leave the damaged backup in place.
+- Change: before counting an existing file as unchanged, hash its actual vault bytes and compare them with the SHA-256 stored in the vault index. Missing, unreadable, or mismatched bytes fall through to the existing verified copy path.
+- Regression: corrupt a vault file without changing its size or first running `vault.verify()`; the next copy must repair it from the intact library copy.
+- Verification: GitHub Actions full test suite requested for this draft PR; pending. No local execution in this session.
+## T-2026-12-26-portal-mirror-cache-integrity — verify cached helper bytes before reuse
+
+- Finding: `mirror_sync()` treated a mirror row as a valid cache hit when its stored SHA-256 matched the manifest and the file merely existed. If the cached file was altered or damaged after its original verification, a later sync silently skipped the pinned upstream fetch and continued serving the damaged bytes.
+- Change: hash the cached file before accepting a cache hit. If it is missing, unreadable, or its bytes no longer match the pinned digest, fall through to the existing SHA-256-verified fetch-and-replace path.
+- Regression coverage: damaged on-disk cache is fetched and repaired; intact cache remains a no-fetch hit.
+- Verification: GitHub Actions full test suite requested for this draft PR; pending. No local Windows or Linux execution in this session.
+## T-2026-12-26-portal-release-retention-consistency
+- Finding: release publication made the new version live, then removed old-version files before deleting their database rows. A locked file or other cleanup error could return a publish failure after the new release was already live, while leaving stale catalog metadata that pointed to partially deleted assets.
+- Change: delete expired release metadata before best-effort removal of its files. Cleanup failures can leave unreferenced old bytes, but cannot leave the release catalog advertising an old release whose assets were partially deleted or turn an already-completed publication into a reported failure.
+- Regression: `tests/test_portal_release_retention.py` simulates a locked retained asset and checks that the new release remains live and expired metadata is removed.
+- Verification: GitHub Actions pending; no local execution available in this session.
+## T-2026-12-26-portal-mirror-staging-cleanup
+- Finding: `Store.mirror_put()` used a predictable SHA-based `.part` path. Concurrent writers for identical content shared that path, and a write or atomic-replace failure could leave a partial staging file.
+- Change: stage mirror objects in unique temporary files in the mirror directory, atomically replace the content-addressed object only after the write completes, and remove staging files on exceptional exits.
+- Regression: `tests/test_portal_mirror_cleanup.py` injects an atomic-replace failure and verifies the temporary file is removed and no mirror database row is committed.
+- Verification: GitHub Actions pending; no local execution available in this session. PR is draft and unmerged.
 ## T-2026-12-26-portal-release-upload-cleanup
 - Finding: portal release uploads used a predictable shared `.part` filename and removed it only for a short read or digest mismatch. An interrupted stream/write could leave an incomplete file; concurrent uploads to the same filename could collide.
 - Change: use a unique same-directory temporary file, verify the declared byte count and SHA-256, atomically replace the final file only after verification, and remove staging files on every exceptional exit.

@@ -147,6 +147,16 @@ def _free(path):
     return shutil.disk_usage(path).free
 
 
+def _matches_hash(path, expected):
+    """A stat match is not enough: prove the existing vault bytes before skipping a copy."""
+    if not expected:
+        return False
+    try:
+        return _hash_file(path) == expected
+    except OSError:
+        return False
+
+
 def _inside(child, parent):
     child, parent = os.path.realpath(child), os.path.realpath(parent)
     return child == parent or child.startswith(parent.rstrip(os.sep) + os.sep)
@@ -177,7 +187,8 @@ def copy(lib, drive, progress=None, stop=None, free=_free, same_ok=False):
         e = idx["files"].get(rel)
         dest = os.path.join(root, *rel.split("/"))
         if (e and e["size"] == st.st_size and abs(e.get("mtime", 0) - st.st_mtime) < 2 and not e.get("bad")
-                and os.path.isfile(dest) and os.path.getsize(dest) == st.st_size):
+                and os.path.isfile(dest) and os.path.getsize(dest) == st.st_size
+                and _matches_hash(dest, e.get("sha256"))):
             unchanged += 1
             continue
         todo.append((rel, full, st.st_size, st.st_mtime))
