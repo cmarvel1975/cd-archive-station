@@ -243,6 +243,11 @@ says so.
 - Change: delete expired release metadata before best-effort removal of its files. Cleanup failures can leave unreferenced old bytes, but cannot leave the release catalog advertising an old release whose assets were partially deleted or turn an already-completed publication into a reported failure.
 - Regression: `tests/test_portal_release_retention.py` simulates a locked retained asset and checks that the new release remains live and expired metadata is removed.
 - Verification: GitHub Actions pending; no local execution available in this session.
+## T-2026-12-26-portal-mirror-staging-cleanup
+- Finding: `Store.mirror_put()` used a predictable SHA-based `.part` path. Concurrent writers for identical content shared that path, and a write or atomic-replace failure could leave a partial staging file.
+- Change: stage mirror objects in unique temporary files in the mirror directory, atomically replace the content-addressed object only after the write completes, and remove staging files on exceptional exits.
+- Regression: `tests/test_portal_mirror_cleanup.py` injects an atomic-replace failure and verifies the temporary file is removed and no mirror database row is committed.
+- Verification: GitHub Actions pending; no local execution available in this session. PR is draft and unmerged.
 ## T-2026-12-26-portal-release-upload-cleanup
 - Finding: portal release uploads used a predictable shared `.part` filename and removed it only for a short read or digest mismatch. An interrupted stream/write could leave an incomplete file; concurrent uploads to the same filename could collide.
 - Change: use a unique same-directory temporary file, verify the declared byte count and SHA-256, atomically replace the final file only after verification, and remove staging files on every exceptional exit.

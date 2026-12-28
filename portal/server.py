@@ -569,10 +569,17 @@ class Store:
         sha = hashlib.sha256(data).hexdigest()
         d = os.path.join(self.data, "mirror")
         os.makedirs(d, exist_ok=True)
-        tmp = os.path.join(d, "." + sha + ".part")
-        with open(tmp, "wb") as f:
-            f.write(data)
-        os.replace(tmp, os.path.join(d, sha))
+        fd, tmp = tempfile.mkstemp(prefix="." + sha + ".", suffix=".part", dir=d)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.replace(tmp, os.path.join(d, sha))
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except FileNotFoundError:
+                pass
+            raise
         self.run("insert or replace into mirror(url, sha256, size, kind, item, version, license, source, public, added) "
                  "values(?,?,?,?,?,?,?,?,?,?)", url, sha, len(data), kind, meta["item"], meta["version"],
                  meta["license"], meta["source"], meta["public"], now())
