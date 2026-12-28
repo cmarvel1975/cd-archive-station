@@ -23,7 +23,7 @@ CONFIG = os.path.join(STATE, "config.json")
 UI = os.path.join(HERE, "ui", "index.html")
 PORT_FILE = os.path.join(STATE, "ui.port")
 COMMAND_FILE = os.path.join(STATE, "gui_command.json")      # remote control, same as the old window
-APP_VERSION = "0.28.0"
+APP_VERSION = "0.28.1"
 UPDATE_REPO = "cmarvel1975/cd-archive-station"          # public repo; its releases carry the MSI installer
 UPDATES_DIR = os.path.join(STATE, "updates")
 NO_WINDOW = hostos.NO_WINDOW
@@ -1003,6 +1003,38 @@ def run_action(d):
     return False, f"Unknown action {a!r}"
 
 
+def exit_blockers():
+    """What must finish before the app may exit. Sharing is not on the list: it is a standing setting, not an
+    operation, so it never ends by itself. Before 0.28.1 a station that shared its library could not be closed
+    at all. Exit stops the tunnel and keeps the setting, so sharing comes back on at the next start."""
+    out = []
+    if JOB.running():
+        out.append("the disc read")
+    if movie_busy():
+        out.append("the movie copy")
+    if network_busy():
+        out.append("the transfer from another station")
+    return out
+
+
+def stop_sharing_for_exit():
+    """Stop the guest server and its tunnel (cloudflared) without changing the sharing_on setting."""
+    if SHARE is not None and SHARE.active:
+        try:
+            SHARE.stop()
+        except Exception:                                # noqa: BLE001  exiting goes on regardless
+            pass
+
+
+def shutdown_app():
+    if NETWORK:                                          # paused downloads finish saving where they stopped
+        NETWORK.stop_all(wait=3)
+    stop_sharing_for_exit()
+    SHUTDOWN.set()
+    if SERVER is not None:
+        SERVER.shutdown()
+
+
 def command_watch():
     """Process tray/legacy commands and coordinate a safe application shutdown."""
     while not SHUTDOWN.is_set():
@@ -1033,15 +1065,12 @@ def command_watch():
                     except Exception as e:
                         notify_done("Unmount failed", str(e))
                 elif action == "exit":
-                    active = JOB.running() or movie_busy() or network_busy() or bool(SHARE and SHARE.active)
-                    if active:
+                    busy = exit_blockers()
+                    if busy:
                         notify_done("CD Archive Station is busy",
-                                    "Finish or stop the active operation before exiting.")
+                                    "Finish or stop " + " and ".join(busy) + " before exiting.")
                     elif SERVER is not None:
-                        if NETWORK:                  # paused downloads finish saving where they stopped
-                            NETWORK.stop_all(wait=3)
-                        SHUTDOWN.set()
-                        SERVER.shutdown()
+                        shutdown_app()
                 elif action != "message":
                     run_action(d)
         except (OSError, ValueError):
@@ -4553,7 +4582,8 @@ def start_tray():
     try:
         p = subprocess.Popen(["powershell.exe", "-NoProfile", "-STA", "-WindowStyle", "Hidden",
                               "-ExecutionPolicy", "Bypass", "-File", script,
-                              "-PortFile", PORT_FILE, "-CommandFile", COMMAND_FILE],
+                              "-PortFile", PORT_FILE, "-CommandFile", COMMAND_FILE,
+                              "-AppPid", str(os.getpid())],
                              creationflags=NO_WINDOW, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              close_fds=True)
@@ -4883,6 +4913,7 @@ def main():
         srv.serve_forever()
     finally:
         SHUTDOWN.set()
+        stop_sharing_for_exit()                          # never leave cloudflared running behind a closed app
         try:
             srv.server_close()
         finally:

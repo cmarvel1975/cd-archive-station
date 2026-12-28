@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$PortFile,[Parameter(Mandatory=$true)][string]$CommandFile)
+param([Parameter(Mandatory=$true)][string]$PortFile,[Parameter(Mandatory=$true)][string]$CommandFile,[int]$AppPid = 0)
 $ErrorActionPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $icon = New-Object System.Windows.Forms.NotifyIcon
@@ -83,7 +83,7 @@ function Add-Item([string]$Text,[scriptblock]$Click) {
 [void](Add-Item 'Settings' { Send-AppCommand 'settings' })
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 [void](Add-Item 'Exit CD Archive Station' {
-    $answer = [Windows.Forms.MessageBox]::Show('Exit CD Archive Station? Active disc reads and transfers must finish first.','CD Archive Station','YesNo','Question')
+    $answer = [Windows.Forms.MessageBox]::Show('Exit CD Archive Station? A disc read, movie copy or transfer must finish first. Sharing stops now and comes back on at the next start.','CD Archive Station','YesNo','Question')
     if ($answer -eq 'Yes') { Send-AppCommand 'exit' }
 })
 $icon.ContextMenuStrip = $menu
@@ -91,7 +91,11 @@ $icon.Add_DoubleClick({ Send-AppCommand 'open' })
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 2500
 $timer.Add_Tick({
-    if (-not (Test-Path -LiteralPath $PortFile)) { $timer.Stop(); $icon.Visible = $false; $icon.Dispose(); $menu.Dispose(); [Windows.Forms.Application]::Exit() }
+    # Leave with the app: when its port file is gone, or when the app process that started this tray has ended
+    # (a crashed or killed app leaves its port file behind, and a restarted app writes a new one, so the old
+    # tray used to stay forever next to the new one).
+    $appGone = $AppPid -gt 0 -and -not (Get-Process -Id $AppPid -ErrorAction SilentlyContinue)
+    if ($appGone -or -not (Test-Path -LiteralPath $PortFile)) { $timer.Stop(); $icon.Visible = $false; $icon.Dispose(); $menu.Dispose(); [Windows.Forms.Application]::Exit() }
 })
 $timer.Start()
 [Windows.Forms.Application]::Run()
