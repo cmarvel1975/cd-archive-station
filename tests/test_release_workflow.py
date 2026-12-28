@@ -14,6 +14,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("if: steps.exists.outputs.found == 'false'", workflow[portal:public])
         self.assertIn("if: steps.exists.outputs.found == 'false'", workflow[public:])
 
+    def test_missing_optional_rpm_does_not_block_portal_publication(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        portal = workflow[workflow.index("- name: Publish to the staff portal"):workflow.index("- name: Publish release")]
+        self.assertIn('if [ -f "$rpm" ]; then', portal)
+        self.assertIn('files+=("$rpm")', portal)
+        self.assertIn('"${files[@]}"', portal)
+
 
 if __name__ == "__main__":
     unittest.main()
