@@ -109,6 +109,7 @@ class UDFVolume:
         self.partition_number = None
         self.root_icb = None
         self.files = {}
+        self._casefolded_paths = set()
         self._visited_directories = set()
 
     def find_file(self, path):
@@ -395,6 +396,7 @@ class UDFVolume:
         if root_len != BLOCK_SIZE:
             raise UDFError("root directory ICB extent is unsupported or invalid for this reader")
         self.files = {}
+        self._casefolded_paths = set()
         self._visited_directories = set()
         self._walk(self.root_icb, "", 0)
         return dict(self.files)
@@ -423,8 +425,10 @@ class UDFVolume:
             entry = self._file_entry(child_icb)
             if entry[0] not in (4, 5):
                 raise UDFError(f"unsupported UDF file type {entry[0]} for {path}")
-            if any(existing.casefold() == path.casefold() for existing in self.files):
+            folded_path = path.casefold()
+            if folded_path in self._casefolded_paths:
                 raise UDFError(f"duplicate or case-colliding UDF path: {path}")
+            self._casefolded_paths.add(folded_path)
             if is_dir and entry[0] != 4:
                 raise UDFError("directory FID points to a non-directory ICB")
             if not is_dir and entry[0] == 4:
