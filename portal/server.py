@@ -548,10 +548,21 @@ class Store:
         vkey = lambda r: tuple(int(x) for x in r["version"].split("."))
         old = sorted(self.q("select version from releases where product=?", product), key=vkey, reverse=True)[KEEP_RELEASES:]
         for r in old:
-            od = self.rel_dir(product, r["version"])
-            for n in os.listdir(od) if os.path.isdir(od) else []:
-                os.remove(os.path.join(od, n))
+            # Remove the catalog entry first. If filesystem cleanup is interrupted, leftover bytes are
+            # unreferenced; the live release catalog never points at files already deleted.
             self.run("delete from releases where product=? and version=?", product, r["version"])
+            od = self.rel_dir(product, r["version"])
+            try:
+                for n in os.listdir(od) if os.path.isdir(od) else []:
+                    try:
+                        os.remove(os.path.join(od, n))
+                    except OSError:
+                        # Retention is best-effort after publication. An orphaned old file is safer than
+                        # reporting a failed publish after the new release is already live.
+                        pass
+            except OSError:
+                # A directory scan failure must not undo or misreport the completed publication.
+                pass
         return files
 
     def releases(self, product):
@@ -570,10 +581,17 @@ class Store:
         sha = hashlib.sha256(data).hexdigest()
         d = os.path.join(self.data, "mirror")
         os.makedirs(d, exist_ok=True)
-        tmp = os.path.join(d, "." + sha + ".part")
-        with open(tmp, "wb") as f:
-            f.write(data)
-        os.replace(tmp, os.path.join(d, sha))
+        fd, tmp = tempfile.mkstemp(prefix="." + sha + ".", suffix=".part", dir=d)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.replace(tmp, os.path.join(d, sha))
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except FileNotFoundError:
+                pass
+            raise
         self.run("insert or replace into mirror(url, sha256, size, kind, item, version, license, source, public, added) "
                  "values(?,?,?,?,?,?,?,?,?,?)", url, sha, len(data), kind, meta["item"], meta["version"],
                  meta["license"], meta["source"], meta["public"], now())
