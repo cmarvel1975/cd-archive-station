@@ -21,6 +21,7 @@ import os
 import random
 import shutil
 import sys
+import tempfile
 import time
 
 import fixity
@@ -146,6 +147,16 @@ def _free(path):
     return shutil.disk_usage(path).free
 
 
+def _matches_hash(path, expected):
+    """A stat match is not enough: prove the existing vault bytes before skipping a copy."""
+    if not expected:
+        return False
+    try:
+        return _hash_file(path) == expected
+    except OSError:
+        return False
+
+
 def _inside(child, parent):
     child, parent = os.path.realpath(child), os.path.realpath(parent)
     return child == parent or child.startswith(parent.rstrip(os.sep) + os.sep)
@@ -176,7 +187,8 @@ def copy(lib, drive, progress=None, stop=None, free=_free, same_ok=False):
         e = idx["files"].get(rel)
         dest = os.path.join(root, *rel.split("/"))
         if (e and e["size"] == st.st_size and abs(e.get("mtime", 0) - st.st_mtime) < 2 and not e.get("bad")
-                and os.path.isfile(dest) and os.path.getsize(dest) == st.st_size):
+                and os.path.isfile(dest) and os.path.getsize(dest) == st.st_size
+                and _matches_hash(dest, e.get("sha256"))):
             unchanged += 1
             continue
         todo.append((rel, full, st.st_size, st.st_mtime))
@@ -311,25 +323,28 @@ def restore_test(drive, work, count=5, pick=None):
     chosen = (pick or random.sample)(rels, min(count, len(rels)))
     if imgs and not any(c in imgs for c in chosen):
         chosen[0] = random.choice(imgs)
-    os.makedirs(work, exist_ok=True)
+    parent = os.path.dirname(os.path.abspath(work))
+    os.makedirs(parent, exist_ok=True)
+    # Never write into a caller-owned directory: the old deterministic filenames could
+    # overwrite and then delete a pre-existing file with the same name.
+    scratch = tempfile.mkdtemp(prefix=os.path.basename(os.path.abspath(work)) + "-", dir=parent)
     failed = []
-    for rel in chosen:
-        out = os.path.join(work, "restore_" + hashlib.sha1(rel.encode()).hexdigest()[:10])
-        try:
-            shutil.copyfile(os.path.join(root, *rel.split("/")), out)
-            if _hash_file(out) != idx["files"][rel]["sha256"]:
-                failed.append(rel)
-        except OSError:
-            failed.append(rel)
-        finally:
-            try:
-                os.remove(out)
-            except OSError:
-                pass
     try:
-        os.rmdir(work)
-    except OSError:
-        pass
+        for rel in chosen:
+            out = os.path.join(scratch, "restore_" + hashlib.sha1(rel.encode()).hexdigest()[:10])
+            try:
+                shutil.copyfile(os.path.join(root, *rel.split("/")), out)
+                if _hash_file(out) != idx["files"][rel]["sha256"]:
+                    failed.append(rel)
+            except OSError:
+                failed.append(rel)
+            finally:
+                try:
+                    os.remove(out)
+                except OSError:
+                    pass
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
     idx["last_restore"] = {"at": _now(), "tested": len(chosen), "failed": len(failed)}
     _save(root, idx)
     return {"tested": len(chosen), "failed": failed}

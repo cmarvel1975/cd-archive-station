@@ -30,6 +30,7 @@ import secrets
 import sqlite3
 import struct
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -162,9 +163,21 @@ def _mirror_one(S, url, want, meta, fetch, log):
         raise ValueError(f"{url}: no SHA-256 to check it against")
     have = S.mirror_get(url)
     if have and have["sha256"] == want:
-        S.run("update mirror set item=?, version=?, license=?, source=?, public=? where url=?", meta["item"],
-              meta["version"], meta["license"], meta["source"], meta["public"], url)
-        return
+        # A matching database digest is not proof that the cached bytes are still intact.
+        # Verify the on-disk object before treating it as a cache hit; otherwise repair it
+        # from the pinned upstream source below.
+        cached = hashlib.sha256()
+        try:
+            with open(S.mirror_path(have), "rb") as f:
+                for block in iter(lambda: f.read(1 << 20), b""):
+                    cached.update(block)
+        except OSError:
+            pass
+        else:
+            if hmac.compare_digest(cached.hexdigest(), want):
+                S.run("update mirror set item=?, version=?, license=?, source=?, public=? where url=?", meta["item"],
+                      meta["version"], meta["license"], meta["source"], meta["public"], url)
+                return
     data = fetch(url)
     got = hashlib.sha256(data).hexdigest()
     if got != want:
@@ -496,21 +509,27 @@ class Store:
             raise ValueError("bad file name")
         d = self.rel_dir(product, version)
         os.makedirs(d, exist_ok=True)
-        tmp = os.path.join(d, "." + name + ".part")
+        fd, tmp = tempfile.mkstemp(prefix="." + name + ".", suffix=".part", dir=d)
         g = hashlib.sha256()
         left = length
-        with open(tmp, "wb") as f:
-            while left > 0:
-                b = src.read(min(1 << 20, left))
-                if not b:
-                    break
-                f.write(b)
-                g.update(b)
-                left -= len(b)
-        if left or not hmac.compare_digest(g.hexdigest(), (sha or "").lower()):
-            os.remove(tmp)
-            raise ValueError("upload incomplete or SHA-256 does not match")
-        os.replace(tmp, os.path.join(d, name))
+        try:
+            with os.fdopen(fd, "wb") as f:
+                while left > 0:
+                    b = src.read(min(1 << 20, left))
+                    if not b:
+                        break
+                    f.write(b)
+                    g.update(b)
+                    left -= len(b)
+            if left or not hmac.compare_digest(g.hexdigest(), (sha or "").lower()):
+                raise ValueError("upload incomplete or SHA-256 does not match")
+            os.replace(tmp, os.path.join(d, name))
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except FileNotFoundError:
+                pass
+            raise
 
     def publish(self, product, version, notes, names):
         d = self.rel_dir(product, version)
@@ -529,10 +548,21 @@ class Store:
         vkey = lambda r: tuple(int(x) for x in r["version"].split("."))
         old = sorted(self.q("select version from releases where product=?", product), key=vkey, reverse=True)[KEEP_RELEASES:]
         for r in old:
-            od = self.rel_dir(product, r["version"])
-            for n in os.listdir(od) if os.path.isdir(od) else []:
-                os.remove(os.path.join(od, n))
+            # Remove the catalog entry first. If filesystem cleanup is interrupted, leftover bytes are
+            # unreferenced; the live release catalog never points at files already deleted.
             self.run("delete from releases where product=? and version=?", product, r["version"])
+            od = self.rel_dir(product, r["version"])
+            try:
+                for n in os.listdir(od) if os.path.isdir(od) else []:
+                    try:
+                        os.remove(os.path.join(od, n))
+                    except OSError:
+                        # Retention is best-effort after publication. An orphaned old file is safer than
+                        # reporting a failed publish after the new release is already live.
+                        pass
+            except OSError:
+                # A directory scan failure must not undo or misreport the completed publication.
+                pass
         return files
 
     def releases(self, product):
@@ -551,10 +581,17 @@ class Store:
         sha = hashlib.sha256(data).hexdigest()
         d = os.path.join(self.data, "mirror")
         os.makedirs(d, exist_ok=True)
-        tmp = os.path.join(d, "." + sha + ".part")
-        with open(tmp, "wb") as f:
-            f.write(data)
-        os.replace(tmp, os.path.join(d, sha))
+        fd, tmp = tempfile.mkstemp(prefix="." + sha + ".", suffix=".part", dir=d)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.replace(tmp, os.path.join(d, sha))
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except FileNotFoundError:
+                pass
+            raise
         self.run("insert or replace into mirror(url, sha256, size, kind, item, version, license, source, public, added) "
                  "values(?,?,?,?,?,?,?,?,?,?)", url, sha, len(data), kind, meta["item"], meta["version"],
                  meta["license"], meta["source"], meta["public"], now())

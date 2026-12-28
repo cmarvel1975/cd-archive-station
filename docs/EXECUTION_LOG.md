@@ -10,6 +10,14 @@ says so.
 ---
 
 ## T-2026-12-24-09 Â· Staff portal, activation keys, updates only from the portal (0.26.0)
+## T-2026-12-27 · Keep public releases behind successful staff-portal publication
+
+- **Finding:** the Release workflow created the public GitHub Release before publishing the same version to the staff portal. If the portal token was missing, the portal was unavailable, or an upload failed, the workflow could leave a public release while activated installations still had no update. That contradicts the release ordering recorded for the activation system.
+- **Decision:** build artifacts, publish the complete version to the staff portal, and only then create the public GitHub Release. A portal failure now stops the workflow before public release publication. Partial uploads remain non-live because the portal makes a version live only in its final release call.
+- **Verification:** add a regression test asserting portal publication is ordered after packaging and before public release creation. GitHub Actions will run the complete suite on this PR.
+- **Scope:** workflow ordering only; no version bump, release, portal deployment, or merge performed.
+
+## T-2026-12-24-09 · Staff portal, activation keys, updates only from the portal (0.26.0)
 
 - **PRs:** #103 (portal), #104 (app 0.26.0). Not released yet: the portal needs its DNS name first.
 - **Ask (owner, 21:51â€“21:56 UTC):** make the repository private; serve updates from our own servers for staff;
@@ -239,6 +247,40 @@ says so.
 
 ## T-2026-12-27 Â· UDF 1.02 physical DVD compatibility
 
+## T-2026-12-26-vault-restore-test-no-clobber — isolate restore-test scratch files
+
+- Finding: the restore test wrote to deterministic names inside the caller-supplied work directory, then unconditionally deleted those names. The CLI passes a predictable hidden directory under the library. If a user already had a file with the generated name there, the restore test could overwrite and delete that unrelated file.
+- Change: allocate a unique temporary scratch directory beside the requested work path, write restore-test copies only there, and remove only that directory after the test. Existing caller-owned files and directories are never used as scratch space.
+- Regression: pre-create the exact filename that the old implementation would overwrite; verify the restore test leaves its contents and directory intact.
+- Verification: GitHub Actions full test suite requested for this draft PR; pending. No local execution in this session.
+## T-2026-12-26-vault-copy-cache-integrity — re-hash existing vault files before skipping
+
+- Finding: incremental vault copy treated a file as unchanged from size + modification time + destination size. Same-size corruption on the vault disk therefore remained undetected unless a separate full vault verification had already marked the index entry bad. A normal subsequent copy could report the file unchanged and leave the damaged backup in place.
+- Change: before counting an existing file as unchanged, hash its actual vault bytes and compare them with the SHA-256 stored in the vault index. Missing, unreadable, or mismatched bytes fall through to the existing verified copy path.
+- Regression: corrupt a vault file without changing its size or first running `vault.verify()`; the next copy must repair it from the intact library copy.
+- Verification: GitHub Actions full test suite requested for this draft PR; pending. No local execution in this session.
+## T-2026-12-26-portal-mirror-cache-integrity — verify cached helper bytes before reuse
+
+- Finding: `mirror_sync()` treated a mirror row as a valid cache hit when its stored SHA-256 matched the manifest and the file merely existed. If the cached file was altered or damaged after its original verification, a later sync silently skipped the pinned upstream fetch and continued serving the damaged bytes.
+- Change: hash the cached file before accepting a cache hit. If it is missing, unreadable, or its bytes no longer match the pinned digest, fall through to the existing SHA-256-verified fetch-and-replace path.
+- Regression coverage: damaged on-disk cache is fetched and repaired; intact cache remains a no-fetch hit.
+- Verification: GitHub Actions full test suite requested for this draft PR; pending. No local Windows or Linux execution in this session.
+## T-2026-12-26-portal-release-retention-consistency
+- Finding: release publication made the new version live, then removed old-version files before deleting their database rows. A locked file or other cleanup error could return a publish failure after the new release was already live, while leaving stale catalog metadata that pointed to partially deleted assets.
+- Change: delete expired release metadata before best-effort removal of its files. Cleanup failures can leave unreferenced old bytes, but cannot leave the release catalog advertising an old release whose assets were partially deleted or turn an already-completed publication into a reported failure.
+- Regression: `tests/test_portal_release_retention.py` simulates a locked retained asset and checks that the new release remains live and expired metadata is removed.
+- Verification: GitHub Actions pending; no local execution available in this session.
+## T-2026-12-26-portal-mirror-staging-cleanup
+- Finding: `Store.mirror_put()` used a predictable SHA-based `.part` path. Concurrent writers for identical content shared that path, and a write or atomic-replace failure could leave a partial staging file.
+- Change: stage mirror objects in unique temporary files in the mirror directory, atomically replace the content-addressed object only after the write completes, and remove staging files on exceptional exits.
+- Regression: `tests/test_portal_mirror_cleanup.py` injects an atomic-replace failure and verifies the temporary file is removed and no mirror database row is committed.
+- Verification: GitHub Actions pending; no local execution available in this session. PR is draft and unmerged.
+## T-2026-12-26-portal-release-upload-cleanup
+- Finding: portal release uploads used a predictable shared `.part` filename and removed it only for a short read or digest mismatch. An interrupted stream/write could leave an incomplete file; concurrent uploads to the same filename could collide.
+- Change: use a unique same-directory temporary file, verify the declared byte count and SHA-256, atomically replace the final file only after verification, and remove staging files on every exceptional exit.
+- Regression: `tests/test_portal_upload_cleanup.py` simulates a stream failure after partial data and verifies no staging file remains and the previous verified release remains unchanged.
+- Verification: GitHub Actions pending; no local Windows execution available in this session. PR #119 is draft and unmerged.
+
 - **Finding:** the first live Windows 11 DVD validation (PEE_WEES_BIG_ADVENTURE, optical drive F:) exposed three valid UDF layouts the initial mapper rejected: a 132-byte Extended Attribute Space with the UDF 1.02 no-application-attributes end marker at byte offset 131; File Identifier Descriptor CRCs covering their 4-byte alignment padding; and a parent-directory FID with both Parent and Directory bits set (0x0A).
 - **Changes:** accept the UDF 1.02 final-byte EA-space sentinel while continuing to validate all actual attributes; validate FID CRCs against the bounded padded descriptor (still never allowing a CRC to consume the next FID); and require the Directory bit on a parent FID that identifies a directory. Added regression tests for each case, including the physical disc's exact EA-space lengths and offsets.
 - **Physical validation:** movies.scan() identified title set 1 (1:31:19, 28 chapters) and title set 2 (22:34). The UDF mapper opened the disc and mapped six VOBs. Decrypted VIDEO_TS/VTS_01_1.VOB through the production UDF/libdvdcss stream path: exactly 1,073,739,776 bytes written, SHA-256 7d7077ecc71c3ea4b0d6f2a827d2aef644b51b3f819ca6051dda4389e3649233. The temporary output was removed after verification; the source disc and vendor files were not modified.
@@ -250,6 +292,7 @@ says so.
 - Corrected the patch target to `server.sqlite3.connect`; the production backup change was not implicated by this failure.
 - Re-running the complete suite on the updated PR head.
 ## T-2026-12-26-01 Correct HEAD responses for portal file downloads â€” in progress
+## T-2026-12-26-01 Correct HEAD responses for portal file downloads — in progress
 - Audit finding: the portal's `do_HEAD` dispatches through `do_GET`; file-backed routes used `send_file`, which wrote the file bytes after sending the headers. That violates HTTP HEAD semantics and can cause needless transfers or confuse clients probing download metadata.
 - Fix: `send_file` now sends the same status and metadata headers for HEAD but returns before opening/writing the file. GET behavior remains unchanged.
 - Regression test inspects the raw HTTP response because `http.client` intentionally hides response bodies for HEAD; it verifies an empty wire body and matching `Content-Length` / `X-Sha256` headers against GET.
