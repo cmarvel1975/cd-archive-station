@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import re
+import socket
 import sys
 import tempfile
 import threading
@@ -166,6 +167,27 @@ class DownloadsAndMirrorHTTP(unittest.TestCase):
         self.assertEqual(self.mirror(FFM, Authorization="Bearer " + self.token(sid))[0].status, 200)
         self.assertEqual(self.mirror(FFM, Cookie="gs_s=" + sid)[0].status, 200)
         self.assertEqual(self.mirror("https://evil.example/x.exe")[0].status, 404)
+
+    def test_head_file_responses_include_headers_without_sending_file_bytes(self):
+        path = "/api/v1/mirror?url=" + urllib.parse.quote(GH, safe="")
+        get_response, get_body = self.req("GET", path)
+        self.assertEqual((get_response.status, get_body), (200, b"redumper zip"))
+
+        # http.client intentionally hides a HEAD response body, so inspect the raw wire response.
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as conn:
+            conn.sendall(f"HEAD {path} HTTP/1.0\r\nHost: {HOST}\r\n\r\n".encode())
+            chunks = []
+            while True:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        headers, separator, body = b"".join(chunks).partition(b"\r\n\r\n")
+        self.assertTrue(separator, headers)
+        self.assertTrue(headers.startswith(b"HTTP/1.0 200") or headers.startswith(b"HTTP/1.1 200"), headers)
+        self.assertEqual(body, b"")
+        self.assertIn(f"Content-Length: {len(get_body)}".encode(), headers)
+        self.assertIn(f"X-Sha256: {sha(get_body)}".encode(), headers)
 
     def test_downloads_page_lists_versions_installers_and_helpers(self):
         self.assertEqual(self.req("GET", "/downloads")[0].getheader("Location"), "/login")
