@@ -238,6 +238,12 @@ says so.
 - Not done: libdvdcss plugin (declined, listed as an outstanding requirement); a physical scratched DVD.
 
 
+## T-2026-12-26-vault-restore-test-no-clobber — isolate restore-test scratch files
+
+- Finding: the restore test wrote to deterministic names inside the caller-supplied work directory, then unconditionally deleted those names. The CLI passes a predictable hidden directory under the library. If a user already had a file with the generated name there, the restore test could overwrite and delete that unrelated file.
+- Change: allocate a unique temporary scratch directory beside the requested work path, write restore-test copies only there, and remove only that directory after the test. Existing caller-owned files and directories are never used as scratch space.
+- Regression: pre-create the exact filename that the old implementation would overwrite; verify the restore test leaves its contents and directory intact.
+- Verification: GitHub Actions full test suite requested for this draft PR; pending. No local execution in this session.
 ## T-2026-12-26-vault-copy-cache-integrity — re-hash existing vault files before skipping
 
 - Finding: incremental vault copy treated a file as unchanged from size + modification time + destination size. Same-size corruption on the vault disk therefore remained undetected unless a separate full vault verification had already marked the index entry bad. A normal subsequent copy could report the file unchanged and leave the damaged backup in place.
