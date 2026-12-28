@@ -236,3 +236,10 @@ says so.
 - The "stalled" full suite is not a hang: a few simulated-drive tests take 40 to 95 s of plain CPU each on Windows.
 - Checks and exact counts: CLAUDE_HANDOFF_2026-12-25.md. Settings, Movies and Library pages looked at in Chromium at 1440, 1000 and 390 px.
 - Not done: libdvdcss plugin (declined, listed as an outstanding requirement); a physical scratched DVD.
+
+## T-2026-12-26-01 Correct HEAD responses for portal file downloads — in progress
+- Audit finding: the portal's `do_HEAD` dispatches through `do_GET`; file-backed routes used `send_file`, which wrote the file bytes after sending the headers. That violates HTTP HEAD semantics and can cause needless transfers or confuse clients probing download metadata.
+- Fix: `send_file` now sends the same status and metadata headers for HEAD but returns before opening/writing the file. GET behavior remains unchanged.
+- Regression test inspects the raw HTTP response because `http.client` intentionally hides response bodies for HEAD; it verifies an empty wire body and matching `Content-Length` / `X-Sha256` headers against GET.
+- Verification on DigiDesktop / Windows 11, Python 3.15.2: portal-focused suite 32 passed; full suite 1,366 passed, 27 skipped, 0 failures (871.971 s); Python compilation passed; `git diff --check` passed. The suite emitted existing `ResourceWarning`s in unrelated code/tests, but no test failures.
+- Branch `fix/portal-head-file-responses`; based on `354ce294d0ee53d2576cb7e559e41170bbe6148f`. PR/CI not yet created. `vendor/` remains untracked and untouched.
