@@ -182,6 +182,7 @@ class MoveCommandTests(_Library):
         a = argparse.Namespace(**{"disc": None, "to_disc": None, "title": "", **kw})
         lib = self.lib
         with patch.multiple(cdarchive, LIB=lib, ROOT=os.path.join(lib, "original"), INV=os.path.join(lib, "INVENTORY.csv"),
+                            KNOWN_FILE=os.path.join(lib, "known_discs.json"),
                             SESSION=os.path.join(lib, "SESSION_LOG.md"), REPORT=os.path.join(lib, "ARCHIVAL_REPORT.md"),
                             APPLOG_DIR=os.path.join(lib, "logs"), cmd_report=lambda a: None):   # report needs C:\
             cdarchive.cmd_move(a)
@@ -193,6 +194,10 @@ class MoveCommandTests(_Library):
         self.assertIn("# Mafia", md)
         self.assertIn("Mafia_Disc_01.cue", md)
         self.assertIn("Mafia_Disc_02.cue", md)
+        from unittest.mock import patch
+        with patch.object(cdarchive, "KNOWN_FILE", os.path.join(self.lib, "known_discs.json")):
+            self.assertEqual(cdarchive.known_disc("MAFIA_CD_1", ""), ("Mafia", "Mafia"))
+            self.assertEqual(cdarchive.known_disc("Mafia_cd_2", ""), ("Mafia", "Mafia"))
 
     def test_command_refusal_exits_with_a_message(self):
         with self.assertRaises(SystemExit) as e:
