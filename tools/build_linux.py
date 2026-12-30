@@ -162,6 +162,11 @@ def _tar(members_root, files, out_name, extra=None):
         for rel in files:
             full = os.path.join(members_root, rel)
             ti = t.gettarinfo(full, "./" + rel if rel else ".")
+            # Normalize Unix modes in the archive; chmod on Windows/NTFS is unreliable.
+            if ti.isdir():
+                ti.mode = 0o755
+            elif ti.isfile():
+                ti.mode = 0o755 if rel.replace(chr(92), "/") == "usr/bin/" + NAME else 0o644
             ti.uid = ti.gid = 0
             ti.uname = ti.gname = "root"
             ti.mtime = int(os.environ.get("SOURCE_DATE_EPOCH", time.time()))
