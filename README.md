@@ -4,7 +4,7 @@
 
 **Preserve, verify, and make usable the contents of optical discs—one disc and multi-disc package at a time.**
 
-![version](https://img.shields.io/badge/version-0.29.0-E8B04B) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-deep%20read%20%2B%20redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E) ![license](https://img.shields.io/badge/license-MIT-F59E0B)
+![version](https://img.shields.io/badge/version-0.29.0-E8B04B) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0F1117) ![engine](https://img.shields.io/badge/engine-deep%20read%20%2B%20redumper-8B5CF6) ![verify](https://img.shields.io/badge/verified-redump.org-22C55E) ![license](https://img.shields.io/badge/license-all%20rights%20reserved-F59E0B)
 
 </div>
 
@@ -178,6 +178,6 @@ flowchart LR
 
 ## 📜 Licence
 
-CD Archive Station is released under the [MIT licence](LICENSE). Helper programs it downloads on first use
+New versions are [all rights reserved](LICENSE). Versions up to 0.29.0 were released under the MIT licence. Helper programs it downloads on first use
 (redumper, ProtectionScan, par2, chdman and others) keep their own licences: see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
