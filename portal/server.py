@@ -677,7 +677,7 @@ def page(title, body, user=None, brand="cdas"):
 <title>{esc(title)} · {SITE_NAME}</title><link rel="icon" href="/static/cdas-logo.svg"><link rel="stylesheet" href="/static/site.css">
 </head><body><header class="top"><a class="mark" href="/"><img src="/static/cdas-logo.svg" alt="" width="32" height="32">
 <span>{SITE_NAME}</span></a><nav>{nav}</nav></header><main>{body}</main>
-<footer class="foot">For GeneticRX staff only. Our software is not for sale and must not be shared outside the company.</footer>
+<footer class="foot">© 2026 GeneticRX. For GeneticRX staff only. Our software is not for sale and must not be shared outside the company.</footer>
 </body></html>"""
 
 
