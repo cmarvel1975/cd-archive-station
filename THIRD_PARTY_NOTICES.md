@@ -1,6 +1,6 @@
 # Third-party programs and data
 
-CD Archive Station's own code is under the [MIT licence](LICENSE). It contains **no code copied from GPL
+CD Archive Station's own code is [all rights reserved](LICENSE) after version 0.29.0. It contains **no code copied from GPL
 projects**. The programs below are **not bundled** in the installer: the app downloads each one from its
 official release the first time a feature needs it, checks it against a published SHA-256 (and, where there is
 one, its code signature), and runs it as a **separate program**. Each keeps its own licence; its source code is
