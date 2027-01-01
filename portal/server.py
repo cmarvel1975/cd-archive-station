@@ -38,6 +38,8 @@ import urllib.request
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import program_releases
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SITE_NAME = "GeneticRX Software"
 PRODUCT = "cd-archive-station"
@@ -936,6 +938,7 @@ REPORT_LIMIT = Limiter(30)
 REPORT_MAX = 512 * 1024
 ACTIVATE_LIMIT = Limiter(20)
 MIRROR_LIMIT = Limiter(120)
+PROGRAM_LIMIT = Limiter(1500)   # an update asks for each changed file
 CSP = ("default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; "
        "frame-ancestors 'none'")
 
@@ -1052,6 +1055,8 @@ class Portal(BaseHTTPRequestHandler):
         S, path = self.S, urllib.parse.urlparse(self.path).path
         if path.startswith("/static/"):
             return self.static(path[8:])
+        if path.startswith("/releases/"):
+            return program_releases.get(self, program_releases.Store(S.data), path, PROGRAM_LIMIT)
         if path == "/health":
             return self.js(200, {"ok": True})
         if path.startswith("/api/v1/updates/"):
@@ -1290,6 +1295,11 @@ class Portal(BaseHTTPRequestHandler):
             if a:
                 S.run("update activations set revoked=? where id=?", now(), a["id"])
             return self.js(200, {"ok": True})
+        if path.startswith("/api/v1/programs/"):
+            if not upload_ok(self.upload_token, self.bearer()):
+                return self.js(401, {"ok": False, "message": "bad upload token"})
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).items()}
+            return program_releases.post(self, program_releases.Store(S.data), path[len("/api/v1/programs/"):], q)
         if path in ("/api/v1/publish", "/api/v1/release", "/api/v1/publish-check"):
             if not upload_ok(self.upload_token, self.bearer()):
                 return self.js(401, {"ok": False, "message": "bad upload token"})
