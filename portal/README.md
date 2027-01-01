@@ -14,6 +14,11 @@ Mining Co., LGO). Not a shop and not public sign-up. Staff join only through an 
 - **Publishing**: the release workflow uploads each file (`POST /api/v1/publish?product=&version=&name=`,
   `X-Sha256` header, upload token) and then makes the version live (`POST /api/v1/release`). The newest 3
   versions are kept.
+- **Other programs' updates** (`program_releases.py`): `/releases/<channel>/latest` is a signed list of files and
+  `/releases/files/<sha256>` is one file. The program checks the signature and the hashes, and so does this server
+  before a release goes live. Uploads (`/api/v1/programs/have`, `file`, `release`) have a token of their own
+  (`--program-token-file`), which is not on a CI runner. `--program-keys` is a JSON file with the public release keys:
+  `{"<first part of the channel>": "<RSA modulus in hex>"}`. Without both, nothing can be uploaded. The newest 3 releases of a channel are kept in `programs/` in the data folder.
 
 Keys, activation tokens, sessions and invite codes are stored only as SHA-256 hashes; passwords as scrypt.
 Pages carry a strict CSP and use no JavaScript. Python standard library + SQLite only.
@@ -24,7 +29,7 @@ Pages carry a strict CSP and use no JavaScript. Python standard library + SQLite
 sudo useradd --system --home /var/lib/software-portal --shell /usr/sbin/nologin software-portal
 sudo install -d -o software-portal -g software-portal -m 700 /var/lib/software-portal
 sudo install -d -m 755 /opt/software-portal /opt/software-portal/static
-sudo install -m 644 server.py /opt/software-portal/ && sudo install -m 644 static/* /opt/software-portal/static/
+sudo install -m 644 server.py program_releases.py /opt/software-portal/ && sudo install -m 644 static/* /opt/software-portal/static/
 sudo install -d -m 750 -g software-portal /etc/software-portal
 # the upload token is made on the build runner; only its hash comes here (never the token itself):
 #   runner: umask 077; python3 -c "import secrets;print(secrets.token_urlsafe(32))" > ~/.config/software-portal-upload-token
