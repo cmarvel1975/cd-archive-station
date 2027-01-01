@@ -928,6 +928,8 @@ class Limiter:
             v = [x for x in self.hits.get(k, []) if t - x < 60]
             v.append(t)
             self.hits[k] = v
+            if len(self.hits) > 5000:       # many addresses: forget the quiet ones
+                self.hits = {a: h for a, h in self.hits.items() if t - h[-1] < 60}
             return len(v) <= self.per_min
 
 
@@ -947,6 +949,8 @@ class Portal(BaseHTTPRequestHandler):
     S = None
     host = "software.geneticrx.online"
     upload_token = None
+    program_token = None        # its own token, so that the one on the CI runner can't touch the other programs
+    program_keys = {}
     server_version = "software-portal"
     sys_version = ""
 
@@ -1296,10 +1300,10 @@ class Portal(BaseHTTPRequestHandler):
                 S.run("update activations set revoked=? where id=?", now(), a["id"])
             return self.js(200, {"ok": True})
         if path.startswith("/api/v1/programs/"):
-            if not upload_ok(self.upload_token, self.bearer()):
+            if not upload_ok(self.program_token, self.bearer()):
                 return self.js(401, {"ok": False, "message": "bad upload token"})
             q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).items()}
-            return program_releases.post(self, program_releases.Store(S.data), path[len("/api/v1/programs/"):], q)
+            return program_releases.post(self, program_releases.Store(S.data, self.program_keys), path[len("/api/v1/programs/"):], q)
         if path in ("/api/v1/publish", "/api/v1/release", "/api/v1/publish-check"):
             if not upload_ok(self.upload_token, self.bearer()):
                 return self.js(401, {"ok": False, "message": "bad upload token"})
@@ -1453,6 +1457,8 @@ def main(argv=None):
     s.add_argument("--port", type=int, default=8813)
     s.add_argument("--host", default="software.geneticrx.online")
     s.add_argument("--upload-token-file")
+    s.add_argument("--program-token-file", help="the upload token for releases of other programs")
+    s.add_argument("--program-keys", help="JSON with the public release key of each other program")
     i = sub.add_parser("invite", help="print a one-time invite link (use --admin for the first admin)")
     i.add_argument("--data", required=True)
     i.add_argument("--email", required=True)
@@ -1518,6 +1524,11 @@ def main(argv=None):
         if a.upload_token_file:
             with open(a.upload_token_file, encoding="utf-8") as f:
                 Portal.upload_token = f.read().strip() or None
+        if a.program_token_file:
+            with open(a.program_token_file, encoding="utf-8") as f:
+                Portal.program_token = f.read().strip() or None
+        if a.program_keys:
+            Portal.program_keys = program_releases.load_keys(a.program_keys)
         with ThreadingHTTPServer((a.listen, a.port), Portal) as server:
             server.serve_forever()
     finally:

@@ -2,7 +2,8 @@
 
 A release is a signed list of files and the files themselves, each stored once under its SHA-256. The address of a
 program's list is a secret name (a "channel"), and a file's address is its hash, so nobody finds them by guessing.
-The program checks the signature and every hash itself: this server only keeps and hands out the bytes."""
+The program checks the signature and every hash itself. This server checks the signature too before a release goes live,
+so a stolen upload token is not enough to put one here, or to stand in the way of the real ones."""
 import hashlib
 import hmac
 import json
@@ -20,8 +21,28 @@ MAX_LIST = 6_000_000
 _lock = threading.Lock()
 
 
+def load_keys(path):
+    """The public release keys: {"first part of the channel name": "modulus in hex"}. RSA, 2048 bits or more."""
+    with open(path, encoding="utf-8") as f:
+        keys = {k: int(v, 16) for k, v in json.load(f).items()}
+    if any(k.bit_length() < 2048 for k in keys.values()):
+        raise ValueError("a release key is too short")
+    return keys
+
+
+def signed(key, text, signature):
+    """RSA with SHA-256 (PKCS #1 v1.5), e = 65537."""
+    size = (key.bit_length() + 7) // 8
+    number = int.from_bytes(signature, "big")
+    if len(signature) != size or number >= key:
+        return False
+    tail = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(text).digest()
+    return hmac.compare_digest(pow(number, 65537, key).to_bytes(size, "big"), b"\0\1" + b"\xff" * (size - 3 - len(tail)) + b"\0" + tail)
+
+
 class Store:
-    def __init__(self, data):
+    def __init__(self, data, keys=None):
+        self.keys = keys or {}
         self.root = os.path.join(data, "programs")
         self.files = os.path.join(self.root, "files")
         self.lists = os.path.join(self.root, "channels")
@@ -70,6 +91,9 @@ class Store:
         if not re.fullmatch(CHANNEL, channel or "") or not isinstance(d, dict) or not isinstance(d.get("list"), str) \
                 or not re.fullmatch(r"[0-9a-f]{512,1024}", str(d.get("signature"))):
             raise ValueError("bad release")
+        key = self.keys.get(channel.split("-")[0])
+        if not key or not signed(key, d["list"].encode(), bytes.fromhex(d["signature"])):
+            raise ValueError("the signature is not right")
         m = json.loads(d["list"])
         if m.get("channel") != channel or not isinstance(m.get("made"), int) or not isinstance(m.get("files"), dict):
             raise ValueError("bad release")
